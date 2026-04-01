@@ -2,14 +2,13 @@ import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/StatCard";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Boxes, Ship, FileCheck } from "lucide-react";
+import { Boxes, Ship, FileCheck, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialShipments = [
@@ -18,46 +17,70 @@ const initialShipments = [
   { id: "SHP-003", supplier: "Mumbai Exports", origin: "الهند", containers: 2, currency: "USD", shippingCost: "5,800", status: "arrived", eta: "2026-03-28" },
 ];
 
-const columns = [
-  { key: "id", label: "رقم الشحنة" },
-  { key: "supplier", label: "المورد" },
-  { key: "origin", label: "بلد المنشأ" },
-  { key: "containers", label: "عدد الحاويات" },
-  { key: "shippingCost", label: "تكلفة الشحن" },
-  { key: "currency", label: "العملة" },
-  { key: "eta", label: "تاريخ الوصول المتوقع" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-];
-
 export default function ShipmentsPage() {
   const [shipments, setShipments] = useState(initialShipments);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
 
-  const handleAdd = () => {
-    if (!form.supplier || !form.containers) { toast.error("يرجى ملء جميع الحقول"); return; }
-    setShipments([{
-      id: `SHP-${String(shipments.length + 1).padStart(3, "0")}`,
-      supplier: form.supplier, origin: form.origin, containers: Number(form.containers),
-      currency: form.currency, shippingCost: form.shippingCost, status: "shipped", eta: form.eta,
-    }, ...shipments]);
-    setOpen(false);
-    setForm({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
-    toast.success("تم إضافة الشحنة");
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ supplier: row.supplier, origin: row.origin, containers: String(row.containers), shippingCost: row.shippingCost.replace(/,/g, ""), currency: row.currency, eta: row.eta });
+    setOpen(true);
   };
+
+  const columns = [
+    { key: "id", label: "رقم الشحنة" },
+    { key: "supplier", label: "المورد" },
+    { key: "origin", label: "بلد المنشأ" },
+    { key: "containers", label: "عدد الحاويات" },
+    { key: "shippingCost", label: "تكلفة الشحن" },
+    { key: "currency", label: "العملة" },
+    { key: "eta", label: "تاريخ الوصول المتوقع" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation(); setShipments(shipments.filter(s => s.id !== row.id)); toast.success("تم حذف الشحنة");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
+    if (!form.supplier || !form.containers) { toast.error("يرجى ملء جميع الحقول"); return; }
+    if (editItem) {
+      setShipments(shipments.map(s => s.id === editItem.id ? { ...s, supplier: form.supplier, origin: form.origin, containers: Number(form.containers), currency: form.currency, shippingCost: form.shippingCost, eta: form.eta } : s));
+      toast.success("تم تعديل الشحنة");
+    } else {
+      setShipments([{
+        id: `SHP-${String(shipments.length + 1).padStart(3, "0")}`,
+        supplier: form.supplier, origin: form.origin, containers: Number(form.containers),
+        currency: form.currency, shippingCost: form.shippingCost, status: "shipped", eta: form.eta,
+      }, ...shipments]);
+      toast.success("تم إضافة الشحنة");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
+  };
+
+  const openAdd = () => { setEditItem(null); setForm({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الشحنات" subtitle="تتبع وإدارة الشحنات الواردة" actionLabel="شحنة جديدة" onAction={() => setOpen(true)} />
+      <PageHeader title="الشحنات" subtitle="تتبع وإدارة الشحنات الواردة" actionLabel="شحنة جديدة" onAction={openAdd} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="شحنات في الطريق" value={String(shipments.filter(s => s.status === "shipped").length)} icon={Ship} iconColor="bg-info/10 text-info" />
         <StatCard title="بالجمارك" value={String(shipments.filter(s => s.status === "customs").length)} icon={FileCheck} iconColor="bg-warning/10 text-warning" />
         <StatCard title="إجمالي الحاويات" value={String(shipments.reduce((a, s) => a + s.containers, 0))} icon={Boxes} iconColor="bg-primary/10 text-primary" />
       </div>
       <DataTable columns={columns} data={shipments} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>شحنة جديدة</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل الشحنة" : "شحنة جديدة"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>المورد</Label><Input value={form.supplier} onChange={e => setForm({...form, supplier: e.target.value})} /></div>
             <div><Label>بلد المنشأ</Label><Input value={form.origin} onChange={e => setForm({...form, origin: e.target.value})} /></div>
@@ -71,7 +94,7 @@ export default function ShipmentsPage() {
             </div>
             <div><Label>تاريخ الوصول المتوقع</Label><Input type="date" value={form.eta} onChange={e => setForm({...form, eta: e.target.value})} /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة الشحنة</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الشحنة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

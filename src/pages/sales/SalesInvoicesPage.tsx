@@ -23,8 +23,15 @@ const initialInvoices = [
 export default function SalesInvoicesPage() {
   const [invoices, setInvoices] = useState(initialInvoices);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ customer: "", type: "جملة", amount: "", salesperson: "" });
   const [reviewInvoice, setReviewInvoice] = useState<any>(null);
+
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ customer: row.customer, type: row.type, amount: row.amount.replace(/,/g, ""), salesperson: row.salesperson });
+    setOpen(true);
+  };
 
   const columns = [
     { key: "id", label: "رقم الفاتورة" },
@@ -37,51 +44,48 @@ export default function SalesInvoicesPage() {
     {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewInvoice(row); }}>
-            <Eye className="h-4 w-4" />
-          </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); handlePrintDirect(row); }}>
-            <Printer className="h-4 w-4" />
-          </Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewInvoice(row); }}><Eye className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewInvoice(row); }}><Printer className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
             e.stopPropagation();
             setInvoices(invoices.filter(inv => inv.id !== row.id));
             toast.success("تم حذف الفاتورة");
-          }}>
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },
   ];
 
-  const handlePrintDirect = (inv: any) => {
-    setReviewInvoice(inv);
+  const handleSave = () => {
+    if (!form.customer || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
+    if (editItem) {
+      setInvoices(invoices.map(inv => inv.id === editItem.id ? { ...inv, customer: form.customer, type: form.type, amount: form.amount, salesperson: form.salesperson } : inv));
+      toast.success("تم تعديل الفاتورة بنجاح");
+    } else {
+      const newInv = {
+        id: `INV-${String(invoices.length + 1).padStart(3, "0")}`,
+        customer: form.customer, type: form.type, amount: form.amount,
+        date: new Date().toISOString().split("T")[0], status: "unpaid",
+        items: 0, salesperson: form.salesperson || "غير محدد",
+      };
+      setInvoices([newInv, ...invoices]);
+      toast.success("تم إضافة الفاتورة بنجاح");
+    }
+    setOpen(false);
+    setEditItem(null);
+    setForm({ customer: "", type: "جملة", amount: "", salesperson: "" });
   };
 
-  const handleAdd = () => {
-    if (!form.customer || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
-    const newInv = {
-      id: `INV-${String(invoices.length + 1).padStart(3, "0")}`,
-      customer: form.customer, type: form.type, amount: form.amount,
-      date: new Date().toISOString().split("T")[0], status: "unpaid",
-      items: 0, salesperson: form.salesperson || "غير محدد",
-    };
-    setInvoices([newInv, ...invoices]);
-    setOpen(false);
-    setForm({ customer: "", type: "جملة", amount: "", salesperson: "" });
-    toast.success("تم إضافة الفاتورة بنجاح");
-  };
+  const openAdd = () => { setEditItem(null); setForm({ customer: "", type: "جملة", amount: "", salesperson: "" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="فواتير البيع" subtitle="إدارة جميع فواتير البيع" actionLabel="فاتورة جديدة" onAction={() => setOpen(true)} />
+      <PageHeader title="فواتير البيع" subtitle="إدارة جميع فواتير البيع" actionLabel="فاتورة جديدة" onAction={openAdd} />
       <DataTable columns={columns} data={invoices} onRowClick={(row) => setReviewInvoice(row)} />
-
-      {/* Add Invoice Dialog */}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>فاتورة بيع جديدة</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل الفاتورة" : "فاتورة بيع جديدة"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>العميل</Label><Input value={form.customer} onChange={e => setForm({...form, customer: e.target.value})} placeholder="اسم العميل" /></div>
             <div><Label>نوع البيع</Label>
@@ -99,11 +103,9 @@ export default function SalesInvoicesPage() {
             <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} placeholder="المبلغ بالجنيه" /></div>
             <div><Label>البائع</Label><Input value={form.salesperson} onChange={e => setForm({...form, salesperson: e.target.value})} placeholder="اسم البائع" /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة الفاتورة</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Invoice Review Dialog */}
       <InvoiceReviewDialog invoice={reviewInvoice} open={!!reviewInvoice} onClose={() => setReviewInvoice(null)} />
     </div>
   );

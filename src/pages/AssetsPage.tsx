@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialAssets = [
@@ -15,42 +16,69 @@ const initialAssets = [
   { id: "AST-003", name: "أجهزة كمبيوتر (10)", category: "أجهزة", value: "150,000 ج.م", purchaseDate: "2025-01-01", depreciation: "30,000 ج.م", status: "active" },
 ];
 
-const columns = [
-  { key: "id", label: "كود" },
-  { key: "name", label: "الأصل" },
-  { key: "category", label: "التصنيف" },
-  { key: "value", label: "القيمة" },
-  { key: "purchaseDate", label: "تاريخ الشراء" },
-  { key: "depreciation", label: "الإهلاك" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-];
-
 export default function AssetsPage() {
   const [assets, setAssets] = useState(initialAssets);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", category: "سيارات", value: "", purchaseDate: "" });
 
-  const handleAdd = () => {
-    if (!form.name || !form.value) { toast.error("يرجى ملء جميع الحقول"); return; }
-    setAssets([{
-      id: `AST-${String(assets.length + 1).padStart(3, "0")}`,
-      name: form.name, category: form.category,
-      value: `${Number(form.value).toLocaleString()} ج.م`,
-      purchaseDate: form.purchaseDate || new Date().toISOString().split("T")[0],
-      depreciation: "0 ج.م", status: "active",
-    }, ...assets]);
-    setOpen(false);
-    setForm({ name: "", category: "سيارات", value: "", purchaseDate: "" });
-    toast.success("تم إضافة الأصل");
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ name: row.name, category: row.category, value: row.value.replace(/[^\d]/g, ""), purchaseDate: row.purchaseDate });
+    setOpen(true);
   };
+
+  const columns = [
+    { key: "id", label: "كود" },
+    { key: "name", label: "الأصل" },
+    { key: "category", label: "التصنيف" },
+    { key: "value", label: "القيمة" },
+    { key: "purchaseDate", label: "تاريخ الشراء" },
+    { key: "depreciation", label: "الإهلاك" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation(); setAssets(assets.filter(a => a.id !== row.id)); toast.success("تم الحذف");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
+    if (!form.name || !form.value) { toast.error("يرجى ملء جميع الحقول"); return; }
+    if (editItem) {
+      setAssets(assets.map(a => a.id === editItem.id ? {
+        ...a, name: form.name, category: form.category,
+        value: `${Number(form.value).toLocaleString()} ج.م`, purchaseDate: form.purchaseDate,
+      } : a));
+      toast.success("تم تعديل الأصل");
+    } else {
+      setAssets([{
+        id: `AST-${String(assets.length + 1).padStart(3, "0")}`,
+        name: form.name, category: form.category,
+        value: `${Number(form.value).toLocaleString()} ج.م`,
+        purchaseDate: form.purchaseDate || new Date().toISOString().split("T")[0],
+        depreciation: "0 ج.م", status: "active",
+      }, ...assets]);
+      toast.success("تم إضافة الأصل");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ name: "", category: "سيارات", value: "", purchaseDate: "" });
+  };
+
+  const openAdd = () => { setEditItem(null); setForm({ name: "", category: "سيارات", value: "", purchaseDate: "" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الأصول الثابتة" subtitle="إدارة الأصول الثابتة والإهلاك" actionLabel="أصل جديد" onAction={() => setOpen(true)} />
+      <PageHeader title="الأصول الثابتة" subtitle="إدارة الأصول الثابتة والإهلاك" actionLabel="أصل جديد" onAction={openAdd} />
       <DataTable columns={columns} data={assets} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>أصل جديد</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل الأصل" : "أصل جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>الاسم</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
             <div><Label>التصنيف</Label>
@@ -65,7 +93,7 @@ export default function AssetsPage() {
             <div><Label>القيمة</Label><Input type="number" value={form.value} onChange={e => setForm({...form, value: e.target.value})} /></div>
             <div><Label>تاريخ الشراء</Label><Input type="date" value={form.purchaseDate} onChange={e => setForm({...form, purchaseDate: e.target.value})} /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

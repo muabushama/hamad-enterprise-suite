@@ -3,13 +3,12 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
-import { Warehouse, Package, AlertTriangle } from "lucide-react";
+import { Warehouse, Package, AlertTriangle, Edit, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Edit } from "lucide-react";
 import { toast } from "sonner";
 
 const initialItems = [
@@ -20,55 +19,69 @@ const initialItems = [
   { id: "ITM-005", name: "قاطع كهربائي 63A", category: "كهربائيات", origin: "الصين", floor: "الدور 2", bay: "باكية B-08", qty: 45, unit: "كرتونة", minQty: 10, status: "in_stock" },
 ];
 
-const columns = [
-  { key: "id", label: "كود المخزن" },
-  { key: "name", label: "اسم الصنف" },
-  { key: "category", label: "التصنيف" },
-  { key: "origin", label: "بلد المنشأ" },
-  { key: "floor", label: "الدور" },
-  { key: "bay", label: "الباكية" },
-  { key: "qty", label: "الكمية" },
-  { key: "unit", label: "الوحدة" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-  {
-    key: "actions", label: "إجراءات", render: () => (
-      <div className="flex gap-1">
-        <Button variant="ghost" size="icon" className="h-8 w-8"><Eye className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8"><Edit className="h-4 w-4" /></Button>
-      </div>
-    )
-  },
-];
-
 export default function InventoryPage() {
   const [items, setItems] = useState(initialItems);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" });
 
-  const handleAdd = () => {
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ name: row.name, category: row.category, origin: row.origin, floor: row.floor, bay: row.bay, qty: String(row.qty), unit: row.unit });
+    setOpen(true);
+  };
+
+  const columns = [
+    { key: "id", label: "كود المخزن" },
+    { key: "name", label: "اسم الصنف" },
+    { key: "category", label: "التصنيف" },
+    { key: "origin", label: "بلد المنشأ" },
+    { key: "floor", label: "الدور" },
+    { key: "bay", label: "الباكية" },
+    { key: "qty", label: "الكمية" },
+    { key: "unit", label: "الوحدة" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation(); setItems(items.filter(i => i.id !== row.id)); toast.success("تم حذف الصنف");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
     if (!form.name) { toast.error("يرجى ملء اسم الصنف"); return; }
     const qty = Number(form.qty) || 0;
-    setItems([{
-      id: `ITM-${String(items.length + 1).padStart(3, "0")}`,
-      ...form, qty, minQty: 10,
-      status: qty === 0 ? "out_of_stock" : qty < 10 ? "low_stock" : "in_stock",
-    }, ...items]);
-    setOpen(false);
-    toast.success("تم إضافة الصنف");
+    const status = qty === 0 ? "out_of_stock" : qty < 10 ? "low_stock" : "in_stock";
+    if (editItem) {
+      setItems(items.map(i => i.id === editItem.id ? { ...i, ...form, qty, status, minQty: i.minQty } : i));
+      toast.success("تم تعديل الصنف");
+    } else {
+      setItems([{ id: `ITM-${String(items.length + 1).padStart(3, "0")}`, ...form, qty, minQty: 10, status }, ...items]);
+      toast.success("تم إضافة الصنف");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" });
   };
+
+  const openAdd = () => { setEditItem(null); setForm({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="المخزون" subtitle="إدارة المخزون - 4 أدوار مقسمين إلى باكيات" actionLabel="صنف جديد" onAction={() => setOpen(true)} />
+      <PageHeader title="المخزون" subtitle="إدارة المخزون - 4 أدوار مقسمين إلى باكيات" actionLabel="صنف جديد" onAction={openAdd} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="إجمالي الأصناف" value={String(items.length)} icon={Package} iconColor="bg-primary/10 text-primary" />
         <StatCard title="مخزون منخفض" value={String(items.filter(i => i.status === "low_stock").length)} icon={AlertTriangle} iconColor="bg-warning/10 text-warning" />
         <StatCard title="نفد المخزون" value={String(items.filter(i => i.status === "out_of_stock").length)} icon={Warehouse} iconColor="bg-destructive/10 text-destructive" />
       </div>
       <DataTable columns={columns} data={items} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-lg">
-          <DialogHeader><DialogTitle>إضافة صنف جديد</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل الصنف" : "إضافة صنف جديد"}</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-4 py-4">
             <div className="col-span-2"><Label>اسم الصنف</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
             <div><Label>التصنيف</Label><Input value={form.category} onChange={e => setForm({...form, category: e.target.value})} /></div>
@@ -94,7 +107,7 @@ export default function InventoryPage() {
               </Select>
             </div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة الصنف</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الصنف"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
