@@ -1,7 +1,14 @@
+import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 
-const transfers = [
+const initialTransfers = [
   { id: "TRF-001", item: "محرك كهربائي 5HP", from: "الدور 1 - باكية A-01", to: "الدور 3 - باكية C-05", qty: 10, date: "2026-03-28", by: "محمد أحمد" },
   { id: "TRF-002", item: "كابل نحاس 16mm", from: "الدور 3 - باكية C-02", to: "الدور 1 - باكية A-10", qty: 100, date: "2026-03-27", by: "علي حسن" },
 ];
@@ -17,10 +24,52 @@ const columns = [
 ];
 
 export default function TransferPage() {
+  const [transfers, setTransfers] = useState(initialTransfers);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ item: "", fromFloor: "الدور 1", fromBay: "", toFloor: "الدور 2", toBay: "", qty: "", by: "" });
+
+  const handleAdd = () => {
+    if (!form.item || !form.qty) { toast.error("يرجى ملء جميع الحقول"); return; }
+    setTransfers([{
+      id: `TRF-${String(transfers.length + 1).padStart(3, "0")}`,
+      item: form.item, from: `${form.fromFloor} - ${form.fromBay}`,
+      to: `${form.toFloor} - ${form.toBay}`, qty: Number(form.qty),
+      date: new Date().toISOString().split("T")[0], by: form.by,
+    }, ...transfers]);
+    setOpen(false);
+    setForm({ item: "", fromFloor: "الدور 1", fromBay: "", toFloor: "الدور 2", toBay: "", qty: "", by: "" });
+    toast.success("تم نقل البضاعة");
+  };
+
   return (
     <div className="space-y-6">
-      <PageHeader title="نقل البضاعة" subtitle="نقل البضاعة بين الأدوار والباكيات داخل المخزن" actionLabel="نقل جديد" onAction={() => {}} />
+      <PageHeader title="نقل البضاعة" subtitle="نقل البضاعة بين الأدوار والباكيات داخل المخزن" actionLabel="نقل جديد" onAction={() => setOpen(true)} />
       <DataTable columns={columns} data={transfers} />
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader><DialogTitle>نقل بضاعة</DialogTitle></DialogHeader>
+          <div className="grid grid-cols-2 gap-4 py-4">
+            <div className="col-span-2"><Label>الصنف</Label><Input value={form.item} onChange={e => setForm({...form, item: e.target.value})} /></div>
+            <div><Label>من - الدور</Label>
+              <Select value={form.fromFloor} onValueChange={v => setForm({...form, fromFloor: v})}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="الدور 1">الدور 1</SelectItem><SelectItem value="الدور 2">الدور 2</SelectItem><SelectItem value="الدور 3">الدور 3</SelectItem><SelectItem value="الدور 4">الدور 4</SelectItem></SelectContent>
+              </Select>
+            </div>
+            <div><Label>من - الباكية</Label><Input value={form.fromBay} onChange={e => setForm({...form, fromBay: e.target.value})} placeholder="مثال: A-01" /></div>
+            <div><Label>إلى - الدور</Label>
+              <Select value={form.toFloor} onValueChange={v => setForm({...form, toFloor: v})}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="الدور 1">الدور 1</SelectItem><SelectItem value="الدور 2">الدور 2</SelectItem><SelectItem value="الدور 3">الدور 3</SelectItem><SelectItem value="الدور 4">الدور 4</SelectItem></SelectContent>
+              </Select>
+            </div>
+            <div><Label>إلى - الباكية</Label><Input value={form.toBay} onChange={e => setForm({...form, toBay: e.target.value})} placeholder="مثال: C-05" /></div>
+            <div><Label>الكمية</Label><Input type="number" value={form.qty} onChange={e => setForm({...form, qty: e.target.value})} /></div>
+            <div><Label>بواسطة</Label><Input value={form.by} onChange={e => setForm({...form, by: e.target.value})} /></div>
+          </div>
+          <DialogFooter><Button onClick={handleAdd}>تنفيذ النقل</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
