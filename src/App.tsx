@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppLayout } from "@/components/AppLayout";
 import { ThemeProvider } from "@/hooks/useTheme";
+import { NotificationsProvider } from "@/hooks/useNotifications";
 import NotFound from "./pages/NotFound.tsx";
 
 import DashboardPage from "./pages/DashboardPage";
