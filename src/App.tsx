@@ -77,10 +77,11 @@ const App = () => (
               <Route path="/messages" element={<MessagesPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
-          </AppLayout>
-        </BrowserRouter>
-      </TooltipProvider>
-    </QueryClientProvider>
+            </AppLayout>
+          </BrowserRouter>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </NotificationsProvider>
   </ThemeProvider>
 );
 
