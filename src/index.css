@@ -63,7 +63,7 @@
 
   .dark {
     --background: 220 25% 8%;
-    --foreground: 25 95% 55%;
+    --foreground: 0 0% 100%;
 
     --card: 220 25% 11%;
     --card-foreground: 25 95% 55%;
