@@ -4,9 +4,9 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppLayout } from "@/components/AppLayout";
+import { ThemeProvider } from "@/hooks/useTheme";
 import NotFound from "./pages/NotFound.tsx";
 
-// Pages
 import DashboardPage from "./pages/DashboardPage";
 import SalesInvoicesPage from "./pages/sales/SalesInvoicesPage";
 import CustomersPage from "./pages/sales/CustomersPage";
@@ -38,52 +38,48 @@ import MessagesPage from "./pages/MessagesPage";
 const queryClient = new QueryClient();
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <BrowserRouter>
-        <AppLayout>
-          <Routes>
-            <Route path="/" element={<DashboardPage />} />
-            {/* Sales */}
-            <Route path="/sales/invoices" element={<SalesInvoicesPage />} />
-            <Route path="/sales/customers" element={<CustomersPage />} />
-            <Route path="/sales/quotes" element={<QuotesPage />} />
-            <Route path="/sales/returns" element={<ReturnsPage />} />
-            {/* Purchases */}
-            <Route path="/purchases/invoices" element={<PurchaseInvoicesPage />} />
-            <Route path="/purchases/suppliers" element={<SuppliersPage />} />
-            <Route path="/purchases/shipments" element={<ShipmentsPage />} />
-            <Route path="/purchases/customs" element={<CustomsPage />} />
-            {/* Warehouse */}
-            <Route path="/warehouse/inventory" element={<InventoryPage />} />
-            <Route path="/warehouse/receipts" element={<ReceiptsPage />} />
-            <Route path="/warehouse/dispatch" element={<DispatchPage />} />
-            <Route path="/warehouse/transfer" element={<TransferPage />} />
-            <Route path="/warehouse/categories" element={<CategoriesPage />} />
-            {/* Finance */}
-            <Route path="/finance/treasury" element={<TreasuryPage />} />
-            <Route path="/finance/accounts" element={<AccountsPage />} />
-            <Route path="/finance/expenses" element={<ExpensesPage />} />
-            <Route path="/finance/reports" element={<FinancialReportsPage />} />
-            {/* HR */}
-            <Route path="/hr/employees" element={<EmployeesPage />} />
-            <Route path="/hr/attendance" element={<AttendancePage />} />
-            <Route path="/hr/payroll" element={<PayrollPage />} />
-            <Route path="/hr/leaves" element={<LeavesPage />} />
-            {/* Other */}
-            <Route path="/support/tickets" element={<SupportTicketsPage />} />
-            <Route path="/realestate" element={<RealEstatePage />} />
-            <Route path="/assets" element={<AssetsPage />} />
-            <Route path="/maintenance" element={<MaintenancePage />} />
-            <Route path="/messages" element={<MessagesPage />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </AppLayout>
-      </BrowserRouter>
-    </TooltipProvider>
-  </QueryClientProvider>
+  <ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <BrowserRouter>
+          <AppLayout>
+            <Routes>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/sales/invoices" element={<SalesInvoicesPage />} />
+              <Route path="/sales/customers" element={<CustomersPage />} />
+              <Route path="/sales/quotes" element={<QuotesPage />} />
+              <Route path="/sales/returns" element={<ReturnsPage />} />
+              <Route path="/purchases/invoices" element={<PurchaseInvoicesPage />} />
+              <Route path="/purchases/suppliers" element={<SuppliersPage />} />
+              <Route path="/purchases/shipments" element={<ShipmentsPage />} />
+              <Route path="/purchases/customs" element={<CustomsPage />} />
+              <Route path="/warehouse/inventory" element={<InventoryPage />} />
+              <Route path="/warehouse/receipts" element={<ReceiptsPage />} />
+              <Route path="/warehouse/dispatch" element={<DispatchPage />} />
+              <Route path="/warehouse/transfer" element={<TransferPage />} />
+              <Route path="/warehouse/categories" element={<CategoriesPage />} />
+              <Route path="/finance/treasury" element={<TreasuryPage />} />
+              <Route path="/finance/accounts" element={<AccountsPage />} />
+              <Route path="/finance/expenses" element={<ExpensesPage />} />
+              <Route path="/finance/reports" element={<FinancialReportsPage />} />
+              <Route path="/hr/employees" element={<EmployeesPage />} />
+              <Route path="/hr/attendance" element={<AttendancePage />} />
+              <Route path="/hr/payroll" element={<PayrollPage />} />
+              <Route path="/hr/leaves" element={<LeavesPage />} />
+              <Route path="/support/tickets" element={<SupportTicketsPage />} />
+              <Route path="/realestate" element={<RealEstatePage />} />
+              <Route path="/assets" element={<AssetsPage />} />
+              <Route path="/maintenance" element={<MaintenancePage />} />
+              <Route path="/messages" element={<MessagesPage />} />
+              <Route path="*" element={<NotFound />} />
+            </Routes>
+          </AppLayout>
+        </BrowserRouter>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ThemeProvider>
 );
 
 export default App;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -7,8 +7,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Edit } from "lucide-react";
+import { Eye, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 
 const initialInvoices = [
   { id: "PO-001", supplier: "مورد صيني - Guangzhou Trading", currency: "USD", amount: "25,000", amountEGP: "1,225,000", date: "2026-03-20", shippingType: "FOB", status: "paid" },
@@ -16,29 +17,54 @@ const initialInvoices = [
   { id: "PO-003", supplier: "مورد هندي - Mumbai Exports", currency: "USD", amount: "42,000", amountEGP: "2,058,000", date: "2026-03-10", shippingType: "CIF", status: "unpaid" },
 ];
 
-const columns = [
-  { key: "id", label: "رقم الفاتورة" },
-  { key: "supplier", label: "المورد" },
-  { key: "currency", label: "العملة" },
-  { key: "amount", label: "المبلغ" },
-  { key: "amountEGP", label: "بالجنيه المصري" },
-  { key: "shippingType", label: "نوع الشحن" },
-  { key: "date", label: "التاريخ" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-  {
-    key: "actions", label: "إجراءات", render: () => (
-      <div className="flex gap-1">
-        <Button variant="ghost" size="icon" className="h-8 w-8"><Eye className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8"><Edit className="h-4 w-4" /></Button>
-      </div>
-    )
-  },
-];
+function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex justify-between items-center py-2 border-b border-border/50 last:border-0">
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <span className="text-sm font-medium">{value}</span>
+    </div>
+  );
+}
 
 export default function PurchaseInvoicesPage() {
   const [invoices, setInvoices] = useState(initialInvoices);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ supplier: "", currency: "USD", amount: "", shippingType: "FOB" });
+  const [reviewInv, setReviewInv] = useState<any>(null);
+  const printRef = useRef<HTMLDivElement>(null);
+
+  const columns = [
+    { key: "id", label: "رقم الفاتورة" },
+    { key: "supplier", label: "المورد" },
+    { key: "currency", label: "العملة" },
+    { key: "amount", label: "المبلغ" },
+    { key: "amountEGP", label: "بالجنيه المصري" },
+    { key: "shippingType", label: "نوع الشحن" },
+    { key: "date", label: "التاريخ" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewInv(row); }}><Eye className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation();
+            setInvoices(invoices.filter(inv => inv.id !== row.id));
+            toast.success("تم حذف الفاتورة");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handlePrint = () => {
+    const content = printRef.current;
+    if (!content) return;
+    const pw = window.open("", "_blank");
+    if (!pw) return;
+    pw.document.write(`<!DOCTYPE html><html dir="rtl"><head><meta charset="utf-8"><title>فاتورة شراء ${reviewInv?.id}</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Cairo',sans-serif;direction:rtl;padding:20px;color:#1a1a2e}.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee}.label{color:#666;font-size:13px}.val{font-weight:600;font-size:13px}.header{background:#1a1a2e;color:white;padding:20px;border-radius:8px 8px 0 0;display:flex;justify-content:space-between;align-items:center}.total{background:#f8f8fc;padding:20px;display:flex;justify-content:space-between;font-weight:700;font-size:18px}.footer{text-align:center;padding:12px;font-size:11px;color:#999;border-top:1px solid #eee}</style></head><body>${content.innerHTML}</body></html>`);
+    pw.document.close();
+    setTimeout(() => pw.print(), 500);
+  };
 
   const handleAdd = () => {
     if (!form.supplier || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
@@ -56,7 +82,9 @@ export default function PurchaseInvoicesPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={() => setOpen(true)} />
-      <DataTable columns={columns} data={invoices} />
+      <DataTable columns={columns} data={invoices} onRowClick={(row) => setReviewInv(row)} />
+
+      {/* Add Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>فاتورة شراء جديدة</DialogTitle></DialogHeader>
@@ -77,6 +105,43 @@ export default function PurchaseInvoicesPage() {
             <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /></div>
           </div>
           <DialogFooter><Button onClick={handleAdd}>إضافة</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Review Dialog */}
+      <Dialog open={!!reviewInv} onOpenChange={() => setReviewInv(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between">
+              <span>مراجعة فاتورة الشراء {reviewInv?.id}</span>
+              <Button onClick={handlePrint} className="gap-2" size="sm"><Printer className="h-4 w-4" />طباعة</Button>
+            </DialogTitle>
+          </DialogHeader>
+          {reviewInv && (
+            <div ref={printRef}>
+              <div style={{ border: "2px solid #1a1a2e", borderRadius: "12px", overflow: "hidden" }}>
+                <div style={{ background: "#1a1a2e", color: "white", padding: "20px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    <div style={{ fontSize: "18px", fontWeight: 800 }}>أبناء محمد التمنه</div>
+                    <div style={{ fontSize: "11px", opacity: 0.8 }}>فاتورة مشتريات</div>
+                  </div>
+                  <div style={{ background: "rgba(255,255,255,0.15)", padding: "6px 14px", borderRadius: "8px", fontWeight: 700 }}>{reviewInv.id}</div>
+                </div>
+                <div style={{ padding: "16px 20px" }}>
+                  <DetailRow label="المورد" value={reviewInv.supplier} />
+                  <DetailRow label="العملة" value={<Badge variant="outline">{reviewInv.currency}</Badge>} />
+                  <DetailRow label="المبلغ بالعملة" value={`${reviewInv.amount} ${reviewInv.currency}`} />
+                  <DetailRow label="المبلغ بالجنيه" value={<span className="font-bold text-primary">{reviewInv.amountEGP} ج.م</span>} />
+                  <DetailRow label="نوع الشحن" value={<Badge variant="outline">{reviewInv.shippingType}</Badge>} />
+                  <DetailRow label="التاريخ" value={reviewInv.date} />
+                  <DetailRow label="الحالة" value={<StatusBadge status={reviewInv.status} />} />
+                </div>
+                <div style={{ padding: "12px 20px", textAlign: "center", fontSize: "11px", color: "#999", borderTop: "1px solid #eee" }}>
+                  أبناء محمد التمنه للاستيراد والتصدير © 2026
+                </div>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>
