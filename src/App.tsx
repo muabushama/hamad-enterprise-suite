@@ -3,8 +3,37 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import Index from "./pages/Index.tsx";
+import { AppLayout } from "@/components/AppLayout";
 import NotFound from "./pages/NotFound.tsx";
+
+// Pages
+import DashboardPage from "./pages/DashboardPage";
+import SalesInvoicesPage from "./pages/sales/SalesInvoicesPage";
+import CustomersPage from "./pages/sales/CustomersPage";
+import QuotesPage from "./pages/sales/QuotesPage";
+import ReturnsPage from "./pages/sales/ReturnsPage";
+import PurchaseInvoicesPage from "./pages/purchases/PurchaseInvoicesPage";
+import SuppliersPage from "./pages/purchases/SuppliersPage";
+import ShipmentsPage from "./pages/purchases/ShipmentsPage";
+import CustomsPage from "./pages/purchases/CustomsPage";
+import InventoryPage from "./pages/warehouse/InventoryPage";
+import ReceiptsPage from "./pages/warehouse/ReceiptsPage";
+import DispatchPage from "./pages/warehouse/DispatchPage";
+import TransferPage from "./pages/warehouse/TransferPage";
+import CategoriesPage from "./pages/warehouse/CategoriesPage";
+import TreasuryPage from "./pages/finance/TreasuryPage";
+import AccountsPage from "./pages/finance/AccountsPage";
+import ExpensesPage from "./pages/finance/ExpensesPage";
+import FinancialReportsPage from "./pages/finance/FinancialReportsPage";
+import EmployeesPage from "./pages/hr/EmployeesPage";
+import AttendancePage from "./pages/hr/AttendancePage";
+import PayrollPage from "./pages/hr/PayrollPage";
+import LeavesPage from "./pages/hr/LeavesPage";
+import SupportTicketsPage from "./pages/support/SupportTicketsPage";
+import RealEstatePage from "./pages/RealEstatePage";
+import AssetsPage from "./pages/AssetsPage";
+import MaintenancePage from "./pages/MaintenancePage";
+import MessagesPage from "./pages/MessagesPage";
 
 const queryClient = new QueryClient();
 
@@ -14,11 +43,44 @@ const App = () => (
       <Toaster />
       <Sonner />
       <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Index />} />
-          {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-          <Route path="*" element={<NotFound />} />
-        </Routes>
+        <AppLayout>
+          <Routes>
+            <Route path="/" element={<DashboardPage />} />
+            {/* Sales */}
+            <Route path="/sales/invoices" element={<SalesInvoicesPage />} />
+            <Route path="/sales/customers" element={<CustomersPage />} />
+            <Route path="/sales/quotes" element={<QuotesPage />} />
+            <Route path="/sales/returns" element={<ReturnsPage />} />
+            {/* Purchases */}
+            <Route path="/purchases/invoices" element={<PurchaseInvoicesPage />} />
+            <Route path="/purchases/suppliers" element={<SuppliersPage />} />
+            <Route path="/purchases/shipments" element={<ShipmentsPage />} />
+            <Route path="/purchases/customs" element={<CustomsPage />} />
+            {/* Warehouse */}
+            <Route path="/warehouse/inventory" element={<InventoryPage />} />
+            <Route path="/warehouse/receipts" element={<ReceiptsPage />} />
+            <Route path="/warehouse/dispatch" element={<DispatchPage />} />
+            <Route path="/warehouse/transfer" element={<TransferPage />} />
+            <Route path="/warehouse/categories" element={<CategoriesPage />} />
+            {/* Finance */}
+            <Route path="/finance/treasury" element={<TreasuryPage />} />
+            <Route path="/finance/accounts" element={<AccountsPage />} />
+            <Route path="/finance/expenses" element={<ExpensesPage />} />
+            <Route path="/finance/reports" element={<FinancialReportsPage />} />
+            {/* HR */}
+            <Route path="/hr/employees" element={<EmployeesPage />} />
+            <Route path="/hr/attendance" element={<AttendancePage />} />
+            <Route path="/hr/payroll" element={<PayrollPage />} />
+            <Route path="/hr/leaves" element={<LeavesPage />} />
+            {/* Other */}
+            <Route path="/support/tickets" element={<SupportTicketsPage />} />
+            <Route path="/realestate" element={<RealEstatePage />} />
+            <Route path="/assets" element={<AssetsPage />} />
+            <Route path="/maintenance" element={<MaintenancePage />} />
+            <Route path="/messages" element={<MessagesPage />} />
+            <Route path="*" element={<NotFound />} />
+          </Routes>
+        </AppLayout>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>
