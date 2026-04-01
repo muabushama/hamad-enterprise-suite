@@ -120,7 +120,11 @@
   }
 
   body {
-    @apply bg-background text-foreground font-cairo;
+    @apply bg-background text-foreground font-cairo font-bold;
+  }
+
+  .dark body, .dark {
+    @apply font-bold;
   }
 }
 
