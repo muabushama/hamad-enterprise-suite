@@ -1,0 +1,67 @@
+import { useState } from "react";
+import { PageHeader } from "@/components/PageHeader";
+import { DataTable } from "@/components/DataTable";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Eye, Edit } from "lucide-react";
+import { toast } from "sonner";
+
+const initialSuppliers = [
+  { id: "SUP-001", name: "Guangzhou Trading Co.", country: "الصين", phone: "+86 20 1234", currency: "USD", balance: "125,000", status: "active" },
+  { id: "SUP-002", name: "Istanbul Metals Ltd.", country: "تركيا", phone: "+90 212 5678", currency: "EUR", balance: "85,000", status: "active" },
+  { id: "SUP-003", name: "Mumbai Exports Pvt.", country: "الهند", phone: "+91 22 9012", currency: "USD", balance: "42,000", status: "active" },
+  { id: "SUP-004", name: "Milan Fashion Group", country: "إيطاليا", phone: "+39 02 3456", currency: "EUR", balance: "0", status: "inactive" },
+];
+
+const columns = [
+  { key: "id", label: "كود المورد" },
+  { key: "name", label: "الاسم" },
+  { key: "country", label: "البلد" },
+  { key: "phone", label: "الهاتف" },
+  { key: "currency", label: "العملة" },
+  { key: "balance", label: "الرصيد" },
+  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+  {
+    key: "actions", label: "إجراءات", render: () => (
+      <div className="flex gap-1">
+        <Button variant="ghost" size="icon" className="h-8 w-8"><Eye className="h-4 w-4" /></Button>
+        <Button variant="ghost" size="icon" className="h-8 w-8"><Edit className="h-4 w-4" /></Button>
+      </div>
+    )
+  },
+];
+
+export default function SuppliersPage() {
+  const [suppliers, setSuppliers] = useState(initialSuppliers);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", country: "", phone: "", currency: "USD" });
+
+  const handleAdd = () => {
+    if (!form.name) { toast.error("يرجى ملء الاسم"); return; }
+    setSuppliers([{ id: `SUP-${String(suppliers.length + 1).padStart(3, "0")}`, ...form, balance: "0", status: "active" }, ...suppliers]);
+    setOpen(false);
+    setForm({ name: "", country: "", phone: "", currency: "USD" });
+    toast.success("تم إضافة المورد");
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="الموردين" subtitle="إدارة الموردين الخارجيين" actionLabel="مورد جديد" onAction={() => setOpen(true)} />
+      <DataTable columns={columns} data={suppliers} />
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>إضافة مورد جديد</DialogTitle></DialogHeader>
+          <div className="space-y-4 py-4">
+            <div><Label>الاسم</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
+            <div><Label>البلد</Label><Input value={form.country} onChange={e => setForm({...form, country: e.target.value})} /></div>
+            <div><Label>الهاتف</Label><Input value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
+          </div>
+          <DialogFooter><Button onClick={handleAdd}>إضافة</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

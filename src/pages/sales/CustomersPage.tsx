@@ -1,0 +1,86 @@
+import { useState } from "react";
+import { PageHeader } from "@/components/PageHeader";
+import { DataTable } from "@/components/DataTable";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Eye, Edit, Trash2, Phone, Mail } from "lucide-react";
+import { toast } from "sonner";
+
+const initialCustomers = [
+  { id: "C-001", name: "شركة النور للتجارة", type: "B2B", category: "جملة", phone: "01012345678", balance: "45,000", status: "active", salesperson: "أحمد محمد" },
+  { id: "C-002", name: "مؤسسة الأمل", type: "B2B", category: "نصف جملة", phone: "01112345678", balance: "128,500", status: "active", salesperson: "محمود علي" },
+  { id: "C-003", name: "محلات السلام", type: "B2C", category: "قطاعي", phone: "01212345678", balance: "0", status: "active", salesperson: "أحمد محمد" },
+  { id: "C-004", name: "شركة المستقبل", type: "B2B", category: "جملة الجملة", phone: "01512345678", balance: "89,200", status: "inactive", salesperson: "خالد حسن" },
+  { id: "C-005", name: "ورشة الفنون", type: "B2C", category: "ورش", phone: "01012345999", balance: "12,000", status: "active", salesperson: "محمود علي" },
+];
+
+const columns = [
+  { key: "id", label: "كود العميل" },
+  { key: "name", label: "الاسم" },
+  { key: "type", label: "النوع" },
+  { key: "category", label: "التصنيف" },
+  { key: "phone", label: "الهاتف" },
+  { key: "salesperson", label: "البائع المسؤول" },
+  { key: "balance", label: "الرصيد (ج.م)" },
+  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+  {
+    key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+      <div className="flex gap-1">
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary"><Eye className="h-4 w-4" /></Button>
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary"><Edit className="h-4 w-4" /></Button>
+      </div>
+    )
+  },
+];
+
+export default function CustomersPage() {
+  const [customers, setCustomers] = useState(initialCustomers);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" });
+
+  const handleAdd = () => {
+    if (!form.name || !form.phone) { toast.error("يرجى ملء جميع الحقول"); return; }
+    setCustomers([{ id: `C-${String(customers.length + 1).padStart(3, "0")}`, ...form, balance: "0", status: "active" }, ...customers]);
+    setOpen(false);
+    setForm({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" });
+    toast.success("تم إضافة العميل بنجاح");
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="العملاء" subtitle="إدارة بيانات العملاء وحساباتهم" actionLabel="عميل جديد" onAction={() => setOpen(true)} />
+      <DataTable columns={columns} data={customers} />
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>إضافة عميل جديد</DialogTitle></DialogHeader>
+          <div className="space-y-4 py-4">
+            <div><Label>اسم العميل</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
+            <div><Label>النوع</Label>
+              <Select value={form.type} onValueChange={v => setForm({...form, type: v})}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="B2B">B2B</SelectItem><SelectItem value="B2C">B2C</SelectItem></SelectContent>
+              </Select>
+            </div>
+            <div><Label>التصنيف</Label>
+              <Select value={form.category} onValueChange={v => setForm({...form, category: v})}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="جملة">جملة</SelectItem><SelectItem value="نصف جملة">نصف جملة</SelectItem>
+                  <SelectItem value="جملة الجملة">جملة الجملة</SelectItem><SelectItem value="قطاعي">قطاعي</SelectItem>
+                  <SelectItem value="ورش">الورش</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div><Label>الهاتف</Label><Input value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
+            <div><Label>البائع المسؤول</Label><Input value={form.salesperson} onChange={e => setForm({...form, salesperson: e.target.value})} /></div>
+          </div>
+          <DialogFooter><Button onClick={handleAdd}>إضافة العميل</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
