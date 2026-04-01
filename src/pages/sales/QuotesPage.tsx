@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Edit, Trash2 } from "lucide-react";
+import { Eye, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialQuotes = [
@@ -19,6 +19,7 @@ export default function QuotesPage() {
   const [quotes, setQuotes] = useState(initialQuotes);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
+  const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ customer: "", amount: "", validUntil: "" });
 
   const openEdit = (row: any) => {
@@ -37,6 +38,7 @@ export default function QuotesPage() {
     {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
             e.stopPropagation(); setQuotes(quotes.filter(q => q.id !== row.id)); toast.success("تم حذف عرض السعر");
@@ -53,16 +55,13 @@ export default function QuotesPage() {
       toast.success("تم تعديل عرض السعر");
     } else {
       setQuotes([{
-        id: `Q-${String(quotes.length + 1).padStart(3, "0")}`,
-        customer: form.customer, amount: `${form.amount} ج.م`,
+        id: `Q-${String(quotes.length + 1).padStart(3, "0")}`, customer: form.customer, amount: `${form.amount} ج.م`,
         date: new Date().toISOString().split("T")[0],
-        validUntil: form.validUntil || new Date(Date.now() + 15 * 86400000).toISOString().split("T")[0],
-        status: "pending",
+        validUntil: form.validUntil || new Date(Date.now() + 15 * 86400000).toISOString().split("T")[0], status: "pending",
       }, ...quotes]);
       toast.success("تم إضافة عرض السعر");
     }
-    setOpen(false); setEditItem(null);
-    setForm({ customer: "", amount: "", validUntil: "" });
+    setOpen(false); setEditItem(null); setForm({ customer: "", amount: "", validUntil: "" });
   };
 
   const openAdd = () => { setEditItem(null); setForm({ customer: "", amount: "", validUntil: "" }); setOpen(true); };
@@ -70,13 +69,40 @@ export default function QuotesPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="عروض الأسعار" subtitle="إدارة عروض الأسعار المقدمة للعملاء" actionLabel="عرض سعر جديد" onAction={openAdd} />
-      <DataTable columns={columns} data={quotes} />
+      <DataTable columns={columns} data={quotes} onRowClick={(row) => setReviewItem(row)} />
+
+      <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>تفاصيل عرض السعر - {reviewItem?.id}</DialogTitle></DialogHeader>
+          {reviewItem && (
+            <div className="space-y-3 py-4">
+              {[
+                { label: "رقم العرض", value: reviewItem.id },
+                { label: "العميل", value: reviewItem.customer },
+                { label: "المبلغ", value: reviewItem.amount },
+                { label: "التاريخ", value: reviewItem.date },
+                { label: "صالح حتى", value: reviewItem.validUntil },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex justify-between items-center py-2 border-b border-border/50">
+                  <span className="text-sm text-muted-foreground">{label}</span>
+                  <span className="text-sm font-medium">{value}</span>
+                </div>
+              ))}
+              <div className="flex justify-between items-center py-2">
+                <span className="text-sm text-muted-foreground">الحالة</span>
+                <StatusBadge status={reviewItem.status} />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{editItem ? "تعديل عرض السعر" : "عرض سعر جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
-            <div><Label>العميل</Label><Input value={form.customer} onChange={e => setForm({...form, customer: e.target.value})} placeholder="اسم العميل" /></div>
-            <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} placeholder="المبلغ بالجنيه" /></div>
+            <div><Label>العميل</Label><Input value={form.customer} onChange={e => setForm({...form, customer: e.target.value})} /></div>
+            <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /></div>
             <div><Label>صالح حتى</Label><Input type="date" value={form.validUntil} onChange={e => setForm({...form, validUntil: e.target.value})} /></div>
           </div>
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة العرض"}</Button></DialogFooter>
