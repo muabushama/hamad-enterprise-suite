@@ -105,7 +105,7 @@ export function AppSidebar() {
           <Collapsible key={group.label} defaultOpen className="group/collapsible">
             <SidebarGroup>
               <CollapsibleTrigger asChild>
-                <SidebarGroupLabel className="text-sidebar-foreground/50 hover:text-sidebar-foreground cursor-pointer flex items-center justify-between text-xs">
+                <SidebarGroupLabel className="text-sidebar-foreground hover:text-sidebar-primary cursor-pointer flex items-center justify-between text-xs font-bold border border-sidebar-border rounded-lg px-3 py-2 mb-1 bg-sidebar-accent/30">
                   {!collapsed && group.label}
                   {!collapsed && <ChevronDown className="h-3 w-3 transition-transform group-data-[state=open]/collapsible:rotate-180" />}
                 </SidebarGroupLabel>
