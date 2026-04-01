@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Edit, Trash2 } from "lucide-react";
+import { Eye, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialEmployees = [
@@ -22,6 +22,7 @@ export default function EmployeesPage() {
   const [employees, setEmployees] = useState(initialEmployees);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
+  const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", department: "المبيعات", position: "", phone: "", salary: "" });
 
   const openEdit = (row: any) => {
@@ -42,6 +43,7 @@ export default function EmployeesPage() {
     {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
             e.stopPropagation(); setEmployees(employees.filter(emp => emp.id !== row.id)); toast.success("تم حذف الموظف");
@@ -57,14 +59,10 @@ export default function EmployeesPage() {
       setEmployees(employees.map(emp => emp.id === editItem.id ? { ...emp, ...form } : emp));
       toast.success("تم تعديل بيانات الموظف");
     } else {
-      setEmployees([{
-        id: `EMP-${String(employees.length + 1).padStart(3, "0")}`,
-        ...form, joinDate: new Date().toISOString().split("T")[0], status: "active",
-      }, ...employees]);
+      setEmployees([{ id: `EMP-${String(employees.length + 1).padStart(3, "0")}`, ...form, joinDate: new Date().toISOString().split("T")[0], status: "active" }, ...employees]);
       toast.success("تم إضافة الموظف");
     }
     setOpen(false); setEditItem(null);
-    setForm({ name: "", department: "المبيعات", position: "", phone: "", salary: "" });
   };
 
   const openAdd = () => { setEditItem(null); setForm({ name: "", department: "المبيعات", position: "", phone: "", salary: "" }); setOpen(true); };
@@ -72,7 +70,36 @@ export default function EmployeesPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="الموظفين" subtitle="إدارة بيانات الموظفين والملفات الشخصية" actionLabel="موظف جديد" onAction={openAdd} />
-      <DataTable columns={columns} data={employees} />
+      <DataTable columns={columns} data={employees} onRowClick={(row) => setReviewItem(row)} />
+
+      <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>ملف الموظف - {reviewItem?.name}</DialogTitle></DialogHeader>
+          {reviewItem && (
+            <div className="space-y-3 py-4">
+              {[
+                { label: "كود الموظف", value: reviewItem.id },
+                { label: "الاسم", value: reviewItem.name },
+                { label: "القسم", value: reviewItem.department },
+                { label: "الوظيفة", value: reviewItem.position },
+                { label: "الهاتف", value: reviewItem.phone },
+                { label: "الراتب", value: `${reviewItem.salary} ج.م` },
+                { label: "تاريخ التعيين", value: reviewItem.joinDate },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex justify-between items-center py-2 border-b border-border/50">
+                  <span className="text-sm text-muted-foreground">{label}</span>
+                  <span className="text-sm font-medium">{value}</span>
+                </div>
+              ))}
+              <div className="flex justify-between items-center py-2">
+                <span className="text-sm text-muted-foreground">الحالة</span>
+                <StatusBadge status={reviewItem.status} />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{editItem ? "تعديل بيانات الموظف" : "إضافة موظف جديد"}</DialogTitle></DialogHeader>
