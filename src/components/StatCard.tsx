@@ -8,11 +8,12 @@ interface StatCardProps {
   changeType?: "positive" | "negative" | "neutral";
   icon: LucideIcon;
   iconColor?: string;
+  onClick?: () => void;
 }
 
-export function StatCard({ title, value, change, changeType = "neutral", icon: Icon, iconColor }: StatCardProps) {
+export function StatCard({ title, value, change, changeType = "neutral", icon: Icon, iconColor, onClick }: StatCardProps) {
   return (
-    <div className="stat-card animate-fade-in">
+    <div className={cn("stat-card animate-fade-in", onClick && "cursor-pointer hover:ring-2 hover:ring-primary/20")} onClick={onClick}>
       <div className="flex items-start justify-between">
         <div>
           <p className="text-sm text-muted-foreground mb-1">{title}</p>

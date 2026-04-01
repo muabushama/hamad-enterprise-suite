@@ -12,9 +12,10 @@ interface DataTableProps {
   columns: Column[];
   data: any[];
   emptyMessage?: string;
+  onRowClick?: (row: any) => void;
 }
 
-export function DataTable({ columns, data, emptyMessage = "لا توجد بيانات" }: DataTableProps) {
+export function DataTable({ columns, data, emptyMessage = "لا توجد بيانات", onRowClick }: DataTableProps) {
   return (
     <div className="rounded-xl border border-border bg-card overflow-hidden">
       <Table>
@@ -34,7 +35,11 @@ export function DataTable({ columns, data, emptyMessage = "لا توجد بيا�
             </TableRow>
           ) : (
             data.map((row, i) => (
-              <TableRow key={i} className="hover:bg-muted/30 transition-colors">
+              <TableRow
+                key={i}
+                className={`hover:bg-muted/30 transition-colors ${onRowClick ? "cursor-pointer" : ""}`}
+                onClick={() => onRowClick?.(row)}
+              >
                 {columns.map((col) => (
                   <TableCell key={col.key}>
                     {col.render ? col.render(row[col.key], row) : row[col.key]}
