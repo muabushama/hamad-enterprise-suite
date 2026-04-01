@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Edit } from "lucide-react";
+import { Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialEmployees = [
@@ -18,48 +18,64 @@ const initialEmployees = [
   { id: "EMP-005", name: "عمر حسين", department: "المخازن", position: "عامل مخزن", phone: "01012345999", salary: "5,000", joinDate: "2025-01-01", status: "active" },
 ];
 
-const columns = [
-  { key: "id", label: "كود الموظف" },
-  { key: "name", label: "الاسم" },
-  { key: "department", label: "القسم" },
-  { key: "position", label: "الوظيفة" },
-  { key: "phone", label: "الهاتف" },
-  { key: "salary", label: "الراتب (ج.م)" },
-  { key: "joinDate", label: "تاريخ التعيين" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-  {
-    key: "actions", label: "إجراءات", render: () => (
-      <div className="flex gap-1">
-        <Button variant="ghost" size="icon" className="h-8 w-8"><Eye className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8"><Edit className="h-4 w-4" /></Button>
-      </div>
-    )
-  },
-];
-
 export default function EmployeesPage() {
   const [employees, setEmployees] = useState(initialEmployees);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", department: "المبيعات", position: "", phone: "", salary: "" });
 
-  const handleAdd = () => {
-    if (!form.name) { toast.error("يرجى ملء الاسم"); return; }
-    setEmployees([{
-      id: `EMP-${String(employees.length + 1).padStart(3, "0")}`,
-      ...form, joinDate: new Date().toISOString().split("T")[0], status: "active",
-    }, ...employees]);
-    setOpen(false);
-    setForm({ name: "", department: "المبيعات", position: "", phone: "", salary: "" });
-    toast.success("تم إضافة الموظف");
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ name: row.name, department: row.department, position: row.position, phone: row.phone, salary: row.salary.replace(/,/g, "") });
+    setOpen(true);
   };
+
+  const columns = [
+    { key: "id", label: "كود الموظف" },
+    { key: "name", label: "الاسم" },
+    { key: "department", label: "القسم" },
+    { key: "position", label: "الوظيفة" },
+    { key: "phone", label: "الهاتف" },
+    { key: "salary", label: "الراتب (ج.م)" },
+    { key: "joinDate", label: "تاريخ التعيين" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation(); setEmployees(employees.filter(emp => emp.id !== row.id)); toast.success("تم حذف الموظف");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
+    if (!form.name) { toast.error("يرجى ملء الاسم"); return; }
+    if (editItem) {
+      setEmployees(employees.map(emp => emp.id === editItem.id ? { ...emp, ...form } : emp));
+      toast.success("تم تعديل بيانات الموظف");
+    } else {
+      setEmployees([{
+        id: `EMP-${String(employees.length + 1).padStart(3, "0")}`,
+        ...form, joinDate: new Date().toISOString().split("T")[0], status: "active",
+      }, ...employees]);
+      toast.success("تم إضافة الموظف");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ name: "", department: "المبيعات", position: "", phone: "", salary: "" });
+  };
+
+  const openAdd = () => { setEditItem(null); setForm({ name: "", department: "المبيعات", position: "", phone: "", salary: "" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الموظفين" subtitle="إدارة بيانات الموظفين والملفات الشخصية" actionLabel="موظف جديد" onAction={() => setOpen(true)} />
+      <PageHeader title="الموظفين" subtitle="إدارة بيانات الموظفين والملفات الشخصية" actionLabel="موظف جديد" onAction={openAdd} />
       <DataTable columns={columns} data={employees} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>إضافة موظف جديد</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل بيانات الموظف" : "إضافة موظف جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>الاسم</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
             <div><Label>القسم</Label>
@@ -76,7 +92,7 @@ export default function EmployeesPage() {
             <div><Label>الهاتف</Label><Input value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
             <div><Label>الراتب</Label><Input type="number" value={form.salary} onChange={e => setForm({...form, salary: e.target.value})} /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

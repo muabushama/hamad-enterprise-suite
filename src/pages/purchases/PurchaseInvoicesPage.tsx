@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Printer, Trash2 } from "lucide-react";
+import { Eye, Edit, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 
@@ -29,9 +29,16 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
 export default function PurchaseInvoicesPage() {
   const [invoices, setInvoices] = useState(initialInvoices);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ supplier: "", currency: "USD", amount: "", shippingType: "FOB" });
   const [reviewInv, setReviewInv] = useState<any>(null);
   const printRef = useRef<HTMLDivElement>(null);
+
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ supplier: row.supplier, currency: row.currency, amount: row.amount.replace(/,/g, ""), shippingType: row.shippingType });
+    setOpen(true);
+  };
 
   const columns = [
     { key: "id", label: "رقم الفاتورة" },
@@ -46,10 +53,9 @@ export default function PurchaseInvoicesPage() {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewInv(row); }}><Eye className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation();
-            setInvoices(invoices.filter(inv => inv.id !== row.id));
-            toast.success("تم حذف الفاتورة");
+            e.stopPropagation(); setInvoices(invoices.filter(inv => inv.id !== row.id)); toast.success("تم حذف الفاتورة");
           }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
@@ -61,33 +67,42 @@ export default function PurchaseInvoicesPage() {
     if (!content) return;
     const pw = window.open("", "_blank");
     if (!pw) return;
-    pw.document.write(`<!DOCTYPE html><html dir="rtl"><head><meta charset="utf-8"><title>فاتورة شراء ${reviewInv?.id}</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Cairo',sans-serif;direction:rtl;padding:20px;color:#1a1a2e}.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee}.label{color:#666;font-size:13px}.val{font-weight:600;font-size:13px}.header{background:#1a1a2e;color:white;padding:20px;border-radius:8px 8px 0 0;display:flex;justify-content:space-between;align-items:center}.total{background:#f8f8fc;padding:20px;display:flex;justify-content:space-between;font-weight:700;font-size:18px}.footer{text-align:center;padding:12px;font-size:11px;color:#999;border-top:1px solid #eee}</style></head><body>${content.innerHTML}</body></html>`);
+    pw.document.write(`<!DOCTYPE html><html dir="rtl"><head><meta charset="utf-8"><title>فاتورة شراء ${reviewInv?.id}</title><link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet"><style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'Cairo',sans-serif;direction:rtl;padding:20px;color:#1a1a2e}.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eee}.label{color:#666;font-size:13px}.val{font-weight:600;font-size:13px}.header{background:#1a1a2e;color:white;padding:20px;border-radius:8px 8px 0 0;display:flex;justify-content:space-between;align-items:center}</style></head><body>${content.innerHTML}</body></html>`);
     pw.document.close();
     setTimeout(() => pw.print(), 500);
   };
 
-  const handleAdd = () => {
+  const handleSave = () => {
     if (!form.supplier || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
     const rate = form.currency === "USD" ? 49 : form.currency === "EUR" ? 53 : 0.59;
-    setInvoices([{
-      id: `PO-${String(invoices.length + 1).padStart(3, "0")}`,
-      supplier: form.supplier, currency: form.currency, amount: form.amount,
-      amountEGP: String(Math.round(Number(form.amount) * rate).toLocaleString()),
-      date: new Date().toISOString().split("T")[0], shippingType: form.shippingType, status: "unpaid",
-    }, ...invoices]);
-    setOpen(false);
-    toast.success("تم إضافة فاتورة الشراء");
+    if (editItem) {
+      setInvoices(invoices.map(inv => inv.id === editItem.id ? {
+        ...inv, supplier: form.supplier, currency: form.currency, amount: form.amount,
+        amountEGP: String(Math.round(Number(form.amount) * rate).toLocaleString()), shippingType: form.shippingType,
+      } : inv));
+      toast.success("تم تعديل فاتورة الشراء");
+    } else {
+      setInvoices([{
+        id: `PO-${String(invoices.length + 1).padStart(3, "0")}`,
+        supplier: form.supplier, currency: form.currency, amount: form.amount,
+        amountEGP: String(Math.round(Number(form.amount) * rate).toLocaleString()),
+        date: new Date().toISOString().split("T")[0], shippingType: form.shippingType, status: "unpaid",
+      }, ...invoices]);
+      toast.success("تم إضافة فاتورة الشراء");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ supplier: "", currency: "USD", amount: "", shippingType: "FOB" });
   };
+
+  const openAdd = () => { setEditItem(null); setForm({ supplier: "", currency: "USD", amount: "", shippingType: "FOB" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={() => setOpen(true)} />
+      <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={openAdd} />
       <DataTable columns={columns} data={invoices} onRowClick={(row) => setReviewInv(row)} />
-
-      {/* Add Dialog */}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>فاتورة شراء جديدة</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل فاتورة الشراء" : "فاتورة شراء جديدة"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>المورد</Label><Input value={form.supplier} onChange={e => setForm({...form, supplier: e.target.value})} /></div>
             <div><Label>العملة</Label>
@@ -104,11 +119,9 @@ export default function PurchaseInvoicesPage() {
             </div>
             <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Review Dialog */}
       <Dialog open={!!reviewInv} onOpenChange={() => setReviewInv(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -121,10 +134,7 @@ export default function PurchaseInvoicesPage() {
             <div ref={printRef}>
               <div style={{ border: "2px solid #1a1a2e", borderRadius: "12px", overflow: "hidden" }}>
                 <div style={{ background: "#1a1a2e", color: "white", padding: "20px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <div>
-                    <div style={{ fontSize: "18px", fontWeight: 800 }}>أبناء محمد التمنه</div>
-                    <div style={{ fontSize: "11px", opacity: 0.8 }}>فاتورة مشتريات</div>
-                  </div>
+                  <div><div style={{ fontSize: "18px", fontWeight: 800 }}>أبناء محمد التمنه</div><div style={{ fontSize: "11px", opacity: 0.8 }}>فاتورة مشتريات</div></div>
                   <div style={{ background: "rgba(255,255,255,0.15)", padding: "6px 14px", borderRadius: "8px", fontWeight: 700 }}>{reviewInv.id}</div>
                 </div>
                 <div style={{ padding: "16px 20px" }}>

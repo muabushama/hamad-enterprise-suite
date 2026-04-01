@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialReturns = [
@@ -14,40 +15,64 @@ const initialReturns = [
   { id: "RET-002", invoice: "INV-004", customer: "شركة المستقبل", amount: "12,000 ج.م", date: "2026-03-25", reason: "خطأ في الطلب", status: "pending" },
 ];
 
-const columns = [
-  { key: "id", label: "رقم المرتجع" },
-  { key: "invoice", label: "رقم الفاتورة" },
-  { key: "customer", label: "العميل" },
-  { key: "amount", label: "المبلغ" },
-  { key: "reason", label: "السبب" },
-  { key: "date", label: "التاريخ" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-];
-
 export default function ReturnsPage() {
   const [returns, setReturns] = useState(initialReturns);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ invoice: "", customer: "", amount: "", reason: "عيب صناعة" });
 
-  const handleAdd = () => {
-    if (!form.invoice || !form.customer || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
-    setReturns([{
-      id: `RET-${String(returns.length + 1).padStart(3, "0")}`,
-      invoice: form.invoice, customer: form.customer, amount: `${form.amount} ج.م`,
-      date: new Date().toISOString().split("T")[0], reason: form.reason, status: "pending",
-    }, ...returns]);
-    setOpen(false);
-    setForm({ invoice: "", customer: "", amount: "", reason: "عيب صناعة" });
-    toast.success("تم إضافة المرتجع");
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ invoice: row.invoice, customer: row.customer, amount: row.amount.replace(/[^\d]/g, ""), reason: row.reason });
+    setOpen(true);
   };
+
+  const columns = [
+    { key: "id", label: "رقم المرتجع" },
+    { key: "invoice", label: "رقم الفاتورة" },
+    { key: "customer", label: "العميل" },
+    { key: "amount", label: "المبلغ" },
+    { key: "reason", label: "السبب" },
+    { key: "date", label: "التاريخ" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation(); setReturns(returns.filter(r => r.id !== row.id)); toast.success("تم حذف المرتجع");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
+    if (!form.invoice || !form.customer || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
+    if (editItem) {
+      setReturns(returns.map(r => r.id === editItem.id ? { ...r, invoice: form.invoice, customer: form.customer, amount: `${form.amount} ج.م`, reason: form.reason } : r));
+      toast.success("تم تعديل المرتجع");
+    } else {
+      setReturns([{
+        id: `RET-${String(returns.length + 1).padStart(3, "0")}`,
+        invoice: form.invoice, customer: form.customer, amount: `${form.amount} ج.م`,
+        date: new Date().toISOString().split("T")[0], reason: form.reason, status: "pending",
+      }, ...returns]);
+      toast.success("تم إضافة المرتجع");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ invoice: "", customer: "", amount: "", reason: "عيب صناعة" });
+  };
+
+  const openAdd = () => { setEditItem(null); setForm({ invoice: "", customer: "", amount: "", reason: "عيب صناعة" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="المرتجعات" subtitle="إدارة مرتجعات المبيعات" actionLabel="مرتجع جديد" onAction={() => setOpen(true)} />
+      <PageHeader title="المرتجعات" subtitle="إدارة مرتجعات المبيعات" actionLabel="مرتجع جديد" onAction={openAdd} />
       <DataTable columns={columns} data={returns} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>مرتجع جديد</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل المرتجع" : "مرتجع جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>رقم الفاتورة</Label><Input value={form.invoice} onChange={e => setForm({...form, invoice: e.target.value})} placeholder="INV-XXX" /></div>
             <div><Label>العميل</Label><Input value={form.customer} onChange={e => setForm({...form, customer: e.target.value})} /></div>
@@ -64,7 +89,7 @@ export default function ReturnsPage() {
               </Select>
             </div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة المرتجع</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة المرتجع"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

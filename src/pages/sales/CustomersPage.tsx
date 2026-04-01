@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Edit, Trash2, Phone, Mail } from "lucide-react";
+import { Eye, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialCustomers = [
@@ -18,45 +18,63 @@ const initialCustomers = [
   { id: "C-005", name: "ورشة الفنون", type: "B2C", category: "ورش", phone: "01012345999", balance: "12,000", status: "active", salesperson: "محمود علي" },
 ];
 
-const columns = [
-  { key: "id", label: "كود العميل" },
-  { key: "name", label: "الاسم" },
-  { key: "type", label: "النوع" },
-  { key: "category", label: "التصنيف" },
-  { key: "phone", label: "الهاتف" },
-  { key: "salesperson", label: "البائع المسؤول" },
-  { key: "balance", label: "الرصيد (ج.م)" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-  {
-    key: "actions", label: "إجراءات", render: (_: any, row: any) => (
-      <div className="flex gap-1">
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary"><Eye className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary"><Edit className="h-4 w-4" /></Button>
-      </div>
-    )
-  },
-];
-
 export default function CustomersPage() {
   const [customers, setCustomers] = useState(initialCustomers);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" });
 
-  const handleAdd = () => {
-    if (!form.name || !form.phone) { toast.error("يرجى ملء جميع الحقول"); return; }
-    setCustomers([{ id: `C-${String(customers.length + 1).padStart(3, "0")}`, ...form, balance: "0", status: "active" }, ...customers]);
-    setOpen(false);
-    setForm({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" });
-    toast.success("تم إضافة العميل بنجاح");
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ name: row.name, type: row.type, category: row.category, phone: row.phone, salesperson: row.salesperson });
+    setOpen(true);
   };
+
+  const columns = [
+    { key: "id", label: "كود العميل" },
+    { key: "name", label: "الاسم" },
+    { key: "type", label: "النوع" },
+    { key: "category", label: "التصنيف" },
+    { key: "phone", label: "الهاتف" },
+    { key: "salesperson", label: "البائع المسؤول" },
+    { key: "balance", label: "الرصيد (ج.م)" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation();
+            setCustomers(customers.filter(c => c.id !== row.id));
+            toast.success("تم حذف العميل");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
+    if (!form.name || !form.phone) { toast.error("يرجى ملء جميع الحقول"); return; }
+    if (editItem) {
+      setCustomers(customers.map(c => c.id === editItem.id ? { ...c, ...form } : c));
+      toast.success("تم تعديل بيانات العميل");
+    } else {
+      setCustomers([{ id: `C-${String(customers.length + 1).padStart(3, "0")}`, ...form, balance: "0", status: "active" }, ...customers]);
+      toast.success("تم إضافة العميل بنجاح");
+    }
+    setOpen(false); setEditItem(null);
+    setForm({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" });
+  };
+
+  const openAdd = () => { setEditItem(null); setForm({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="العملاء" subtitle="إدارة بيانات العملاء وحساباتهم" actionLabel="عميل جديد" onAction={() => setOpen(true)} />
+      <PageHeader title="العملاء" subtitle="إدارة بيانات العملاء وحساباتهم" actionLabel="عميل جديد" onAction={openAdd} />
       <DataTable columns={columns} data={customers} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>إضافة عميل جديد</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل بيانات العميل" : "إضافة عميل جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>اسم العميل</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
             <div><Label>النوع</Label>
@@ -78,7 +96,7 @@ export default function CustomersPage() {
             <div><Label>الهاتف</Label><Input value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
             <div><Label>البائع المسؤول</Label><Input value={form.salesperson} onChange={e => setForm({...form, salesperson: e.target.value})} /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>إضافة العميل</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة العميل"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

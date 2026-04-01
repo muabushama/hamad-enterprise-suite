@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialLeaves = [
@@ -15,39 +16,60 @@ const initialLeaves = [
   { id: 3, name: "عمر حسين", type: "سنوية", from: "2026-04-10", to: "2026-04-15", days: 6, status: "pending" },
 ];
 
-const columns = [
-  { key: "name", label: "الموظف" },
-  { key: "type", label: "نوع الإجازة" },
-  { key: "from", label: "من" },
-  { key: "to", label: "إلى" },
-  { key: "days", label: "عدد الأيام" },
-  { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
-];
-
 export default function LeavesPage() {
   const [leaves, setLeaves] = useState(initialLeaves);
   const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", type: "سنوية", from: "", to: "" });
 
-  const handleAdd = () => {
+  const openEdit = (row: any) => {
+    setEditItem(row);
+    setForm({ name: row.name, type: row.type, from: row.from, to: row.to });
+    setOpen(true);
+  };
+
+  const columns = [
+    { key: "name", label: "الموظف" },
+    { key: "type", label: "نوع الإجازة" },
+    { key: "from", label: "من" },
+    { key: "to", label: "إلى" },
+    { key: "days", label: "عدد الأيام" },
+    { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions", label: "إجراءات", render: (_: any, row: any) => (
+        <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
+            e.stopPropagation(); setLeaves(leaves.filter(l => l.id !== row.id)); toast.success("تم الحذف");
+          }}><Trash2 className="h-4 w-4" /></Button>
+        </div>
+      )
+    },
+  ];
+
+  const handleSave = () => {
     if (!form.name || !form.from || !form.to) { toast.error("يرجى ملء جميع الحقول"); return; }
     const days = Math.ceil((new Date(form.to).getTime() - new Date(form.from).getTime()) / 86400000) + 1;
-    setLeaves([{
-      id: leaves.length + 1, name: form.name, type: form.type,
-      from: form.from, to: form.to, days, status: "pending",
-    }, ...leaves]);
-    setOpen(false);
+    if (editItem) {
+      setLeaves(leaves.map(l => l.id === editItem.id ? { ...l, name: form.name, type: form.type, from: form.from, to: form.to, days } : l));
+      toast.success("تم تعديل الإجازة");
+    } else {
+      setLeaves([{ id: leaves.length + 1, name: form.name, type: form.type, from: form.from, to: form.to, days, status: "pending" }, ...leaves]);
+      toast.success("تم تقديم طلب الإجازة");
+    }
+    setOpen(false); setEditItem(null);
     setForm({ name: "", type: "سنوية", from: "", to: "" });
-    toast.success("تم تقديم طلب الإجازة");
   };
+
+  const openAdd = () => { setEditItem(null); setForm({ name: "", type: "سنوية", from: "", to: "" }); setOpen(true); };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الإجازات" subtitle="إدارة إجازات الموظفين - سنوية / مرضية" actionLabel="طلب إجازة" onAction={() => setOpen(true)} />
+      <PageHeader title="الإجازات" subtitle="إدارة إجازات الموظفين - سنوية / مرضية" actionLabel="طلب إجازة" onAction={openAdd} />
       <DataTable columns={columns} data={leaves} />
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>طلب إجازة</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? "تعديل الإجازة" : "طلب إجازة"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div><Label>الموظف</Label><Input value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
             <div><Label>نوع الإجازة</Label>
@@ -59,7 +81,7 @@ export default function LeavesPage() {
             <div><Label>من</Label><Input type="date" value={form.from} onChange={e => setForm({...form, from: e.target.value})} /></div>
             <div><Label>إلى</Label><Input type="date" value={form.to} onChange={e => setForm({...form, to: e.target.value})} /></div>
           </div>
-          <DialogFooter><Button onClick={handleAdd}>تقديم الطلب</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "تقديم الطلب"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
