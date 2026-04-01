@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Boxes, Ship, FileCheck, Edit, Trash2 } from "lucide-react";
+import { Boxes, Ship, FileCheck, Eye, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const initialShipments = [
@@ -21,6 +21,7 @@ export default function ShipmentsPage() {
   const [shipments, setShipments] = useState(initialShipments);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
+  const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
 
   const openEdit = (row: any) => {
@@ -41,6 +42,7 @@ export default function ShipmentsPage() {
     {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
             e.stopPropagation(); setShipments(shipments.filter(s => s.id !== row.id)); toast.success("تم حذف الشحنة");
@@ -57,14 +59,12 @@ export default function ShipmentsPage() {
       toast.success("تم تعديل الشحنة");
     } else {
       setShipments([{
-        id: `SHP-${String(shipments.length + 1).padStart(3, "0")}`,
-        supplier: form.supplier, origin: form.origin, containers: Number(form.containers),
-        currency: form.currency, shippingCost: form.shippingCost, status: "shipped", eta: form.eta,
+        id: `SHP-${String(shipments.length + 1).padStart(3, "0")}`, supplier: form.supplier, origin: form.origin,
+        containers: Number(form.containers), currency: form.currency, shippingCost: form.shippingCost, status: "shipped", eta: form.eta,
       }, ...shipments]);
       toast.success("تم إضافة الشحنة");
     }
-    setOpen(false); setEditItem(null);
-    setForm({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
+    setOpen(false); setEditItem(null); setForm({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
   };
 
   const openAdd = () => { setEditItem(null); setForm({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" }); setOpen(true); };
@@ -77,7 +77,35 @@ export default function ShipmentsPage() {
         <StatCard title="بالجمارك" value={String(shipments.filter(s => s.status === "customs").length)} icon={FileCheck} iconColor="bg-warning/10 text-warning" />
         <StatCard title="إجمالي الحاويات" value={String(shipments.reduce((a, s) => a + s.containers, 0))} icon={Boxes} iconColor="bg-primary/10 text-primary" />
       </div>
-      <DataTable columns={columns} data={shipments} />
+      <DataTable columns={columns} data={shipments} onRowClick={(row) => setReviewItem(row)} />
+
+      <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>تفاصيل الشحنة - {reviewItem?.id}</DialogTitle></DialogHeader>
+          {reviewItem && (
+            <div className="space-y-3 py-4">
+              {[
+                { label: "رقم الشحنة", value: reviewItem.id },
+                { label: "المورد", value: reviewItem.supplier },
+                { label: "بلد المنشأ", value: reviewItem.origin },
+                { label: "عدد الحاويات", value: reviewItem.containers },
+                { label: "تكلفة الشحن", value: `${reviewItem.shippingCost} ${reviewItem.currency}` },
+                { label: "تاريخ الوصول", value: reviewItem.eta },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex justify-between items-center py-2 border-b border-border/50">
+                  <span className="text-sm text-muted-foreground">{label}</span>
+                  <span className="text-sm font-medium">{value}</span>
+                </div>
+              ))}
+              <div className="flex justify-between items-center py-2">
+                <span className="text-sm text-muted-foreground">الحالة</span>
+                <StatusBadge status={reviewItem.status} />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{editItem ? "تعديل الشحنة" : "شحنة جديدة"}</DialogTitle></DialogHeader>

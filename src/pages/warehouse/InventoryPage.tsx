@@ -3,7 +3,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
-import { Warehouse, Package, AlertTriangle, Edit, Trash2 } from "lucide-react";
+import { Warehouse, Package, AlertTriangle, Eye, Edit, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,7 @@ export default function InventoryPage() {
   const [items, setItems] = useState(initialItems);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
+  const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" });
 
   const openEdit = (row: any) => {
@@ -44,6 +45,7 @@ export default function InventoryPage() {
     {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
             e.stopPropagation(); setItems(items.filter(i => i.id !== row.id)); toast.success("تم حذف الصنف");
@@ -65,7 +67,6 @@ export default function InventoryPage() {
       toast.success("تم إضافة الصنف");
     }
     setOpen(false); setEditItem(null);
-    setForm({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" });
   };
 
   const openAdd = () => { setEditItem(null); setForm({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" }); setOpen(true); };
@@ -78,7 +79,37 @@ export default function InventoryPage() {
         <StatCard title="مخزون منخفض" value={String(items.filter(i => i.status === "low_stock").length)} icon={AlertTriangle} iconColor="bg-warning/10 text-warning" />
         <StatCard title="نفد المخزون" value={String(items.filter(i => i.status === "out_of_stock").length)} icon={Warehouse} iconColor="bg-destructive/10 text-destructive" />
       </div>
-      <DataTable columns={columns} data={items} />
+      <DataTable columns={columns} data={items} onRowClick={(row) => setReviewItem(row)} />
+
+      <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>تفاصيل الصنف - {reviewItem?.name}</DialogTitle></DialogHeader>
+          {reviewItem && (
+            <div className="space-y-3 py-4">
+              {[
+                { label: "كود المخزن", value: reviewItem.id },
+                { label: "اسم الصنف", value: reviewItem.name },
+                { label: "التصنيف", value: reviewItem.category },
+                { label: "بلد المنشأ", value: reviewItem.origin },
+                { label: "الدور", value: reviewItem.floor },
+                { label: "الباكية", value: reviewItem.bay },
+                { label: "الكمية", value: `${reviewItem.qty} ${reviewItem.unit}` },
+                { label: "الحد الأدنى", value: `${reviewItem.minQty} ${reviewItem.unit}` },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex justify-between items-center py-2 border-b border-border/50">
+                  <span className="text-sm text-muted-foreground">{label}</span>
+                  <span className="text-sm font-medium">{value}</span>
+                </div>
+              ))}
+              <div className="flex justify-between items-center py-2">
+                <span className="text-sm text-muted-foreground">الحالة</span>
+                <StatusBadge status={reviewItem.status} />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader><DialogTitle>{editItem ? "تعديل الصنف" : "إضافة صنف جديد"}</DialogTitle></DialogHeader>

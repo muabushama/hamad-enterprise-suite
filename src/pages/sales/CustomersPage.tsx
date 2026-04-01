@@ -22,6 +22,7 @@ export default function CustomersPage() {
   const [customers, setCustomers] = useState(initialCustomers);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
+  const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", type: "B2B", category: "جملة", phone: "", salesperson: "" });
 
   const openEdit = (row: any) => {
@@ -42,11 +43,10 @@ export default function CustomersPage() {
     {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation();
-            setCustomers(customers.filter(c => c.id !== row.id));
-            toast.success("تم حذف العميل");
+            e.stopPropagation(); setCustomers(customers.filter(c => c.id !== row.id)); toast.success("تم حذف العميل");
           }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
@@ -71,7 +71,38 @@ export default function CustomersPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="العملاء" subtitle="إدارة بيانات العملاء وحساباتهم" actionLabel="عميل جديد" onAction={openAdd} />
-      <DataTable columns={columns} data={customers} />
+      <DataTable columns={columns} data={customers} onRowClick={(row) => setReviewItem(row)} />
+
+      {/* Review Dialog */}
+      <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>تفاصيل العميل - {reviewItem?.name}</DialogTitle></DialogHeader>
+          {reviewItem && (
+            <div className="space-y-3 py-4">
+              {[
+                { label: "كود العميل", value: reviewItem.id },
+                { label: "الاسم", value: reviewItem.name },
+                { label: "النوع", value: reviewItem.type },
+                { label: "التصنيف", value: reviewItem.category },
+                { label: "الهاتف", value: reviewItem.phone },
+                { label: "البائع المسؤول", value: reviewItem.salesperson },
+                { label: "الرصيد", value: `${reviewItem.balance} ج.م` },
+              ].map(({ label, value }) => (
+                <div key={label} className="flex justify-between items-center py-2 border-b border-border/50">
+                  <span className="text-sm text-muted-foreground">{label}</span>
+                  <span className="text-sm font-medium">{value}</span>
+                </div>
+              ))}
+              <div className="flex justify-between items-center py-2">
+                <span className="text-sm text-muted-foreground">الحالة</span>
+                <StatusBadge status={reviewItem.status} />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Add/Edit Dialog */}
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{editItem ? "تعديل بيانات العميل" : "إضافة عميل جديد"}</DialogTitle></DialogHeader>

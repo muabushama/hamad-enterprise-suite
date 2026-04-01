@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppLayout } from "@/components/AppLayout";
 import { ThemeProvider } from "@/hooks/useTheme";
+import { NotificationsProvider } from "@/hooks/useNotifications";
 import NotFound from "./pages/NotFound.tsx";
 
 import DashboardPage from "./pages/DashboardPage";
@@ -39,12 +40,13 @@ const queryClient = new QueryClient();
 
 const App = () => (
   <ThemeProvider>
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <BrowserRouter>
-          <AppLayout>
+    <NotificationsProvider>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <Toaster />
+          <Sonner />
+          <BrowserRouter>
+            <AppLayout>
             <Routes>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/sales/invoices" element={<SalesInvoicesPage />} />
@@ -75,10 +77,11 @@ const App = () => (
               <Route path="/messages" element={<MessagesPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
-          </AppLayout>
-        </BrowserRouter>
-      </TooltipProvider>
-    </QueryClientProvider>
+            </AppLayout>
+          </BrowserRouter>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </NotificationsProvider>
   </ThemeProvider>
 );
 
