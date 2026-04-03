@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Eye, Edit, Trash2, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { InvoiceReviewDialog } from "@/components/InvoiceReviewDialog";
+import { createSalesInvoiceJournal } from "@/lib/journalEntries";
 
 const initialInvoices = [
   { id: "INV-001", customer: "شركة النور للتجارة", type: "جملة", amount: "45,000", date: "2026-03-28", status: "paid", items: 12, salesperson: "أحمد محمد" },
