@@ -7,7 +7,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { Edit, Trash2, ChevronDown, ChevronLeft, Plus, Search, Link2, FolderTree, Eye } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
+import { Edit, Trash2, ChevronDown, ChevronLeft, Plus, Search, Link2, FolderTree, Eye, Calendar } from "lucide-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
 
@@ -22,6 +23,11 @@ interface Account {
   isSystemAccount: boolean;
   systemRole?: string;
   isActive: boolean;
+  // New fields
+  notes: string;
+  createdAt: string;
+  accountCategory: "customers" | "suppliers" | "inventory" | "taxes" | "general";
+  costCenter: string;
 }
 
 const typeLabels: Record<string, string> = {
@@ -42,6 +48,26 @@ const typeColors: Record<string, string> = {
 
 const natureLabels: Record<string, string> = { debit: "مدين", credit: "دائن" };
 
+const accountCategoryLabels: Record<string, string> = {
+  customers: "عملاء",
+  suppliers: "موردين",
+  inventory: "مخزون",
+  taxes: "ضرائب",
+  general: "عام",
+};
+
+const costCenterOptions = [
+  "عام",
+  "المبيعات",
+  "المشتريات",
+  "الإدارة",
+  "المخازن",
+  "التسويق",
+  "الإنتاج",
+  "الموارد البشرية",
+  "تكنولوجيا المعلومات",
+];
+
 const systemRoleLabels: Record<string, string> = {
   cash: "الخزنة الرئيسية",
   bank: "البنك الرئيسي",
@@ -55,65 +81,74 @@ const systemRoleLabels: Record<string, string> = {
   salaries: "حساب المرتبات",
 };
 
+function inferCategory(systemRole?: string): Account["accountCategory"] {
+  if (!systemRole) return "general";
+  if (systemRole === "customers") return "customers";
+  if (systemRole === "suppliers") return "suppliers";
+  if (systemRole === "inventory") return "inventory";
+  if (systemRole === "tax") return "taxes";
+  return "general";
+}
+
 const initialAccounts: Account[] = [
   // 1 - الأصول
-  { code: "1", name: "الأصول", nameEn: "Assets", type: "asset", nature: "debit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true },
-  { code: "1.1", name: "الأصول المتداولة", nameEn: "Current Assets", type: "asset", nature: "debit", parentCode: "1", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "1.1.1", name: "الخزنة", nameEn: "Cash", type: "asset", nature: "debit", parentCode: "1.1", balance: 2340000, isSystemAccount: true, systemRole: "cash", isActive: true },
-  { code: "1.1.2", name: "البنك", nameEn: "Bank", type: "asset", nature: "debit", parentCode: "1.1", balance: 5200000, isSystemAccount: true, systemRole: "bank", isActive: true },
-  { code: "1.1.3", name: "العملاء", nameEn: "Accounts Receivable", type: "asset", nature: "debit", parentCode: "1.1", balance: 1850000, isSystemAccount: true, systemRole: "customers", isActive: true },
-  { code: "1.1.4", name: "المخزون", nameEn: "Inventory", type: "asset", nature: "debit", parentCode: "1.1", balance: 3400000, isSystemAccount: true, systemRole: "inventory", isActive: true },
-  { code: "1.1.5", name: "مصروفات مدفوعة مقدماً", nameEn: "Prepaid Expenses", type: "asset", nature: "debit", parentCode: "1.1", balance: 120000, isSystemAccount: false, isActive: true },
-  { code: "1.2", name: "الأصول الثابتة", nameEn: "Fixed Assets", type: "asset", nature: "debit", parentCode: "1", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "1.2.1", name: "أجهزة ومعدات", nameEn: "Equipment", type: "asset", nature: "debit", parentCode: "1.2", balance: 850000, isSystemAccount: false, isActive: true },
-  { code: "1.2.2", name: "أثاث وتجهيزات", nameEn: "Furniture", type: "asset", nature: "debit", parentCode: "1.2", balance: 320000, isSystemAccount: false, isActive: true },
-  { code: "1.2.3", name: "سيارات ووسائل نقل", nameEn: "Vehicles", type: "asset", nature: "debit", parentCode: "1.2", balance: 650000, isSystemAccount: false, isActive: true },
-  { code: "1.2.4", name: "مجمع الإهلاك", nameEn: "Accumulated Depreciation", type: "asset", nature: "credit", parentCode: "1.2", balance: -280000, isSystemAccount: false, isActive: true },
+  { code: "1", name: "الأصول", nameEn: "Assets", type: "asset", nature: "debit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "1.1", name: "الأصول المتداولة", nameEn: "Current Assets", type: "asset", nature: "debit", parentCode: "1", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "1.1.1", name: "الخزنة", nameEn: "Cash", type: "asset", nature: "debit", parentCode: "1.1", balance: 2340000, isSystemAccount: true, systemRole: "cash", isActive: true, notes: "الخزنة الرئيسية للشركة", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "1.1.2", name: "البنك", nameEn: "Bank", type: "asset", nature: "debit", parentCode: "1.1", balance: 5200000, isSystemAccount: true, systemRole: "bank", isActive: true, notes: "الحساب البنكي الرئيسي", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "1.1.3", name: "العملاء", nameEn: "Accounts Receivable", type: "asset", nature: "debit", parentCode: "1.1", balance: 1850000, isSystemAccount: true, systemRole: "customers", isActive: true, notes: "إجمالي أرصدة العملاء", createdAt: "2026-01-01", accountCategory: "customers", costCenter: "المبيعات" },
+  { code: "1.1.4", name: "المخزون", nameEn: "Inventory", type: "asset", nature: "debit", parentCode: "1.1", balance: 3400000, isSystemAccount: true, systemRole: "inventory", isActive: true, notes: "قيمة المخزون الحالي", createdAt: "2026-01-01", accountCategory: "inventory", costCenter: "المخازن" },
+  { code: "1.1.5", name: "مصروفات مدفوعة مقدماً", nameEn: "Prepaid Expenses", type: "asset", nature: "debit", parentCode: "1.1", balance: 120000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "1.2", name: "الأصول الثابتة", nameEn: "Fixed Assets", type: "asset", nature: "debit", parentCode: "1", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "1.2.1", name: "أجهزة ومعدات", nameEn: "Equipment", type: "asset", nature: "debit", parentCode: "1.2", balance: 850000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "1.2.2", name: "أثاث وتجهيزات", nameEn: "Furniture", type: "asset", nature: "debit", parentCode: "1.2", balance: 320000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "1.2.3", name: "سيارات ووسائل نقل", nameEn: "Vehicles", type: "asset", nature: "debit", parentCode: "1.2", balance: 650000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "1.2.4", name: "مجمع الإهلاك", nameEn: "Accumulated Depreciation", type: "asset", nature: "credit", parentCode: "1.2", balance: -280000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
 
   // 2 - الخصوم
-  { code: "2", name: "الخصوم", nameEn: "Liabilities", type: "liability", nature: "credit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true },
-  { code: "2.1", name: "الخصوم المتداولة", nameEn: "Current Liabilities", type: "liability", nature: "credit", parentCode: "2", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "2.1.1", name: "الموردين", nameEn: "Accounts Payable", type: "liability", nature: "credit", parentCode: "2.1", balance: 980000, isSystemAccount: true, systemRole: "suppliers", isActive: true },
-  { code: "2.1.2", name: "ضريبة القيمة المضافة", nameEn: "VAT Payable", type: "liability", nature: "credit", parentCode: "2.1", balance: 245000, isSystemAccount: true, systemRole: "tax", isActive: true },
-  { code: "2.1.3", name: "مصاريف مستحقة", nameEn: "Accrued Expenses", type: "liability", nature: "credit", parentCode: "2.1", balance: 180000, isSystemAccount: false, isActive: true },
-  { code: "2.1.4", name: "إيرادات مقدمة", nameEn: "Unearned Revenue", type: "liability", nature: "credit", parentCode: "2.1", balance: 95000, isSystemAccount: false, isActive: true },
-  { code: "2.2", name: "الخصوم طويلة الأجل", nameEn: "Long-term Liabilities", type: "liability", nature: "credit", parentCode: "2", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "2.2.1", name: "القروض", nameEn: "Loans", type: "liability", nature: "credit", parentCode: "2.2", balance: 1500000, isSystemAccount: false, isActive: true },
+  { code: "2", name: "الخصوم", nameEn: "Liabilities", type: "liability", nature: "credit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "2.1", name: "الخصوم المتداولة", nameEn: "Current Liabilities", type: "liability", nature: "credit", parentCode: "2", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "2.1.1", name: "الموردين", nameEn: "Accounts Payable", type: "liability", nature: "credit", parentCode: "2.1", balance: 980000, isSystemAccount: true, systemRole: "suppliers", isActive: true, notes: "إجمالي أرصدة الموردين", createdAt: "2026-01-01", accountCategory: "suppliers", costCenter: "المشتريات" },
+  { code: "2.1.2", name: "ضريبة القيمة المضافة", nameEn: "VAT Payable", type: "liability", nature: "credit", parentCode: "2.1", balance: 245000, isSystemAccount: true, systemRole: "tax", isActive: true, notes: "ضريبة القيمة المضافة المستحقة", createdAt: "2026-01-01", accountCategory: "taxes", costCenter: "الإدارة" },
+  { code: "2.1.3", name: "مصاريف مستحقة", nameEn: "Accrued Expenses", type: "liability", nature: "credit", parentCode: "2.1", balance: 180000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "2.1.4", name: "إيرادات مقدمة", nameEn: "Unearned Revenue", type: "liability", nature: "credit", parentCode: "2.1", balance: 95000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المبيعات" },
+  { code: "2.2", name: "الخصوم طويلة الأجل", nameEn: "Long-term Liabilities", type: "liability", nature: "credit", parentCode: "2", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "2.2.1", name: "القروض", nameEn: "Loans", type: "liability", nature: "credit", parentCode: "2.2", balance: 1500000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
 
   // 3 - حقوق الملكية
-  { code: "3", name: "حقوق الملكية", nameEn: "Equity", type: "equity", nature: "credit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true },
-  { code: "3.1", name: "رأس المال", nameEn: "Capital", type: "equity", nature: "credit", parentCode: "3", balance: 10000000, isSystemAccount: false, isActive: true },
-  { code: "3.2", name: "المسحوبات", nameEn: "Drawings", type: "equity", nature: "debit", parentCode: "3", balance: 200000, isSystemAccount: false, isActive: true },
-  { code: "3.3", name: "الأرباح المحتجزة", nameEn: "Retained Earnings", type: "equity", nature: "credit", parentCode: "3", balance: 1350000, isSystemAccount: false, isActive: true },
-  { code: "3.4", name: "أرباح العام الحالي", nameEn: "Current Year Profit", type: "equity", nature: "credit", parentCode: "3", balance: 0, isSystemAccount: false, isActive: true },
+  { code: "3", name: "حقوق الملكية", nameEn: "Equity", type: "equity", nature: "credit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "3.1", name: "رأس المال", nameEn: "Capital", type: "equity", nature: "credit", parentCode: "3", balance: 10000000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "3.2", name: "المسحوبات", nameEn: "Drawings", type: "equity", nature: "debit", parentCode: "3", balance: 200000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "3.3", name: "الأرباح المحتجزة", nameEn: "Retained Earnings", type: "equity", nature: "credit", parentCode: "3", balance: 1350000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "3.4", name: "أرباح العام الحالي", nameEn: "Current Year Profit", type: "equity", nature: "credit", parentCode: "3", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
 
   // 4 - الإيرادات
-  { code: "4", name: "الإيرادات", nameEn: "Revenue", type: "revenue", nature: "credit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true },
-  { code: "4.1", name: "المبيعات", nameEn: "Sales Revenue", type: "revenue", nature: "credit", parentCode: "4", balance: 8500000, isSystemAccount: true, systemRole: "sales", isActive: true },
-  { code: "4.2", name: "إيرادات خدمات", nameEn: "Service Revenue", type: "revenue", nature: "credit", parentCode: "4", balance: 1200000, isSystemAccount: false, isActive: true },
-  { code: "4.3", name: "خصومات مسموح بها", nameEn: "Sales Discounts", type: "revenue", nature: "debit", parentCode: "4", balance: 350000, isSystemAccount: true, systemRole: "discount", isActive: true },
-  { code: "4.4", name: "مردودات مبيعات", nameEn: "Sales Returns", type: "revenue", nature: "debit", parentCode: "4", balance: 120000, isSystemAccount: false, isActive: true },
-  { code: "4.5", name: "إيرادات أخرى", nameEn: "Other Income", type: "revenue", nature: "credit", parentCode: "4", balance: 85000, isSystemAccount: false, isActive: true },
+  { code: "4", name: "الإيرادات", nameEn: "Revenue", type: "revenue", nature: "credit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "4.1", name: "المبيعات", nameEn: "Sales Revenue", type: "revenue", nature: "credit", parentCode: "4", balance: 8500000, isSystemAccount: true, systemRole: "sales", isActive: true, notes: "حساب المبيعات الرئيسي", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المبيعات" },
+  { code: "4.2", name: "إيرادات خدمات", nameEn: "Service Revenue", type: "revenue", nature: "credit", parentCode: "4", balance: 1200000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "4.3", name: "خصومات مسموح بها", nameEn: "Sales Discounts", type: "revenue", nature: "debit", parentCode: "4", balance: 350000, isSystemAccount: true, systemRole: "discount", isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المبيعات" },
+  { code: "4.4", name: "مردودات مبيعات", nameEn: "Sales Returns", type: "revenue", nature: "debit", parentCode: "4", balance: 120000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المبيعات" },
+  { code: "4.5", name: "إيرادات أخرى", nameEn: "Other Income", type: "revenue", nature: "credit", parentCode: "4", balance: 85000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
 
   // 5 - المصروفات
-  { code: "5", name: "المصروفات", nameEn: "Expenses", type: "expense", nature: "debit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true },
-  { code: "5.1", name: "تكلفة البضاعة المباعة", nameEn: "COGS", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: true, systemRole: "purchases", isActive: true },
-  { code: "5.1.1", name: "مشتريات", nameEn: "Purchases", type: "expense", nature: "debit", parentCode: "5.1", balance: 4200000, isSystemAccount: false, isActive: true },
-  { code: "5.1.2", name: "مردودات مشتريات", nameEn: "Purchase Returns", type: "expense", nature: "credit", parentCode: "5.1", balance: 180000, isSystemAccount: false, isActive: true },
-  { code: "5.2", name: "مصروفات إدارية وعمومية", nameEn: "G&A Expenses", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "5.2.1", name: "مرتبات وأجور", nameEn: "Salaries", type: "expense", nature: "debit", parentCode: "5.2", balance: 1800000, isSystemAccount: true, systemRole: "salaries", isActive: true },
-  { code: "5.2.2", name: "إيجار", nameEn: "Rent", type: "expense", nature: "debit", parentCode: "5.2", balance: 360000, isSystemAccount: false, isActive: true },
-  { code: "5.2.3", name: "كهرباء ومياه", nameEn: "Utilities", type: "expense", nature: "debit", parentCode: "5.2", balance: 95000, isSystemAccount: false, isActive: true },
-  { code: "5.2.4", name: "اتصالات وإنترنت", nameEn: "Telecom", type: "expense", nature: "debit", parentCode: "5.2", balance: 48000, isSystemAccount: false, isActive: true },
-  { code: "5.3", name: "مصروفات تسويق وبيع", nameEn: "Marketing Expenses", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "5.3.1", name: "تسويق وإعلان", nameEn: "Advertising", type: "expense", nature: "debit", parentCode: "5.3", balance: 220000, isSystemAccount: false, isActive: true },
-  { code: "5.3.2", name: "عمولات مبيعات", nameEn: "Sales Commission", type: "expense", nature: "debit", parentCode: "5.3", balance: 130000, isSystemAccount: false, isActive: true },
-  { code: "5.4", name: "مصروفات تشغيل", nameEn: "Operating Expenses", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: false, isActive: true },
-  { code: "5.4.1", name: "صيانة", nameEn: "Maintenance", type: "expense", nature: "debit", parentCode: "5.4", balance: 75000, isSystemAccount: false, isActive: true },
-  { code: "5.4.2", name: "نقل وشحن", nameEn: "Shipping", type: "expense", nature: "debit", parentCode: "5.4", balance: 110000, isSystemAccount: false, isActive: true },
-  { code: "5.4.3", name: "تأمينات", nameEn: "Insurance", type: "expense", nature: "debit", parentCode: "5.4", balance: 60000, isSystemAccount: false, isActive: true },
-  { code: "5.5", name: "إهلاك", nameEn: "Depreciation", type: "expense", nature: "debit", parentCode: "5", balance: 140000, isSystemAccount: false, isActive: true },
-  { code: "5.6", name: "مصروفات بنكية", nameEn: "Bank Charges", type: "expense", nature: "debit", parentCode: "5", balance: 25000, isSystemAccount: false, isActive: true },
+  { code: "5", name: "المصروفات", nameEn: "Expenses", type: "expense", nature: "debit", parentCode: null, balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "5.1", name: "تكلفة البضاعة المباعة", nameEn: "COGS", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: true, systemRole: "purchases", isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المشتريات" },
+  { code: "5.1.1", name: "مشتريات", nameEn: "Purchases", type: "expense", nature: "debit", parentCode: "5.1", balance: 4200000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المشتريات" },
+  { code: "5.1.2", name: "مردودات مشتريات", nameEn: "Purchase Returns", type: "expense", nature: "credit", parentCode: "5.1", balance: 180000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المشتريات" },
+  { code: "5.2", name: "مصروفات إدارية وعمومية", nameEn: "G&A Expenses", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "5.2.1", name: "مرتبات وأجور", nameEn: "Salaries", type: "expense", nature: "debit", parentCode: "5.2", balance: 1800000, isSystemAccount: true, systemRole: "salaries", isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الموارد البشرية" },
+  { code: "5.2.2", name: "إيجار", nameEn: "Rent", type: "expense", nature: "debit", parentCode: "5.2", balance: 360000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "5.2.3", name: "كهرباء ومياه", nameEn: "Utilities", type: "expense", nature: "debit", parentCode: "5.2", balance: 95000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "5.2.4", name: "اتصالات وإنترنت", nameEn: "Telecom", type: "expense", nature: "debit", parentCode: "5.2", balance: 48000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
+  { code: "5.3", name: "مصروفات تسويق وبيع", nameEn: "Marketing Expenses", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "التسويق" },
+  { code: "5.3.1", name: "تسويق وإعلان", nameEn: "Advertising", type: "expense", nature: "debit", parentCode: "5.3", balance: 220000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "التسويق" },
+  { code: "5.3.2", name: "عمولات مبيعات", nameEn: "Sales Commission", type: "expense", nature: "debit", parentCode: "5.3", balance: 130000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "المبيعات" },
+  { code: "5.4", name: "مصروفات تشغيل", nameEn: "Operating Expenses", type: "expense", nature: "debit", parentCode: "5", balance: 0, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "5.4.1", name: "صيانة", nameEn: "Maintenance", type: "expense", nature: "debit", parentCode: "5.4", balance: 75000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "5.4.2", name: "نقل وشحن", nameEn: "Shipping", type: "expense", nature: "debit", parentCode: "5.4", balance: 110000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "5.4.3", name: "تأمينات", nameEn: "Insurance", type: "expense", nature: "debit", parentCode: "5.4", balance: 60000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "5.5", name: "إهلاك", nameEn: "Depreciation", type: "expense", nature: "debit", parentCode: "5", balance: 140000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "عام" },
+  { code: "5.6", name: "مصروفات بنكية", nameEn: "Bank Charges", type: "expense", nature: "debit", parentCode: "5", balance: 25000, isSystemAccount: false, isActive: true, notes: "", createdAt: "2026-01-01", accountCategory: "general", costCenter: "الإدارة" },
 ];
 
 function getChildren(accounts: Account[], parentCode: string | null): Account[] {
@@ -206,9 +241,13 @@ function AccountTreeRow({
                 {account.systemRole && systemRoleLabels[account.systemRole]}
               </Badge>
             )}
+            {account.accountCategory !== "general" && (
+              <Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-5">
+                {accountCategoryLabels[account.accountCategory]}
+              </Badge>
+            )}
           </div>
         </td>
-        <td className="p-3 text-xs text-muted-foreground">{account.nameEn}</td>
         <td className="p-3">
           <span className={`text-xs px-2 py-1 rounded-full ${typeColors[account.type]}`}>
             {typeLabels[account.type]}
@@ -219,6 +258,8 @@ function AccountTreeRow({
             {natureLabels[account.nature]}
           </span>
         </td>
+        <td className="p-3 text-xs text-muted-foreground">{level}</td>
+        <td className="p-3 text-xs text-muted-foreground">{account.costCenter !== "عام" ? account.costCenter : "—"}</td>
         <td className="p-3 font-mono text-sm">
           {groupBalance !== 0 ? formatCurrency(groupBalance) : "—"}
         </td>
@@ -264,9 +305,11 @@ export default function AccountsPage() {
   const [viewAccount, setViewAccount] = useState<Account | null>(null);
   const [editItem, setEditItem] = useState<Account | null>(null);
   const [form, setForm] = useState({
-    name: "", nameEn: "", type: "asset" as Account["type"],
+    name: "", type: "asset" as Account["type"],
     nature: "debit" as Account["nature"], parentCode: "" as string,
     balance: "", isSystemAccount: false, systemRole: "",
+    notes: "", accountCategory: "general" as Account["accountCategory"],
+    costCenter: "عام",
   });
 
   const toggleExpand = (code: string) => {
@@ -288,9 +331,8 @@ export default function AccountsPage() {
       const s = search.toLowerCase();
       const matched = new Set<string>();
       filtered.forEach(a => {
-        if (a.name.includes(s) || a.nameEn.toLowerCase().includes(s) || a.code.includes(s)) {
+        if (a.name.includes(s) || a.code.includes(s)) {
           matched.add(a.code);
-          // add all ancestors
           let pc = a.parentCode;
           while (pc) {
             matched.add(pc);
@@ -323,7 +365,7 @@ export default function AccountsPage() {
       const s = search.toLowerCase();
       const matched = new Set<string>();
       filtered.forEach(a => {
-        if (a.name.includes(s) || a.nameEn.toLowerCase().includes(s) || a.code.includes(s)) {
+        if (a.name.includes(s) || a.code.includes(s)) {
           matched.add(a.code);
           let pc = a.parentCode;
           while (pc) {
@@ -364,16 +406,23 @@ export default function AccountsPage() {
     const autoType = parentAcc ? parentAcc.type : "asset";
     const autoNature = ["asset", "expense"].includes(autoType) ? "debit" : "credit";
     setEditItem(null);
-    setForm({ name: "", nameEn: "", type: autoType as Account["type"], nature: autoNature as Account["nature"], parentCode: pc, balance: "", isSystemAccount: false, systemRole: "" });
+    setForm({
+      name: "", type: autoType as Account["type"],
+      nature: autoNature as Account["nature"], parentCode: pc,
+      balance: "", isSystemAccount: false, systemRole: "",
+      notes: "", accountCategory: "general", costCenter: "عام",
+    });
     setDialogOpen(true);
   };
 
   const openEdit = (acc: Account) => {
     setEditItem(acc);
     setForm({
-      name: acc.name, nameEn: acc.nameEn, type: acc.type, nature: acc.nature,
+      name: acc.name, type: acc.type, nature: acc.nature,
       parentCode: acc.parentCode || "", balance: String(acc.balance),
       isSystemAccount: acc.isSystemAccount, systemRole: acc.systemRole || "",
+      notes: acc.notes || "", accountCategory: acc.accountCategory || "general",
+      costCenter: acc.costCenter || "عام",
     });
     setDialogOpen(true);
   };
@@ -388,23 +437,27 @@ export default function AccountsPage() {
     if (!form.name) { toast.error("يرجى إدخال اسم الحساب"); return; }
     if (editItem) {
       setAccounts(accounts.map(a => a.code === editItem.code ? {
-        ...a, name: form.name, nameEn: form.nameEn, type: form.type,
+        ...a, name: form.name, type: form.type,
         nature: form.nature, balance: Number(form.balance || 0),
         isSystemAccount: form.isSystemAccount,
         systemRole: form.isSystemAccount ? form.systemRole : undefined,
+        notes: form.notes, accountCategory: form.accountCategory,
+        costCenter: form.costCenter,
       } : a));
       toast.success("تم تعديل الحساب");
     } else {
       const parentCode = form.parentCode || null;
       const newCode = generateNextCode(accounts, parentCode);
       setAccounts([...accounts, {
-        code: newCode, name: form.name, nameEn: form.nameEn, type: form.type,
+        code: newCode, name: form.name, nameEn: "", type: form.type,
         nature: form.nature, parentCode, balance: Number(form.balance || 0),
         isSystemAccount: form.isSystemAccount,
         systemRole: form.isSystemAccount ? form.systemRole : undefined,
-        isActive: true,
+        isActive: true, notes: form.notes,
+        createdAt: new Date().toISOString().split("T")[0],
+        accountCategory: form.accountCategory,
+        costCenter: form.costCenter,
       }]);
-      // auto expand parent
       if (parentCode) setExpanded(prev => new Set(prev).add(parentCode));
       toast.success("تم إضافة الحساب");
     }
@@ -416,7 +469,6 @@ export default function AccountsPage() {
     setViewOpen(true);
   };
 
-  // parent options for select (exclude self and descendants if editing)
   const parentOptions = useMemo(() => {
     let opts = accounts;
     if (editItem) {
@@ -477,16 +529,17 @@ export default function AccountsPage() {
             <thead>
               <tr className="bg-muted/50 border-b border-border">
                 <th className="p-3 text-right font-semibold text-muted-foreground">الحساب</th>
-                <th className="p-3 text-right font-semibold text-muted-foreground">English</th>
                 <th className="p-3 text-right font-semibold text-muted-foreground">النوع</th>
                 <th className="p-3 text-right font-semibold text-muted-foreground">الطبيعة</th>
+                <th className="p-3 text-right font-semibold text-muted-foreground">المستوى</th>
+                <th className="p-3 text-right font-semibold text-muted-foreground">مركز التكلفة</th>
                 <th className="p-3 text-right font-semibold text-muted-foreground">الرصيد</th>
                 <th className="p-3 text-right font-semibold text-muted-foreground w-28">إجراءات</th>
               </tr>
             </thead>
             <tbody>
               {rootAccounts.length === 0 ? (
-                <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">لا توجد حسابات</td></tr>
+                <tr><td colSpan={7} className="p-8 text-center text-muted-foreground">لا توجد حسابات</td></tr>
               ) : (
                 rootAccounts.map(acc => (
                   <AccountTreeRow
@@ -508,16 +561,41 @@ export default function AccountsPage() {
 
       {/* Add/Edit Dialog */}
       <Dialog open={dialogOpen} onOpenChange={v => { setDialogOpen(v); if (!v) setEditItem(null); }}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{editItem ? "تعديل الحساب" : "حساب جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="grid grid-cols-2 gap-4">
-              <div><Label>اسم الحساب (عربي)</Label><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
-              <div><Label>Account Name (English)</Label><Input value={form.nameEn} onChange={e => setForm({ ...form, nameEn: e.target.value })} /></div>
+            {/* كود الحساب - يظهر تلقائياً */}
+            {!editItem && (
+              <div className="bg-muted/50 rounded-lg p-3 flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">كود الحساب (تلقائي)</span>
+                <span className="font-mono font-bold text-primary">
+                  {generateNextCode(accounts, form.parentCode || null)}
+                </span>
+              </div>
+            )}
+            {editItem && (
+              <div className="bg-muted/50 rounded-lg p-3 flex justify-between items-center">
+                <span className="text-sm text-muted-foreground">كود الحساب</span>
+                <span className="font-mono font-bold text-primary">{editItem.code}</span>
+              </div>
+            )}
+
+            {/* اسم الحساب */}
+            <div>
+              <Label>اسم الحساب</Label>
+              <Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="أدخل اسم الحساب" />
             </div>
+
+            {/* الحساب الأب */}
             <div>
               <Label>الحساب الأب</Label>
-              <Select value={form.parentCode || "_root"} onValueChange={v => setForm({ ...form, parentCode: v === "_root" ? "" : v })}>
+              <Select value={form.parentCode || "_root"} onValueChange={v => {
+                const pc = v === "_root" ? "" : v;
+                const parentAcc = accounts.find(a => a.code === pc);
+                const autoType = parentAcc ? parentAcc.type : form.type;
+                const autoNature = ["asset", "expense"].includes(autoType) ? "debit" : "credit";
+                setForm({ ...form, parentCode: pc, type: autoType as Account["type"], nature: autoNature as Account["nature"] });
+              }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="_root">— حساب رئيسي (جذر) —</SelectItem>
@@ -529,6 +607,18 @@ export default function AccountsPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            {/* مستوى الحساب */}
+            <div className="bg-muted/50 rounded-lg p-3 flex justify-between items-center">
+              <span className="text-sm text-muted-foreground">مستوى الحساب</span>
+              <span className="font-bold">
+                {form.parentCode ? getLevel(generateNextCode(accounts, form.parentCode || null)) : 1}
+                {" - "}
+                {form.parentCode ? "حساب فرعي" : "حساب رئيسي"}
+              </span>
+            </div>
+
+            {/* نوع الحساب + الطبيعة */}
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>نوع الحساب</Label>
@@ -543,7 +633,7 @@ export default function AccountsPage() {
                 </Select>
               </div>
               <div>
-                <Label>الطبيعة</Label>
+                <Label>طبيعة الحساب</Label>
                 <Select value={form.nature} onValueChange={v => setForm({ ...form, nature: v as Account["nature"] })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -553,7 +643,42 @@ export default function AccountsPage() {
                 </Select>
               </div>
             </div>
-            <div><Label>الرصيد الافتتاحي</Label><Input type="number" value={form.balance} onChange={e => setForm({ ...form, balance: e.target.value })} /></div>
+
+            {/* تصنيف الحساب */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label>تصنيف الحساب</Label>
+                <Select value={form.accountCategory} onValueChange={v => setForm({ ...form, accountCategory: v as Account["accountCategory"] })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(accountCategoryLabels).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label>مركز التكلفة</Label>
+                <Select value={form.costCenter} onValueChange={v => setForm({ ...form, costCenter: v })}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {costCenterOptions.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* الرصيد الافتتاحي */}
+            <div>
+              <Label>الرصيد الافتتاحي</Label>
+              <Input type="number" value={form.balance} onChange={e => setForm({ ...form, balance: e.target.value })} placeholder="0" />
+            </div>
+
+            {/* ملاحظة */}
+            <div>
+              <Label>ملاحظة</Label>
+              <Textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="أي ملاحظات على الحساب..." rows={2} />
+            </div>
+
+            {/* حساب نظام */}
             <div className="flex items-center justify-between border rounded-lg p-3">
               <div>
                 <Label>حساب نظام (مرتبط بالسيستم)</Label>
@@ -584,13 +709,17 @@ export default function AccountsPage() {
           {viewAccount && (
             <div className="space-y-3 py-2">
               {[
-                { label: "الكود", value: viewAccount.code },
-                { label: "الاسم", value: viewAccount.name },
-                { label: "English", value: viewAccount.nameEn },
+                { label: "كود الحساب", value: viewAccount.code },
+                { label: "اسم الحساب", value: viewAccount.name },
                 { label: "النوع", value: typeLabels[viewAccount.type] },
-                { label: "الطبيعة", value: natureLabels[viewAccount.nature] },
-                { label: "الحساب الأب", value: viewAccount.parentCode ? `${viewAccount.parentCode} - ${accounts.find(a => a.code === viewAccount.parentCode)?.name}` : "حساب جذر" },
+                { label: "طبيعة الحساب", value: natureLabels[viewAccount.nature] },
+                { label: "مستوى الحساب", value: `${getLevel(viewAccount.code)} - ${viewAccount.parentCode ? "حساب فرعي" : "حساب رئيسي"}` },
+                { label: "الحساب الأب", value: viewAccount.parentCode ? `${viewAccount.parentCode} - ${accounts.find(a => a.code === viewAccount.parentCode)?.name}` : "حساب جذر (رئيسي)" },
+                { label: "تصنيف الحساب", value: accountCategoryLabels[viewAccount.accountCategory] || "عام" },
+                { label: "مركز التكلفة", value: viewAccount.costCenter || "عام" },
                 { label: "الرصيد", value: formatCurrency(getChildren(accounts, viewAccount.code).length > 0 ? calcGroupBalance(accounts, viewAccount.code) : viewAccount.balance) },
+                { label: "تاريخ الإنشاء", value: viewAccount.createdAt },
+                ...(viewAccount.notes ? [{ label: "ملاحظة", value: viewAccount.notes }] : []),
                 ...(viewAccount.isSystemAccount ? [{ label: "دور السيستم", value: viewAccount.systemRole ? systemRoleLabels[viewAccount.systemRole] : "—" }] : []),
               ].map(r => (
                 <div key={r.label} className="flex justify-between border-b border-border pb-2">
