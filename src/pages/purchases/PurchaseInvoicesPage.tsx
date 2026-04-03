@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Eye, Edit, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { createPurchaseInvoiceJournal } from "@/lib/journalEntries";
 
 const initialInvoices = [
   { id: "PO-001", supplier: "مورد صيني - Guangzhou Trading", currency: "USD", amount: "25,000", amountEGP: "1,225,000", date: "2026-03-20", shippingType: "FOB", status: "paid" },
