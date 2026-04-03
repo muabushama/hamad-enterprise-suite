@@ -71,7 +71,9 @@ export default function SalesInvoicesPage() {
         items: 0, salesperson: form.salesperson || "غير محدد",
       };
       setInvoices([newInv, ...invoices]);
-      toast.success("تم إضافة الفاتورة بنجاح");
+      // Auto journal entry
+      createSalesInvoiceJournal(newInv.id, form.customer, Number(form.amount));
+      toast.success("تم إضافة الفاتورة وترحيل القيد المحاسبي تلقائياً");
     }
     setOpen(false);
     setEditItem(null);

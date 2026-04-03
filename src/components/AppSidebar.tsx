@@ -55,6 +55,8 @@ const menuGroups = [
       { title: "الخزينة", url: "/finance/treasury", icon: DollarSign },
       { title: "الحسابات", url: "/finance/accounts", icon: Calculator },
       { title: "المصروفات", url: "/finance/expenses", icon: CreditCard },
+      { title: "القيود المحاسبية", url: "/finance/journal", icon: ClipboardList },
+      { title: "خريطة الحسابات", url: "/finance/treemap", icon: BarChart3 },
       { title: "التقارير المالية", url: "/finance/reports", icon: BarChart3 },
     ],
   },
