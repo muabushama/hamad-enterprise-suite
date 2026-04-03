@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Eye, Edit, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { createPurchaseInvoiceJournal } from "@/lib/journalEntries";
 
 const initialInvoices = [
   { id: "PO-001", supplier: "مورد صيني - Guangzhou Trading", currency: "USD", amount: "25,000", amountEGP: "1,225,000", date: "2026-03-20", shippingType: "FOB", status: "paid" },
@@ -82,13 +83,15 @@ export default function PurchaseInvoicesPage() {
       } : inv));
       toast.success("تم تعديل فاتورة الشراء");
     } else {
-      setInvoices([{
+      const newInv = {
         id: `PO-${String(invoices.length + 1).padStart(3, "0")}`,
         supplier: form.supplier, currency: form.currency, amount: form.amount,
         amountEGP: String(Math.round(Number(form.amount) * rate).toLocaleString()),
         date: new Date().toISOString().split("T")[0], shippingType: form.shippingType, status: "unpaid",
-      }, ...invoices]);
-      toast.success("تم إضافة فاتورة الشراء");
+      };
+      setInvoices([newInv, ...invoices]);
+      createPurchaseInvoiceJournal(newInv.id, form.supplier, Math.round(Number(form.amount) * rate));
+      toast.success("تم إضافة فاتورة الشراء وترحيل القيد المحاسبي تلقائياً");
     }
     setOpen(false); setEditItem(null);
     setForm({ supplier: "", currency: "USD", amount: "", shippingType: "FOB" });

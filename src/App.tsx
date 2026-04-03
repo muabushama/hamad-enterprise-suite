@@ -26,6 +26,8 @@ import TreasuryPage from "./pages/finance/TreasuryPage";
 import AccountsPage from "./pages/finance/AccountsPage";
 import ExpensesPage from "./pages/finance/ExpensesPage";
 import FinancialReportsPage from "./pages/finance/FinancialReportsPage";
+import JournalEntriesPage from "./pages/finance/JournalEntriesPage";
+import AccountsTreeMapPage from "./pages/finance/AccountsTreeMapPage";
 import EmployeesPage from "./pages/hr/EmployeesPage";
 import AttendancePage from "./pages/hr/AttendancePage";
 import PayrollPage from "./pages/hr/PayrollPage";
@@ -66,6 +68,8 @@ const App = () => (
               <Route path="/finance/accounts" element={<AccountsPage />} />
               <Route path="/finance/expenses" element={<ExpensesPage />} />
               <Route path="/finance/reports" element={<FinancialReportsPage />} />
+              <Route path="/finance/journal" element={<JournalEntriesPage />} />
+              <Route path="/finance/treemap" element={<AccountsTreeMapPage />} />
               <Route path="/hr/employees" element={<EmployeesPage />} />
               <Route path="/hr/attendance" element={<AttendancePage />} />
               <Route path="/hr/payroll" element={<PayrollPage />} />

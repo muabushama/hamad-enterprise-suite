@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Eye, Edit, Trash2, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { InvoiceReviewDialog } from "@/components/InvoiceReviewDialog";
+import { createSalesInvoiceJournal } from "@/lib/journalEntries";
 
 const initialInvoices = [
   { id: "INV-001", customer: "شركة النور للتجارة", type: "جملة", amount: "45,000", date: "2026-03-28", status: "paid", items: 12, salesperson: "أحمد محمد" },
@@ -70,7 +71,9 @@ export default function SalesInvoicesPage() {
         items: 0, salesperson: form.salesperson || "غير محدد",
       };
       setInvoices([newInv, ...invoices]);
-      toast.success("تم إضافة الفاتورة بنجاح");
+      // Auto journal entry
+      createSalesInvoiceJournal(newInv.id, form.customer, Number(form.amount));
+      toast.success("تم إضافة الفاتورة وترحيل القيد المحاسبي تلقائياً");
     }
     setOpen(false);
     setEditItem(null);
