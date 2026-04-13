@@ -100,6 +100,7 @@ const menuGroups = [
     label: "الإدارة والنظام",
     items: [
       { title: "سجل التدقيق", url: "/admin/audit", icon: History },
+      { title: "الإعدادات", url: "/admin/settings", icon: Settings },
     ],
   },
 ];

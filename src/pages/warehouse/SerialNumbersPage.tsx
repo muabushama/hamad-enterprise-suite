@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { getDemoData } from "@/lib/demoData";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatCard } from "@/components/StatCard";
@@ -25,7 +26,7 @@ const statusLabels: Record<string, string> = { in_stock: "بالمخزن", sold:
 const statusColors: Record<string, string> = { in_stock: "default", sold: "secondary", reserved: "outline", maintenance: "destructive", assembly: "outline", returned: "destructive" };
 
 export default function SerialNumbersPage() {
-  const [serials, setSerials] = useState(initialSerials);
+  const [serials, setSerials] = useState(() => getDemoData(initialSerials));
   const [search, setSearch] = useState("");
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);

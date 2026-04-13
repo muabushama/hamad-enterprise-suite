@@ -49,6 +49,7 @@ import MessagesPage from "./pages/MessagesPage";
 import JobCardsPage from "./pages/maintenance/JobCardsPage";
 import LegalCasesPage from "./pages/legal/LegalCasesPage";
 import AuditTrailPage from "./pages/admin/AuditTrailPage";
+import SettingsPage from "./pages/admin/SettingsPage";
 
 const queryClient = new QueryClient();
 
@@ -110,6 +111,7 @@ const App = () => (
               <Route path="/messages" element={<MessagesPage />} />
               <Route path="/legal/cases" element={<LegalCasesPage />} />
               <Route path="/admin/audit" element={<AuditTrailPage />} />
+              <Route path="/admin/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
             </AppLayout>
