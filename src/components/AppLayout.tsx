@@ -93,10 +93,23 @@ export function AppLayout({ children }: AppLayoutProps) {
                 </PopoverContent>
               </Popover>
 
-              <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
-                <User className="h-5 w-5" />
-                <span className="hidden md:inline text-sm">المدير</span>
-              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
+                    <User className="h-5 w-5" />
+                    <span className="hidden md:inline text-sm">{user?.email?.split("@")[0] || "مستخدم"}</span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-56 p-2" align="end">
+                  <div className="text-sm font-medium px-2 py-1">{user?.email}</div>
+                  <div className="text-xs text-muted-foreground px-2 pb-2">
+                    {roles.length > 0 ? roles.join(", ") : "بدون دور"}
+                  </div>
+                  <Button variant="ghost" size="sm" className="w-full justify-start text-destructive" onClick={signOut}>
+                    <LogOut className="h-4 w-4 ml-2" /> تسجيل الخروج
+                  </Button>
+                </PopoverContent>
+              </Popover>
             </div>
           </header>
           <main className="flex-1 p-4 md:p-6 overflow-auto">
