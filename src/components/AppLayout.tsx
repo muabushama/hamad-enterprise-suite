@@ -16,6 +16,7 @@ interface AppLayoutProps {
 export function AppLayout({ children }: AppLayoutProps) {
   const { theme, toggleTheme } = useTheme();
   const { notifications, markAsRead, markAllAsRead, unreadCount } = useNotifications();
+  const { user, signOut, roles } = useAuth();
 
   const typeColors: Record<string, string> = {
     info: "bg-info",
