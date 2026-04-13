@@ -47,6 +47,7 @@ const menuGroups = [
       { title: "أذون الصرف", url: "/warehouse/dispatch", icon: FileText },
       { title: "نقل البضاعة", url: "/warehouse/transfer", icon: Boxes },
       { title: "شجرة الأصناف", url: "/warehouse/categories", icon: Package },
+      { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
     ],
   },
   {
