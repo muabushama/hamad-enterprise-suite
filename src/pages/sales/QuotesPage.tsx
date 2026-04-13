@@ -70,7 +70,7 @@ export default function QuotesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="عروض الأسعار" subtitle="إدارة عروض الأسعار المقدمة للعملاء" actionLabel="عرض سعر جديد" onAction={openAdd} />
+      <PageHeader title="عروض الأسعار" subtitle="إدارة عروض الأسعار المقدمة للعملاء" actionLabel="عرض سعر جديد" onAction={openAdd} onPrint={() => printTable({ title: "عروض الأسعار", columns, data: quotes })} />
       <DataTable columns={columns} data={quotes} onRowClick={(row) => setReviewItem(row)} />
 
       <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>

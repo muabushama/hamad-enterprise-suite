@@ -68,7 +68,7 @@ export default function SuppliersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الموردين" subtitle="إدارة الموردين الخارجيين" actionLabel="مورد جديد" onAction={openAdd} />
+      <PageHeader title="الموردين" subtitle="إدارة الموردين الخارجيين" actionLabel="مورد جديد" onAction={openAdd} onPrint={() => printTable({ title: "الموردين", columns, data: suppliers })} />
       <DataTable columns={columns} data={suppliers} onRowClick={(row) => setReviewItem(row)} />
 
       <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>

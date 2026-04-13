@@ -75,7 +75,7 @@ export default function TransferPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="نقل البضاعة" subtitle="نقل البضاعة بين الأدوار والباكيات داخل المخزن" actionLabel="نقل جديد" onAction={openAdd} />
+      <PageHeader title="نقل البضاعة" subtitle="نقل البضاعة بين الأدوار والباكيات داخل المخزن" actionLabel="نقل جديد" onAction={openAdd} onPrint={() => printTable({ title: "نقل البضاعة", columns, data: transfers })} />
       <DataTable columns={columns} data={transfers} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-lg">

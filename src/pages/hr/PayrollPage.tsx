@@ -62,7 +62,7 @@ export default function PayrollPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الرواتب" subtitle="حساب وإدارة رواتب الموظفين - الخصومات والحوافز والضرائب" />
+      <PageHeader title="الرواتب" subtitle="حساب وإدارة رواتب الموظفين - الخصومات والحوافز والضرائب" onPrint={() => printTable({ title: "الرواتب", columns, data: payroll })} />
       <DataTable columns={columns} data={payroll} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

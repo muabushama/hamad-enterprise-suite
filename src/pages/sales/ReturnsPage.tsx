@@ -70,7 +70,7 @@ export default function ReturnsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="المرتجعات" subtitle="إدارة مرتجعات المبيعات" actionLabel="مرتجع جديد" onAction={openAdd} />
+      <PageHeader title="المرتجعات" subtitle="إدارة مرتجعات المبيعات" actionLabel="مرتجع جديد" onAction={openAdd} onPrint={() => printTable({ title: "المرتجعات", columns, data: returns })} />
       <DataTable columns={columns} data={returns} onRowClick={(row) => setReviewItem(row)} />
 
       <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>

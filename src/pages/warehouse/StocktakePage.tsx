@@ -52,7 +52,7 @@ export default function StocktakePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الجرد" subtitle="الجرد الدوري والمفاجئ بالباركود" actionLabel="جرد جديد" onAction={() => { setForm({ type: "periodic", warehouse: "", date: new Date().toISOString().split("T")[0], committee: "", notes: "" }); setOpen(true); }} />
+      <PageHeader title="الجرد" subtitle="الجرد الدوري والمفاجئ بالباركود" actionLabel="جرد جديد" onAction={() => { setForm({ type: "periodic", warehouse: "", date: new Date().toISOString().split("T")[0], committee: "", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "الجرد", columns, data: counts })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="عمليات جرد" value={String(counts.length)} icon={ClipboardList} iconColor="bg-primary/10 text-primary" />
         <StatCard title="مكتمل" value={String(counts.filter(c => c.status === "completed").length)} icon={CheckCircle} iconColor="bg-success/10 text-success" />

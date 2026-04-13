@@ -64,7 +64,7 @@ export default function InstallmentsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="نظام الأقساط" subtitle="جدولة دفعات العملاء وتتبع الأقساط" actionLabel="قسط جديد" onAction={() => { setForm({ customer: "", product: "", totalAmount: "", downPayment: "", installmentCount: "12", interestRate: "0", invoiceId: "" }); setOpen(true); }} />
+      <PageHeader title="نظام الأقساط" subtitle="جدولة دفعات العملاء وتتبع الأقساط" actionLabel="قسط جديد" onAction={() => { setForm({ customer: "", product: "", totalAmount: "", downPayment: "", installmentCount: "12", interestRate: "0", invoiceId: "" }); setOpen(true); }} onPrint={() => printTable({ title: "نظام الأقساط", columns, data: items })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي العقود" value={String(items.length)} icon={CreditCard} iconColor="bg-primary/10 text-primary" />
         <StatCard title="عقود نشطة" value={String(items.filter(i => i.status === "active").length)} icon={Clock} iconColor="bg-info/10 text-info" />

@@ -63,7 +63,7 @@ export default function ChecksPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة الشيكات" subtitle="شيكات التحصيل والدفع" actionLabel="شيك جديد" onAction={() => { setForm({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" }); setOpen(true); }} />
+      <PageHeader title="إدارة الشيكات" subtitle="شيكات التحصيل والدفع" actionLabel="شيك جديد" onAction={() => { setForm({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "إدارة الشيكات", columns, data: checks })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="شيكات تحصيل" value={`${receivable.filter(c => c.status === "pending").reduce((s, c) => s + c.amount, 0).toLocaleString()} ج.م`} icon={DollarSign} iconColor="bg-success/10 text-success" />
         <StatCard title="شيكات دفع" value={`${payable.filter(c => c.status === "pending").reduce((s, c) => s + c.amount, 0).toLocaleString()} ج.م`} icon={FileText} iconColor="bg-destructive/10 text-destructive" />

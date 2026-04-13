@@ -55,7 +55,7 @@ export default function JobCardsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="تذاكر الصيانة" subtitle="Job Cards - تتبع الصيانة والضمان" actionLabel="تذكرة جديدة" onAction={() => { setForm({ chassisNo: "", customer: "", phone: "", product: "", faultType: "", technician: "", warrantyStatus: "in_warranty", notes: "" }); setOpen(true); }} />
+      <PageHeader title="تذاكر الصيانة" subtitle="Job Cards - تتبع الصيانة والضمان" actionLabel="تذكرة جديدة" onAction={() => { setForm({ chassisNo: "", customer: "", phone: "", product: "", faultType: "", technician: "", warrantyStatus: "in_warranty", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "تذاكر الصيانة", columns, data: jobs })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي التذاكر" value={String(jobs.length)} icon={Wrench} iconColor="bg-primary/10 text-primary" />
         <StatCard title="بانتظار الفحص" value={String(jobs.filter(j => j.status === "pending").length)} icon={Clock} iconColor="bg-warning/10 text-warning" />

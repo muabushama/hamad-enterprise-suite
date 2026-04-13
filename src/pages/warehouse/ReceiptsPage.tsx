@@ -70,7 +70,7 @@ export default function ReceiptsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="أذون الاستلام" subtitle="إدارة أذون استلام البضاعة بالمخزن" actionLabel="إذن استلام جديد" onAction={openAdd} />
+      <PageHeader title="أذون الاستلام" subtitle="إدارة أذون استلام البضاعة بالمخزن" actionLabel="إذن استلام جديد" onAction={openAdd} onPrint={() => printTable({ title: "أذون الاستلام", columns, data: receipts })} />
       <DataTable columns={columns} data={receipts} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

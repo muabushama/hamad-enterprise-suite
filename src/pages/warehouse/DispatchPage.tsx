@@ -70,7 +70,7 @@ export default function DispatchPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="أذون الصرف" subtitle="إدارة أذون صرف البضاعة من المخزن" actionLabel="إذن صرف جديد" onAction={openAdd} />
+      <PageHeader title="أذون الصرف" subtitle="إدارة أذون صرف البضاعة من المخزن" actionLabel="إذن صرف جديد" onAction={openAdd} onPrint={() => printTable({ title: "أذون الصرف", columns, data: dispatches })} />
       <DataTable columns={columns} data={dispatches} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

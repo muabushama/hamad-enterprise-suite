@@ -73,7 +73,7 @@ export default function RealEstatePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة العقارات" subtitle="إدارة العقارات والمخازن والمصاريف المرتبطة" actionLabel="عقار جديد" onAction={openAdd} />
+      <PageHeader title="إدارة العقارات" subtitle="إدارة العقارات والمخازن والمصاريف المرتبطة" actionLabel="عقار جديد" onAction={openAdd} onPrint={() => printTable({ title: "إدارة العقارات", columns, data: properties })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="إجمالي العقارات" value={String(properties.length)} icon={Building2} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي الإيجارات" value="58,000 ج.م/شهر" icon={DollarSign} iconColor="bg-warning/10 text-warning" />

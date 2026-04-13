@@ -72,7 +72,7 @@ export default function CustomersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="العملاء" subtitle="إدارة بيانات العملاء وحساباتهم" actionLabel="عميل جديد" onAction={openAdd} />
+      <PageHeader title="العملاء" subtitle="إدارة بيانات العملاء وحساباتهم" actionLabel="عميل جديد" onAction={openAdd} onPrint={() => printTable({ title: "العملاء", columns, data: customers })} />
       <DataTable columns={columns} data={customers} onRowClick={(row) => setReviewItem(row)} />
 
       {/* Review Dialog */}

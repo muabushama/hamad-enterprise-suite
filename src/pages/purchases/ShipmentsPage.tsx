@@ -73,7 +73,7 @@ export default function ShipmentsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الشحنات" subtitle="تتبع وإدارة الشحنات الواردة" actionLabel="شحنة جديدة" onAction={openAdd} />
+      <PageHeader title="الشحنات" subtitle="تتبع وإدارة الشحنات الواردة" actionLabel="شحنة جديدة" onAction={openAdd} onPrint={() => printTable({ title: "الشحنات", columns, data: shipments })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="شحنات في الطريق" value={String(shipments.filter(s => s.status === "shipped").length)} icon={Ship} iconColor="bg-info/10 text-info" />
         <StatCard title="بالجمارك" value={String(shipments.filter(s => s.status === "customs").length)} icon={FileCheck} iconColor="bg-warning/10 text-warning" />

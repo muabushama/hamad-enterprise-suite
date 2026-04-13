@@ -56,7 +56,7 @@ export default function AttendancePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الحضور والانصراف" subtitle="تسجيل ومتابعة حضور وانصراف الموظفين" />
+      <PageHeader title="الحضور والانصراف" subtitle="تسجيل ومتابعة حضور وانصراف الموظفين" onPrint={() => printTable({ title: "الحضور والانصراف", columns, data: attendance })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="حاضرون اليوم" value={String(attendance.filter(a => a.status === "active").length)} icon={UserCheck} iconColor="bg-success/10 text-success" />
         <StatCard title="متأخرون" value={String(attendance.filter(a => a.status === "pending").length)} icon={Clock} iconColor="bg-warning/10 text-warning" />

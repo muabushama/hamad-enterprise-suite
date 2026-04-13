@@ -83,7 +83,7 @@ export default function LCsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الاعتمادات المستندية" subtitle="إدارة دورة الاعتماد المستندي بالكامل" actionLabel="اعتماد جديد" onAction={openAdd} />
+      <PageHeader title="الاعتمادات المستندية" subtitle="إدارة دورة الاعتماد المستندي بالكامل" actionLabel="اعتماد جديد" onAction={openAdd} onPrint={() => printTable({ title: "الاعتمادات المستندية", columns, data: lcs })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي بالدولار" value={`$${totalUSD.toLocaleString()}`} icon={DollarSign} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي بالجنيه" value={`${totalEGP.toLocaleString()} ج.م`} icon={CreditCard} iconColor="bg-info/10 text-info" />

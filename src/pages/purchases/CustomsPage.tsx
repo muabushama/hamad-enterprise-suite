@@ -72,7 +72,7 @@ export default function CustomsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الجمارك والإفراج" subtitle="إدارة الإفراج الجمركي والضرائب ونموذج 4" actionLabel="إفراج جديد" onAction={openAdd} />
+      <PageHeader title="الجمارك والإفراج" subtitle="إدارة الإفراج الجمركي والضرائب ونموذج 4" actionLabel="إفراج جديد" onAction={openAdd} onPrint={() => printTable({ title: "الجمارك والإفراج", columns, data: customs })} />
       <DataTable columns={columns} data={customs} onRowClick={(row) => setReviewItem(row)} />
 
       <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>

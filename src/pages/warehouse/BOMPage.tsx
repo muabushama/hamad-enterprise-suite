@@ -97,7 +97,7 @@ export default function BOMPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="قوائم المواد (BOM)" subtitle="إدارة التجميع - سحب المكونات وحساب تكلفة المنتج النهائي" actionLabel="قائمة جديدة" onAction={() => { setForm({ name: "", finishedProduct: "", category: "اسكوتر كهربائي", laborCost: "", wastePct: "3" }); setNewItems([]); setOpen(true); }} />
+      <PageHeader title="قوائم المواد (BOM)" subtitle="إدارة التجميع - سحب المكونات وحساب تكلفة المنتج النهائي" actionLabel="قائمة جديدة" onAction={() => { setForm({ name: "", finishedProduct: "", category: "اسكوتر كهربائي", laborCost: "", wastePct: "3" }); setNewItems([]); setOpen(true); }} onPrint={() => printTable({ title: "قوائم المواد (BOM)", columns, data: boms })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="قوائم المواد" value={String(boms.length)} icon={Layers} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي المكونات" value={String(boms.reduce((s, b) => s + b.items.length, 0))} icon={Package} iconColor="bg-info/10 text-info" />

@@ -77,7 +77,7 @@ export default function MaintenancePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة الصيانة" subtitle="جدولة ومتابعة صيانة الأصول والمعدات" actionLabel="طلب صيانة" onAction={openAdd} />
+      <PageHeader title="إدارة الصيانة" subtitle="جدولة ومتابعة صيانة الأصول والمعدات" actionLabel="طلب صيانة" onAction={openAdd} onPrint={() => printTable({ title: "إدارة الصيانة", columns, data: maintenance })} />
       <DataTable columns={columns} data={maintenance} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

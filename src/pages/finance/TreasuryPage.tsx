@@ -80,7 +80,7 @@ export default function TreasuryPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الخزينة" subtitle="إدارة الخزينة والتدفقات النقدية" actionLabel="عملية جديدة" onAction={openAdd} />
+      <PageHeader title="الخزينة" subtitle="إدارة الخزينة والتدفقات النقدية" actionLabel="عملية جديدة" onAction={openAdd} onPrint={() => printTable({ title: "الخزينة", columns, data: transactions })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="رصيد الخزينة" value="2,340,000 ج.م" icon={DollarSign} iconColor="bg-success/10 text-success" />
         <StatCard title="الوارد (الشهر)" value="850,000 ج.م" icon={TrendingUp} iconColor="bg-info/10 text-info" />

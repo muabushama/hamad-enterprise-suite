@@ -72,7 +72,7 @@ export default function SupportTicketsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="خدمة العملاء" subtitle="إدارة شكاوى وطلبات العملاء" actionLabel="تذكرة جديدة" onAction={openAdd} />
+      <PageHeader title="خدمة العملاء" subtitle="إدارة شكاوى وطلبات العملاء" actionLabel="تذكرة جديدة" onAction={openAdd} onPrint={() => printTable({ title: "خدمة العملاء", columns, data: tickets })} />
       <DataTable columns={columns} data={tickets} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

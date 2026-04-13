@@ -74,7 +74,7 @@ export default function ExpensesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="المصروفات" subtitle="إدارة المصروفات العامة والتشغيلية" actionLabel="مصروف جديد" onAction={openAdd} />
+      <PageHeader title="المصروفات" subtitle="إدارة المصروفات العامة والتشغيلية" actionLabel="مصروف جديد" onAction={openAdd} onPrint={() => printTable({ title: "المصروفات", columns, data: expenses })} />
       <DataTable columns={columns} data={expenses} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

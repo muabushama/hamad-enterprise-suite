@@ -55,7 +55,7 @@ export default function CurrencyPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="أسعار العملات" subtitle="إدارة أسعار الصرف والعملات الأجنبية" />
+      <PageHeader title="أسعار العملات" subtitle="إدارة أسعار الصرف والعملات الأجنبية" onPrint={() => printTable({ title: "أسعار العملات", columns, data: rates })} />
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
         {rates.slice(0, 3).map(r => (
           <Card key={r.code}>

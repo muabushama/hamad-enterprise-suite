@@ -60,7 +60,7 @@ export default function SerialNumbersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الأرقام التسلسلية" subtitle="تتبع الشاسيه والموتور والبطارية" actionLabel="إضافة" onAction={() => { setForm({ chassisNo: "", motorNo: "", batteryExpiry: "", product: "", category: "اسكوتر كهربائي", warehouse: "مخزن المحل الرئيسي", status: "in_stock" }); setOpen(true); }} />
+      <PageHeader title="الأرقام التسلسلية" subtitle="تتبع الشاسيه والموتور والبطارية" actionLabel="إضافة" onAction={() => { setForm({ chassisNo: "", motorNo: "", batteryExpiry: "", product: "", category: "اسكوتر كهربائي", warehouse: "مخزن المحل الرئيسي", status: "in_stock" }); setOpen(true); }} onPrint={() => printTable({ title: "الأرقام التسلسلية", columns, data: filtered })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="بالمخزن" value={String(serials.filter(s => s.status === "in_stock").length)} icon={QrCode} iconColor="bg-primary/10 text-primary" />
         <StatCard title="مباع" value={String(serials.filter(s => s.status === "sold").length)} icon={QrCode} iconColor="bg-success/10 text-success" />

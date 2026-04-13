@@ -76,7 +76,7 @@ export default function AssetsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الأصول الثابتة" subtitle="إدارة الأصول الثابتة والإهلاك" actionLabel="أصل جديد" onAction={openAdd} />
+      <PageHeader title="الأصول الثابتة" subtitle="إدارة الأصول الثابتة والإهلاك" actionLabel="أصل جديد" onAction={openAdd} onPrint={() => printTable({ title: "الأصول الثابتة", columns, data: assets })} />
       <DataTable columns={columns} data={assets} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

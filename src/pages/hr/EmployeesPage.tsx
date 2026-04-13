@@ -71,7 +71,7 @@ export default function EmployeesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الموظفين" subtitle="إدارة بيانات الموظفين والملفات الشخصية" actionLabel="موظف جديد" onAction={openAdd} />
+      <PageHeader title="الموظفين" subtitle="إدارة بيانات الموظفين والملفات الشخصية" actionLabel="موظف جديد" onAction={openAdd} onPrint={() => printTable({ title: "الموظفين", columns, data: employees })} />
       <DataTable columns={columns} data={employees} onRowClick={(row) => setReviewItem(row)} />
 
       <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>

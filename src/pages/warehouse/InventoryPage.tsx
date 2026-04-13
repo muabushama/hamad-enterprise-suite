@@ -75,7 +75,7 @@ export default function InventoryPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="المخزون" subtitle="إدارة المخزون - 4 أدوار مقسمين إلى باكيات" actionLabel="صنف جديد" onAction={openAdd} />
+      <PageHeader title="المخزون" subtitle="إدارة المخزون - 4 أدوار مقسمين إلى باكيات" actionLabel="صنف جديد" onAction={openAdd} onPrint={() => printTable({ title: "المخزون", columns, data: items })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="إجمالي الأصناف" value={String(items.length)} icon={Package} iconColor="bg-primary/10 text-primary" />
         <StatCard title="مخزون منخفض" value={String(items.filter(i => i.status === "low_stock").length)} icon={AlertTriangle} iconColor="bg-warning/10 text-warning" />

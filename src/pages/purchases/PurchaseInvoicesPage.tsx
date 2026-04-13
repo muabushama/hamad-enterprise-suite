@@ -103,7 +103,7 @@ export default function PurchaseInvoicesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={openAdd} />
+      <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={openAdd} onPrint={() => printTable({ title: "فواتير الشراء", columns, data: invoices })} />
       <DataTable columns={columns} data={invoices} onRowClick={(row) => setReviewInv(row)} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

@@ -84,7 +84,7 @@ export default function SalesInvoicesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="فواتير البيع" subtitle="إدارة جميع فواتير البيع" actionLabel="فاتورة جديدة" onAction={openAdd} />
+      <PageHeader title="فواتير البيع" subtitle="إدارة جميع فواتير البيع" actionLabel="فاتورة جديدة" onAction={openAdd} onPrint={() => printTable({ title: "فواتير البيع", columns, data: invoices })} />
       <DataTable columns={columns} data={invoices} onRowClick={(row) => setReviewInvoice(row)} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">

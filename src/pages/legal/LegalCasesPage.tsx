@@ -53,7 +53,7 @@ export default function LegalCasesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الشؤون القانونية" subtitle="قضايا ومواعيد جلسات وأرشفة مستندات" actionLabel="قضية جديدة" onAction={() => { setForm({ title: "", type: "تجاري", opponent: "", lawyer: "", court: "", nextSession: "", amount: "", notes: "" }); setOpen(true); }} />
+      <PageHeader title="الشؤون القانونية" subtitle="قضايا ومواعيد جلسات وأرشفة مستندات" actionLabel="قضية جديدة" onAction={() => { setForm({ title: "", type: "تجاري", opponent: "", lawyer: "", court: "", nextSession: "", amount: "", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "الشؤون القانونية", columns, data: cases })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي القضايا" value={String(cases.length)} icon={Scale} iconColor="bg-primary/10 text-primary" />
         <StatCard title="قضايا جارية" value={String(cases.filter(c => c.status === "active").length)} icon={Calendar} iconColor="bg-warning/10 text-warning" />
