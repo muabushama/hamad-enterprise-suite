@@ -6,8 +6,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2 } from "lucide-react";
+import { Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialReceipts = [
   { id: "REC-001", date: "2026-03-28", supplier: "Guangzhou Trading", items: 5, receivedBy: "محمد أحمد", warehouseManager: "خالد إبراهيم", status: "completed" },
@@ -19,6 +21,8 @@ export default function ReceiptsPage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ supplier: "", items: "", receivedBy: "", warehouseManager: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     setEditItem(row);
@@ -38,9 +42,7 @@ export default function ReceiptsPage() {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setReceipts(receipts.filter(r => r.id !== row.id)); toast.success("تم الحذف");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },

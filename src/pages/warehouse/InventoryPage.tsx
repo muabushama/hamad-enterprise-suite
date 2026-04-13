@@ -3,13 +3,15 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
-import { Warehouse, Package, AlertTriangle, Eye, Edit, Trash2 } from "lucide-react";
+import { Warehouse, Package, AlertTriangle, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialItems = [
   { id: "ITM-001", name: "محرك كهربائي 5HP", category: "محركات", origin: "الصين", floor: "الدور 1", bay: "باكية A-01", qty: 150, unit: "قطعة", minQty: 20, status: "in_stock" },
@@ -25,6 +27,8 @@ export default function InventoryPage() {
   const [editItem, setEditItem] = useState<any>(null);
   const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", category: "", origin: "", floor: "الدور 1", bay: "", qty: "", unit: "قطعة" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     setEditItem(row);
@@ -47,9 +51,7 @@ export default function InventoryPage() {
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setItems(items.filter(i => i.id !== row.id)); toast.success("تم حذف الصنف");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },

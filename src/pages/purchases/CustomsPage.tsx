@@ -6,8 +6,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Eye, Edit, Trash2 } from "lucide-react";
+import { Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialCustoms = [
   { id: "CUS-001", shipment: "SHP-002", customsDuty: "45,000", taxes: "28,000", form4: "مكتمل", importCard: "2.5%", otherFees: "5,000", total: "78,000", status: "pending" },
@@ -20,6 +22,8 @@ export default function CustomsPage() {
   const [editItem, setEditItem] = useState<any>(null);
   const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ shipment: "", customsDuty: "", taxes: "", importCard: "2.5", otherFees: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     setEditItem(row);
@@ -42,9 +46,7 @@ export default function CustomsPage() {
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setCustoms(customs.filter(c => c.id !== row.id)); toast.success("تم الحذف");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },

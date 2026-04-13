@@ -9,8 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileText, DollarSign, Clock, CheckCircle, Eye, Edit, Trash2 } from "lucide-react";
+import { FileText, DollarSign, Clock, CheckCircle, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialChecks = [
   { id: "CHK-001", type: "receivable", customer: "أحمد محمد", bank: "البنك الأهلي", checkNo: "125890", amount: 15000, dueDate: "2026-05-01", status: "pending", notes: "" },
@@ -29,6 +31,8 @@ export default function ChecksPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "الكود" },
@@ -42,7 +46,7 @@ export default function ChecksPage() {
     { key: "actions", label: "", render: (_: any, row: any) => (
       <div className="flex gap-1">
         <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => { e.stopPropagation(); setViewItem(row); }}><Eye className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={(e) => { e.stopPropagation(); setChecks(checks.filter(c => c.id !== row.id)); toast.success("تم الحذف"); }}><Trash2 className="h-4 w-4" /></Button>
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
       </div>
     )}
   ];

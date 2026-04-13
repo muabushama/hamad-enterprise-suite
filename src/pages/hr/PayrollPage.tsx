@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Edit } from "lucide-react";
+import { Edit , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialPayroll = [
   { id: "EMP-001", name: "أحمد محمد", baseSalary: "8,000", incentives: "1,500", deductions: "500", tax: "450", insurance: "320", net: "8,230" },

@@ -8,8 +8,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Layers, Package, Calculator, Eye, Plus, Trash2 } from "lucide-react";
+import { Layers, Package, Calculator, Eye, Plus, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 interface BOMItem { componentId: string; componentName: string; qty: number; unit: string; unitCost: number; }
 interface BOM { id: string; name: string; finishedProduct: string; category: string; laborCost: number; wastePct: number; items: BOMItem[]; totalCost: number; status: "active" | "draft"; }
@@ -55,6 +57,8 @@ export default function BOMPage() {
   const [viewItem, setViewItem] = useState<BOM | null>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", finishedProduct: "", category: "اسكوتر كهربائي", laborCost: "", wastePct: "3" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
   const [newItems, setNewItems] = useState<BOMItem[]>([]);
   const [itemForm, setItemForm] = useState({ componentName: "", qty: "1", unit: "قطعة", unitCost: "" });
 

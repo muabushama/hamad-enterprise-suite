@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { Edit, Trash2, ChevronDown, ChevronLeft, Plus, Search, Link2, FolderTree, Eye } from "lucide-react";
+import { Edit, Trash2, ChevronDown, ChevronLeft, Plus, Search, Link2, FolderTree, Eye , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { Switch } from "@/components/ui/switch";
 import {
   type Account, initialAccounts, typeLabels, typeColors, natureLabels,

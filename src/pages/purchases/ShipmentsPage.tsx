@@ -8,8 +8,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Boxes, Ship, FileCheck, Eye, Edit, Trash2 } from "lucide-react";
+import { Boxes, Ship, FileCheck, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialShipments = [
   { id: "SHP-001", supplier: "Guangzhou Trading", origin: "الصين", containers: 3, currency: "USD", shippingCost: "8,500", status: "shipped", eta: "2026-04-15" },
@@ -23,6 +25,8 @@ export default function ShipmentsPage() {
   const [editItem, setEditItem] = useState<any>(null);
   const [reviewItem, setReviewItem] = useState<any>(null);
   const [form, setForm] = useState({ supplier: "", origin: "", containers: "", shippingCost: "", currency: "USD", eta: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     setEditItem(row);
@@ -44,9 +48,7 @@ export default function ShipmentsPage() {
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setShipments(shipments.filter(s => s.id !== row.id)); toast.success("تم حذف الشحنة");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },

@@ -9,8 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Scale, Calendar, AlertTriangle, FileText, Eye, Edit, Trash2 } from "lucide-react";
+import { Scale, Calendar, AlertTriangle, FileText, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialCases = [
   { id: "CASE-001", title: "قضية تعويض شحنة تالفة", type: "تجاري", opponent: "شركة الشحن الدولية", lawyer: "أ/ محمد عبدالرحمن", court: "محكمة القاهرة الاقتصادية", nextSession: "2026-05-15", status: "active", amount: 250000, filingDate: "2026-02-10", notes: "تلف 20 اسكوتر أثناء الشحن" },
@@ -25,6 +27,8 @@ export default function LegalCasesPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ title: "", type: "تجاري", opponent: "", lawyer: "", court: "", nextSession: "", amount: "", notes: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "رقم القضية" },

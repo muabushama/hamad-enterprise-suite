@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { ClipboardList, CheckCircle, AlertTriangle, Eye } from "lucide-react";
+import { ClipboardList, CheckCircle, AlertTriangle, Eye , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialCounts = [
   { id: "SC-001", type: "periodic", warehouse: "مخزن المحل الرئيسي", date: "2026-03-31", committee: "أحمد + محمود + سامي", totalItems: 450, matched: 440, surplus: 5, deficit: 5, status: "completed", notes: "جرد ربع سنوي" },

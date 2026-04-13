@@ -8,8 +8,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { CreditCard, DollarSign, Clock, AlertTriangle, Eye, Edit, Trash2 } from "lucide-react";
+import { CreditCard, DollarSign, Clock, AlertTriangle, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialInstallments = [
   { id: "INS-001", invoiceId: "INV-2026-015", customer: "أحمد محمد", product: "اسكوتر Yadea T9", totalAmount: 35000, downPayment: 5000, remaining: 30000, installmentCount: 12, monthlyAmount: 2500, interestRate: 0, paidCount: 4, nextDue: "2026-05-01", status: "active" },
@@ -23,6 +25,8 @@ export default function InstallmentsPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ customer: "", product: "", totalAmount: "", downPayment: "", installmentCount: "12", interestRate: "0", invoiceId: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "رقم القسط" },

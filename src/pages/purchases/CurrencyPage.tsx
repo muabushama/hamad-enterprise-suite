@@ -7,8 +7,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { DollarSign, TrendingUp, TrendingDown, Edit } from "lucide-react";
+import { DollarSign, TrendingUp, TrendingDown, Edit , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialRates = [
   { code: "USD", name: "دولار أمريكي", nameEn: "US Dollar", symbol: "$", buyRate: 50.20, sellRate: 50.80, centralRate: 50.50, lastUpdate: "2026-04-13", change: 0.30 },
