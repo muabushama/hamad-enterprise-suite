@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { getDemoData } from "@/lib/demoData";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatCard } from "@/components/StatCard";
@@ -21,7 +22,7 @@ const typeLabels: Record<string, string> = { periodic: "دوري", surprise: "م
 const statusLabels: Record<string, string> = { planned: "مخطط", in_progress: "جاري", completed: "مكتمل", approved: "معتمد" };
 
 export default function StocktakePage() {
-  const [counts, setCounts] = useState(initialCounts);
+  const [counts, setCounts] = useState(() => getDemoData(initialCounts));
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ type: "periodic", warehouse: "", date: "", committee: "", notes: "" });
