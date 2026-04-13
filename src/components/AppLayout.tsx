@@ -1,10 +1,11 @@
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
-import { Bell, Search, User, Moon, Sun, Check } from "lucide-react";
+import { Bell, Search, User, Moon, Sun, Check, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "@/hooks/useTheme";
 import { useNotifications } from "@/hooks/useNotifications";
+import { useAuth } from "@/hooks/useAuth";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -15,6 +16,7 @@ interface AppLayoutProps {
 export function AppLayout({ children }: AppLayoutProps) {
   const { theme, toggleTheme } = useTheme();
   const { notifications, markAsRead, markAllAsRead, unreadCount } = useNotifications();
+  const { user, signOut, roles } = useAuth();
 
   const typeColors: Record<string, string> = {
     info: "bg-info",
@@ -91,10 +93,23 @@ export function AppLayout({ children }: AppLayoutProps) {
                 </PopoverContent>
               </Popover>
 
-              <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
-                <User className="h-5 w-5" />
-                <span className="hidden md:inline text-sm">المدير</span>
-              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="sm" className="gap-2 text-muted-foreground hover:text-foreground">
+                    <User className="h-5 w-5" />
+                    <span className="hidden md:inline text-sm">{user?.email?.split("@")[0] || "مستخدم"}</span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-56 p-2" align="end">
+                  <div className="text-sm font-medium px-2 py-1">{user?.email}</div>
+                  <div className="text-xs text-muted-foreground px-2 pb-2">
+                    {roles.length > 0 ? roles.join(", ") : "بدون دور"}
+                  </div>
+                  <Button variant="ghost" size="sm" className="w-full justify-start text-destructive" onClick={signOut}>
+                    <LogOut className="h-4 w-4 ml-2" /> تسجيل الخروج
+                  </Button>
+                </PopoverContent>
+              </Popover>
             </div>
           </header>
           <main className="flex-1 p-4 md:p-6 overflow-auto">
