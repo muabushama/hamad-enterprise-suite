@@ -67,7 +67,7 @@ export default function LeavesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الإجازات" subtitle="إدارة إجازات الموظفين - سنوية / مرضية" actionLabel="طلب إجازة" onAction={openAdd} />
+      <PageHeader title="الإجازات" subtitle="إدارة إجازات الموظفين - سنوية / مرضية" actionLabel="طلب إجازة" onAction={openAdd} onPrint={() => printTable({ title: "الإجازات", columns, data: leaves })} />
       <DataTable columns={columns} data={leaves} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
