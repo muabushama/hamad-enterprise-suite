@@ -22,6 +22,7 @@ import ReceiptsPage from "./pages/warehouse/ReceiptsPage";
 import DispatchPage from "./pages/warehouse/DispatchPage";
 import TransferPage from "./pages/warehouse/TransferPage";
 import CategoriesPage from "./pages/warehouse/CategoriesPage";
+import WarehouseManagementPage from "./pages/warehouse/WarehouseManagementPage";
 import TreasuryPage from "./pages/finance/TreasuryPage";
 import AccountsPage from "./pages/finance/AccountsPage";
 import ExpensesPage from "./pages/finance/ExpensesPage";
@@ -64,6 +65,7 @@ const App = () => (
               <Route path="/warehouse/dispatch" element={<DispatchPage />} />
               <Route path="/warehouse/transfer" element={<TransferPage />} />
               <Route path="/warehouse/categories" element={<CategoriesPage />} />
+              <Route path="/warehouse/management" element={<WarehouseManagementPage />} />
               <Route path="/finance/treasury" element={<TreasuryPage />} />
               <Route path="/finance/accounts" element={<AccountsPage />} />
               <Route path="/finance/expenses" element={<ExpensesPage />} />
