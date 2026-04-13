@@ -157,6 +157,20 @@ export default function LCsPage() {
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setLCs(lcs.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

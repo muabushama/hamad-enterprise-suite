@@ -97,6 +97,20 @@ export default function SupportTicketsPage() {
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إنشاء التذكرة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setTickets(tickets.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

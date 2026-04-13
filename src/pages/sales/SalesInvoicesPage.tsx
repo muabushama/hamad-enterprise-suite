@@ -110,6 +110,20 @@ export default function SalesInvoicesPage() {
         </DialogContent>
       </Dialog>
       <InvoiceReviewDialog invoice={reviewInvoice} open={!!reviewInvoice} onClose={() => setReviewInvoice(null)} />
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setInvoices(invoices.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }
