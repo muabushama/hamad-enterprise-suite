@@ -13,16 +13,24 @@ import SalesInvoicesPage from "./pages/sales/SalesInvoicesPage";
 import CustomersPage from "./pages/sales/CustomersPage";
 import QuotesPage from "./pages/sales/QuotesPage";
 import ReturnsPage from "./pages/sales/ReturnsPage";
+import InstallmentsPage from "./pages/sales/InstallmentsPage";
+import ChecksPage from "./pages/sales/ChecksPage";
 import PurchaseInvoicesPage from "./pages/purchases/PurchaseInvoicesPage";
 import SuppliersPage from "./pages/purchases/SuppliersPage";
 import ShipmentsPage from "./pages/purchases/ShipmentsPage";
 import CustomsPage from "./pages/purchases/CustomsPage";
+import LCsPage from "./pages/purchases/LCsPage";
+import LandedCostPage from "./pages/purchases/LandedCostPage";
+import CurrencyPage from "./pages/purchases/CurrencyPage";
 import InventoryPage from "./pages/warehouse/InventoryPage";
 import ReceiptsPage from "./pages/warehouse/ReceiptsPage";
 import DispatchPage from "./pages/warehouse/DispatchPage";
 import TransferPage from "./pages/warehouse/TransferPage";
 import CategoriesPage from "./pages/warehouse/CategoriesPage";
 import WarehouseManagementPage from "./pages/warehouse/WarehouseManagementPage";
+import SerialNumbersPage from "./pages/warehouse/SerialNumbersPage";
+import BOMPage from "./pages/warehouse/BOMPage";
+import StocktakePage from "./pages/warehouse/StocktakePage";
 import TreasuryPage from "./pages/finance/TreasuryPage";
 import AccountsPage from "./pages/finance/AccountsPage";
 import ExpensesPage from "./pages/finance/ExpensesPage";
@@ -38,6 +46,9 @@ import RealEstatePage from "./pages/RealEstatePage";
 import AssetsPage from "./pages/AssetsPage";
 import MaintenancePage from "./pages/MaintenancePage";
 import MessagesPage from "./pages/MessagesPage";
+import JobCardsPage from "./pages/maintenance/JobCardsPage";
+import LegalCasesPage from "./pages/legal/LegalCasesPage";
+import AuditTrailPage from "./pages/admin/AuditTrailPage";
 
 const queryClient = new QueryClient();
 
@@ -52,35 +63,53 @@ const App = () => (
             <AppLayout>
             <Routes>
               <Route path="/" element={<DashboardPage />} />
+              {/* Sales */}
               <Route path="/sales/invoices" element={<SalesInvoicesPage />} />
               <Route path="/sales/customers" element={<CustomersPage />} />
               <Route path="/sales/quotes" element={<QuotesPage />} />
               <Route path="/sales/returns" element={<ReturnsPage />} />
+              <Route path="/sales/installments" element={<InstallmentsPage />} />
+              <Route path="/sales/checks" element={<ChecksPage />} />
+              {/* Purchases */}
               <Route path="/purchases/invoices" element={<PurchaseInvoicesPage />} />
               <Route path="/purchases/suppliers" element={<SuppliersPage />} />
               <Route path="/purchases/shipments" element={<ShipmentsPage />} />
               <Route path="/purchases/customs" element={<CustomsPage />} />
+              <Route path="/purchases/lcs" element={<LCsPage />} />
+              <Route path="/purchases/landed-cost" element={<LandedCostPage />} />
+              <Route path="/purchases/currency" element={<CurrencyPage />} />
+              {/* Warehouse */}
               <Route path="/warehouse/inventory" element={<InventoryPage />} />
               <Route path="/warehouse/receipts" element={<ReceiptsPage />} />
               <Route path="/warehouse/dispatch" element={<DispatchPage />} />
               <Route path="/warehouse/transfer" element={<TransferPage />} />
               <Route path="/warehouse/categories" element={<CategoriesPage />} />
               <Route path="/warehouse/management" element={<WarehouseManagementPage />} />
+              <Route path="/warehouse/serials" element={<SerialNumbersPage />} />
+              <Route path="/warehouse/bom" element={<BOMPage />} />
+              <Route path="/warehouse/stocktake" element={<StocktakePage />} />
+              {/* Finance */}
               <Route path="/finance/treasury" element={<TreasuryPage />} />
               <Route path="/finance/accounts" element={<AccountsPage />} />
               <Route path="/finance/expenses" element={<ExpensesPage />} />
               <Route path="/finance/reports" element={<FinancialReportsPage />} />
               <Route path="/finance/journal" element={<JournalEntriesPage />} />
               <Route path="/finance/treemap" element={<AccountsTreeMapPage />} />
+              {/* HR */}
               <Route path="/hr/employees" element={<EmployeesPage />} />
               <Route path="/hr/attendance" element={<AttendancePage />} />
               <Route path="/hr/payroll" element={<PayrollPage />} />
               <Route path="/hr/leaves" element={<LeavesPage />} />
+              {/* Support & Maintenance */}
               <Route path="/support/tickets" element={<SupportTicketsPage />} />
+              <Route path="/maintenance/jobcards" element={<JobCardsPage />} />
+              {/* Other */}
               <Route path="/realestate" element={<RealEstatePage />} />
               <Route path="/assets" element={<AssetsPage />} />
               <Route path="/maintenance" element={<MaintenancePage />} />
               <Route path="/messages" element={<MessagesPage />} />
+              <Route path="/legal/cases" element={<LegalCasesPage />} />
+              <Route path="/admin/audit" element={<AuditTrailPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
             </AppLayout>
