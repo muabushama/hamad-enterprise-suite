@@ -7,8 +7,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2 } from "lucide-react";
+import { Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialLeaves = [
   { id: 1, name: "أحمد محمد", type: "سنوية", from: "2026-04-01", to: "2026-04-05", days: 5, status: "pending" },
@@ -21,6 +23,8 @@ export default function LeavesPage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", type: "سنوية", from: "", to: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     setEditItem(row);
@@ -39,9 +43,7 @@ export default function LeavesPage() {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setLeaves(leaves.filter(l => l.id !== row.id)); toast.success("تم الحذف");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },
@@ -65,7 +67,7 @@ export default function LeavesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الإجازات" subtitle="إدارة إجازات الموظفين - سنوية / مرضية" actionLabel="طلب إجازة" onAction={openAdd} />
+      <PageHeader title="الإجازات" subtitle="إدارة إجازات الموظفين - سنوية / مرضية" actionLabel="طلب إجازة" onAction={openAdd} onPrint={() => printTable({ title: "الإجازات", columns, data: leaves })} />
       <DataTable columns={columns} data={leaves} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
@@ -84,6 +86,20 @@ export default function LeavesPage() {
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "تقديم الطلب"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setLeaves(leaves.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

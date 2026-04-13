@@ -9,8 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Scale, Calendar, AlertTriangle, FileText, Eye, Edit, Trash2 } from "lucide-react";
+import { Scale, Calendar, AlertTriangle, FileText, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialCases = [
   { id: "CASE-001", title: "قضية تعويض شحنة تالفة", type: "تجاري", opponent: "شركة الشحن الدولية", lawyer: "أ/ محمد عبدالرحمن", court: "محكمة القاهرة الاقتصادية", nextSession: "2026-05-15", status: "active", amount: 250000, filingDate: "2026-02-10", notes: "تلف 20 اسكوتر أثناء الشحن" },
@@ -25,6 +27,8 @@ export default function LegalCasesPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ title: "", type: "تجاري", opponent: "", lawyer: "", court: "", nextSession: "", amount: "", notes: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "رقم القضية" },
@@ -49,7 +53,7 @@ export default function LegalCasesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الشؤون القانونية" subtitle="قضايا ومواعيد جلسات وأرشفة مستندات" actionLabel="قضية جديدة" onAction={() => { setForm({ title: "", type: "تجاري", opponent: "", lawyer: "", court: "", nextSession: "", amount: "", notes: "" }); setOpen(true); }} />
+      <PageHeader title="الشؤون القانونية" subtitle="قضايا ومواعيد جلسات وأرشفة مستندات" actionLabel="قضية جديدة" onAction={() => { setForm({ title: "", type: "تجاري", opponent: "", lawyer: "", court: "", nextSession: "", amount: "", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "الشؤون القانونية", columns, data: cases })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي القضايا" value={String(cases.length)} icon={Scale} iconColor="bg-primary/10 text-primary" />
         <StatCard title="قضايا جارية" value={String(cases.filter(c => c.status === "active").length)} icon={Calendar} iconColor="bg-warning/10 text-warning" />
@@ -90,6 +94,20 @@ export default function LegalCasesPage() {
           <DialogFooter><Button onClick={handleSave}>تسجيل</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setCases(cases.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

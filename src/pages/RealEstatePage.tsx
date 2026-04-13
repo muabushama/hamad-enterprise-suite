@@ -2,13 +2,15 @@ import { useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatCard } from "@/components/StatCard";
-import { Building2, DollarSign, TrendingUp, Edit, Trash2 } from "lucide-react";
+import { Building2, DollarSign, TrendingUp, Edit, Trash2 , Printer} from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialProperties = [
   { id: "RE-001", name: "مخزن رئيسي - المنطقة الصناعية", type: "مخزن", rent: "25,000 ج.م/شهر", area: "500 م²", status: "مستأجر" },
@@ -21,6 +23,8 @@ export default function RealEstatePage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ name: "", type: "مخزن", rent: "", area: "", status: "مستأجر" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     setEditItem(row);
@@ -39,9 +43,7 @@ export default function RealEstatePage() {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setProperties(properties.filter(p => p.id !== row.id)); toast.success("تم الحذف");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },
@@ -71,7 +73,7 @@ export default function RealEstatePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة العقارات" subtitle="إدارة العقارات والمخازن والمصاريف المرتبطة" actionLabel="عقار جديد" onAction={openAdd} />
+      <PageHeader title="إدارة العقارات" subtitle="إدارة العقارات والمخازن والمصاريف المرتبطة" actionLabel="عقار جديد" onAction={openAdd} onPrint={() => printTable({ title: "إدارة العقارات", columns, data: properties })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="إجمالي العقارات" value={String(properties.length)} icon={Building2} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي الإيجارات" value="58,000 ج.م/شهر" icon={DollarSign} iconColor="bg-warning/10 text-warning" />
@@ -101,6 +103,20 @@ export default function RealEstatePage() {
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setProperties(properties.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

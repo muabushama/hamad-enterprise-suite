@@ -9,6 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Eye, Edit, Printer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { createPurchaseInvoiceJournal } from "@/lib/journalEntries";
 
@@ -32,6 +34,8 @@ export default function PurchaseInvoicesPage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ supplier: "", currency: "USD", amount: "", shippingType: "FOB" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
   const [reviewInv, setReviewInv] = useState<any>(null);
   const printRef = useRef<HTMLDivElement>(null);
 
@@ -55,9 +59,7 @@ export default function PurchaseInvoicesPage() {
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewInv(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setInvoices(invoices.filter(inv => inv.id !== row.id)); toast.success("تم حذف الفاتورة");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },
@@ -101,7 +103,7 @@ export default function PurchaseInvoicesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={openAdd} />
+      <PageHeader title="فواتير الشراء" subtitle="إدارة فواتير المشتريات والاستيراد" actionLabel="فاتورة شراء جديدة" onAction={openAdd} onPrint={() => printTable({ title: "فواتير الشراء", columns, data: invoices })} />
       <DataTable columns={columns} data={invoices} onRowClick={(row) => setReviewInv(row)} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-md">
@@ -157,6 +159,20 @@ export default function PurchaseInvoicesPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setInvoices(invoices.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

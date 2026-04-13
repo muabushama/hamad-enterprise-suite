@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { ClipboardList, CheckCircle, AlertTriangle, Eye } from "lucide-react";
+import { ClipboardList, CheckCircle, AlertTriangle, Eye , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialCounts = [
   { id: "SC-001", type: "periodic", warehouse: "مخزن المحل الرئيسي", date: "2026-03-31", committee: "أحمد + محمود + سامي", totalItems: 450, matched: 440, surplus: 5, deficit: 5, status: "completed", notes: "جرد ربع سنوي" },
@@ -51,7 +52,7 @@ export default function StocktakePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الجرد" subtitle="الجرد الدوري والمفاجئ بالباركود" actionLabel="جرد جديد" onAction={() => { setForm({ type: "periodic", warehouse: "", date: new Date().toISOString().split("T")[0], committee: "", notes: "" }); setOpen(true); }} />
+      <PageHeader title="الجرد" subtitle="الجرد الدوري والمفاجئ بالباركود" actionLabel="جرد جديد" onAction={() => { setForm({ type: "periodic", warehouse: "", date: new Date().toISOString().split("T")[0], committee: "", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "الجرد", columns, data: counts })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="عمليات جرد" value={String(counts.length)} icon={ClipboardList} iconColor="bg-primary/10 text-primary" />
         <StatCard title="مكتمل" value={String(counts.filter(c => c.status === "completed").length)} icon={CheckCircle} iconColor="bg-success/10 text-success" />

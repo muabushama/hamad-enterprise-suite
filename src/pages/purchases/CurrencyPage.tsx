@@ -7,8 +7,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { DollarSign, TrendingUp, TrendingDown, Edit } from "lucide-react";
+import { DollarSign, TrendingUp, TrendingDown, Edit , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialRates = [
   { code: "USD", name: "دولار أمريكي", nameEn: "US Dollar", symbol: "$", buyRate: 50.20, sellRate: 50.80, centralRate: 50.50, lastUpdate: "2026-04-13", change: 0.30 },
@@ -54,7 +55,7 @@ export default function CurrencyPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="أسعار العملات" subtitle="إدارة أسعار الصرف والعملات الأجنبية" />
+      <PageHeader title="أسعار العملات" subtitle="إدارة أسعار الصرف والعملات الأجنبية" onPrint={() => printTable({ title: "أسعار العملات", columns, data: rates })} />
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
         {rates.slice(0, 3).map(r => (
           <Card key={r.code}>

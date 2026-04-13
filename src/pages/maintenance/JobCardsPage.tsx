@@ -9,8 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { Wrench, Clock, CheckCircle, AlertTriangle, Eye, Edit, Trash2 } from "lucide-react";
+import { Wrench, Clock, CheckCircle, AlertTriangle, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialJobs = [
   { id: "JC-001", chassisNo: "YD-T9-2026-00003", customer: "سامي حسن", phone: "01012345678", product: "اسكوتر Yadea T9", faultType: "بطارية لا تشحن", technician: "محمد الفني", status: "in_progress", warrantyStatus: "in_warranty", receivedDate: "2026-04-10", completedDate: "", partsCost: 0, laborCost: 0, totalCost: 0, notes: "فحص أولي: مشكلة في الشاحن" },
@@ -26,6 +28,8 @@ export default function JobCardsPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ chassisNo: "", customer: "", phone: "", product: "", faultType: "", technician: "", warrantyStatus: "in_warranty", notes: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "رقم التذكرة" },
@@ -51,7 +55,7 @@ export default function JobCardsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="تذاكر الصيانة" subtitle="Job Cards - تتبع الصيانة والضمان" actionLabel="تذكرة جديدة" onAction={() => { setForm({ chassisNo: "", customer: "", phone: "", product: "", faultType: "", technician: "", warrantyStatus: "in_warranty", notes: "" }); setOpen(true); }} />
+      <PageHeader title="تذاكر الصيانة" subtitle="Job Cards - تتبع الصيانة والضمان" actionLabel="تذكرة جديدة" onAction={() => { setForm({ chassisNo: "", customer: "", phone: "", product: "", faultType: "", technician: "", warrantyStatus: "in_warranty", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "تذاكر الصيانة", columns, data: jobs })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي التذاكر" value={String(jobs.length)} icon={Wrench} iconColor="bg-primary/10 text-primary" />
         <StatCard title="بانتظار الفحص" value={String(jobs.filter(j => j.status === "pending").length)} icon={Clock} iconColor="bg-warning/10 text-warning" />
@@ -94,6 +98,20 @@ export default function JobCardsPage() {
           <DialogFooter><Button onClick={handleSave}>إنشاء التذكرة</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setJobs(jobs.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

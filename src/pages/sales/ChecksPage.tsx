@@ -9,8 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileText, DollarSign, Clock, CheckCircle, Eye, Edit, Trash2 } from "lucide-react";
+import { FileText, DollarSign, Clock, CheckCircle, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialChecks = [
   { id: "CHK-001", type: "receivable", customer: "أحمد محمد", bank: "البنك الأهلي", checkNo: "125890", amount: 15000, dueDate: "2026-05-01", status: "pending", notes: "" },
@@ -29,6 +31,8 @@ export default function ChecksPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "الكود" },
@@ -42,7 +46,7 @@ export default function ChecksPage() {
     { key: "actions", label: "", render: (_: any, row: any) => (
       <div className="flex gap-1">
         <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => { e.stopPropagation(); setViewItem(row); }}><Eye className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={(e) => { e.stopPropagation(); setChecks(checks.filter(c => c.id !== row.id)); toast.success("تم الحذف"); }}><Trash2 className="h-4 w-4" /></Button>
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
       </div>
     )}
   ];
@@ -59,7 +63,7 @@ export default function ChecksPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة الشيكات" subtitle="شيكات التحصيل والدفع" actionLabel="شيك جديد" onAction={() => { setForm({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" }); setOpen(true); }} />
+      <PageHeader title="إدارة الشيكات" subtitle="شيكات التحصيل والدفع" actionLabel="شيك جديد" onAction={() => { setForm({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "إدارة الشيكات", columns, data: checks })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="شيكات تحصيل" value={`${receivable.filter(c => c.status === "pending").reduce((s, c) => s + c.amount, 0).toLocaleString()} ج.م`} icon={DollarSign} iconColor="bg-success/10 text-success" />
         <StatCard title="شيكات دفع" value={`${payable.filter(c => c.status === "pending").reduce((s, c) => s + c.amount, 0).toLocaleString()} ج.م`} icon={FileText} iconColor="bg-destructive/10 text-destructive" />
@@ -104,6 +108,20 @@ export default function ChecksPage() {
           <DialogFooter><Button onClick={handleSave}>إضافة</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setChecks(checks.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

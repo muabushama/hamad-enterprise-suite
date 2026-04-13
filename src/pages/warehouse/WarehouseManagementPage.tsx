@@ -13,8 +13,10 @@ import { Progress } from "@/components/ui/progress";
 import {
   Warehouse as WarehouseIcon, Plus, Edit, Trash2, ChevronDown, ChevronLeft,
   MapPin, Box, Layers, Grid3X3, Eye
-} from "lucide-react";
+, Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { initialWarehouses, type Warehouse, type WarehouseRoom, type WarehouseBay, type WarehouseSlot } from "@/lib/warehouses";
 
 export default function WarehouseManagementPage() {

@@ -8,8 +8,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Layers, Package, Calculator, Eye, Plus, Trash2 } from "lucide-react";
+import { Layers, Package, Calculator, Eye, Plus, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 interface BOMItem { componentId: string; componentName: string; qty: number; unit: string; unitCost: number; }
 interface BOM { id: string; name: string; finishedProduct: string; category: string; laborCost: number; wastePct: number; items: BOMItem[]; totalCost: number; status: "active" | "draft"; }
@@ -55,6 +57,8 @@ export default function BOMPage() {
   const [viewItem, setViewItem] = useState<BOM | null>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", finishedProduct: "", category: "اسكوتر كهربائي", laborCost: "", wastePct: "3" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
   const [newItems, setNewItems] = useState<BOMItem[]>([]);
   const [itemForm, setItemForm] = useState({ componentName: "", qty: "1", unit: "قطعة", unitCost: "" });
 
@@ -93,7 +97,7 @@ export default function BOMPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="قوائم المواد (BOM)" subtitle="إدارة التجميع - سحب المكونات وحساب تكلفة المنتج النهائي" actionLabel="قائمة جديدة" onAction={() => { setForm({ name: "", finishedProduct: "", category: "اسكوتر كهربائي", laborCost: "", wastePct: "3" }); setNewItems([]); setOpen(true); }} />
+      <PageHeader title="قوائم المواد (BOM)" subtitle="إدارة التجميع - سحب المكونات وحساب تكلفة المنتج النهائي" actionLabel="قائمة جديدة" onAction={() => { setForm({ name: "", finishedProduct: "", category: "اسكوتر كهربائي", laborCost: "", wastePct: "3" }); setNewItems([]); setOpen(true); }} onPrint={() => printTable({ title: "قوائم المواد (BOM)", columns, data: boms })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="قوائم المواد" value={String(boms.length)} icon={Layers} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي المكونات" value={String(boms.reduce((s, b) => s + b.items.length, 0))} icon={Package} iconColor="bg-info/10 text-info" />
@@ -166,6 +170,20 @@ export default function BOMPage() {
           <DialogFooter><Button onClick={handleSave}>إنشاء القائمة</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setBoms(boms.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

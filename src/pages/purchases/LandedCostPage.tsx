@@ -9,8 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { Calculator, Package, DollarSign, TrendingUp, Eye } from "lucide-react";
+import { Calculator, Package, DollarSign, TrendingUp, Eye , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialCalcs = [
   {
@@ -80,7 +81,7 @@ export default function LandedCostPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="التكلفة الاستيرادية" subtitle="حساب Landed Cost - توزيع المصاريف على تكلفة القطعة" actionLabel="حساب جديد" onAction={() => { setForm({ product: "", qty: "", fobPrice: "", currency: "USD", exchangeRate: "50.5", freight: "", insurance: "", customs: "", vat: "", portFees: "", otherFees: "", method: "value", lcRef: "" }); setCalcDialog(true); }} />
+      <PageHeader title="التكلفة الاستيرادية" subtitle="حساب Landed Cost - توزيع المصاريف على تكلفة القطعة" actionLabel="حساب جديد" onAction={() => { setForm({ product: "", qty: "", fobPrice: "", currency: "USD", exchangeRate: "50.5", freight: "", insurance: "", customs: "", vat: "", portFees: "", otherFees: "", method: "value", lcRef: "" }); setCalcDialog(true); }} onPrint={() => printTable({ title: "التكلفة الاستيرادية", columns, data: calcs })} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="عمليات محسوبة" value={String(calcs.length)} icon={Calculator} iconColor="bg-primary/10 text-primary" />

@@ -10,8 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { CreditCard, DollarSign, Clock, CheckCircle, Eye, Edit, Trash2 } from "lucide-react";
+import { CreditCard, DollarSign, Clock, CheckCircle, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialLCs = [
   { id: "LC-2026-001", bank: "البنك الأهلي المصري", supplier: "Yadeea Motors - الصين", amount: 50000, currency: "USD", exchangeRate: 50.5, amountEGP: 2525000, status: "active", openDate: "2026-01-15", expiryDate: "2026-07-15", shipmentRef: "SHP-001", notes: "اسكوترات كهربائية - 200 وحدة" },
@@ -31,6 +33,8 @@ export default function LCsPage() {
   const [editItem, setEditItem] = useState<any>(null);
   const [viewItem, setViewItem] = useState<any>(null);
   const [form, setForm] = useState({ bank: "", supplier: "", amount: "", currency: "USD", exchangeRate: "", status: "draft", openDate: "", expiryDate: "", shipmentRef: "", notes: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const columns = [
     { key: "id", label: "رقم الاعتماد" },
@@ -45,7 +49,7 @@ export default function LCsPage() {
       <div className="flex gap-1">
         <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => { e.stopPropagation(); setViewItem(row); }}><Eye className="h-4 w-4" /></Button>
         <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={(e) => { e.stopPropagation(); setLCs(lcs.filter(l => l.id !== row.id)); toast.success("تم الحذف"); }}><Trash2 className="h-4 w-4" /></Button>
+        <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
       </div>
     )}
   ];
@@ -79,7 +83,7 @@ export default function LCsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الاعتمادات المستندية" subtitle="إدارة دورة الاعتماد المستندي بالكامل" actionLabel="اعتماد جديد" onAction={openAdd} />
+      <PageHeader title="الاعتمادات المستندية" subtitle="إدارة دورة الاعتماد المستندي بالكامل" actionLabel="اعتماد جديد" onAction={openAdd} onPrint={() => printTable({ title: "الاعتمادات المستندية", columns, data: lcs })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="إجمالي بالدولار" value={`$${totalUSD.toLocaleString()}`} icon={DollarSign} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي بالجنيه" value={`${totalEGP.toLocaleString()} ج.م`} icon={CreditCard} iconColor="bg-info/10 text-info" />
@@ -153,6 +157,20 @@ export default function LCsPage() {
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setLCs(lcs.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -14,6 +14,8 @@ import {
   Bell, Printer, Mail, Palette, Download, Upload, RefreshCw, AlertTriangle, CheckCircle
 } from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const DEMO_DATA_KEY = "erp_demo_data_cleared";
 

@@ -6,8 +6,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2 } from "lucide-react";
+import { Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialTransfers = [
   { id: "TRF-001", item: "محرك كهربائي 5HP", from: "الدور 1 - باكية A-01", to: "الدور 3 - باكية C-05", qty: 10, date: "2026-03-28", by: "محمد أحمد" },
@@ -19,6 +21,8 @@ export default function TransferPage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<any>(null);
   const [form, setForm] = useState({ item: "", fromFloor: "الدور 1", fromBay: "", toFloor: "الدور 2", toBay: "", qty: "", by: "" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const openEdit = (row: any) => {
     const fromParts = row.from.split(" - ");
@@ -40,9 +44,7 @@ export default function TransferPage() {
       key: "actions", label: "إجراءات", render: (_: any, row: any) => (
         <div className="flex gap-1">
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => {
-            e.stopPropagation(); setTransfers(transfers.filter(t => t.id !== row.id)); toast.success("تم الحذف");
-          }}><Trash2 className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
     },
@@ -73,7 +75,7 @@ export default function TransferPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="نقل البضاعة" subtitle="نقل البضاعة بين الأدوار والباكيات داخل المخزن" actionLabel="نقل جديد" onAction={openAdd} />
+      <PageHeader title="نقل البضاعة" subtitle="نقل البضاعة بين الأدوار والباكيات داخل المخزن" actionLabel="نقل جديد" onAction={openAdd} onPrint={() => printTable({ title: "نقل البضاعة", columns, data: transfers })} />
       <DataTable columns={columns} data={transfers} />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
         <DialogContent className="sm:max-w-lg">
@@ -100,6 +102,20 @@ export default function TransferPage() {
           <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "تنفيذ النقل"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setTransfers(transfers.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }

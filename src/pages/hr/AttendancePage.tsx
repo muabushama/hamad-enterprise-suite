@@ -3,12 +3,13 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
-import { UserCheck, Clock, AlertTriangle, Edit } from "lucide-react";
+import { UserCheck, Clock, AlertTriangle, Edit , Printer} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 
 const initialAttendance = [
   { id: 1, name: "أحمد محمد", department: "المبيعات", checkIn: "08:05", checkOut: "17:00", status: "active", date: "2026-03-28" },
@@ -55,7 +56,7 @@ export default function AttendancePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الحضور والانصراف" subtitle="تسجيل ومتابعة حضور وانصراف الموظفين" />
+      <PageHeader title="الحضور والانصراف" subtitle="تسجيل ومتابعة حضور وانصراف الموظفين" onPrint={() => printTable({ title: "الحضور والانصراف", columns, data: attendance })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="حاضرون اليوم" value={String(attendance.filter(a => a.status === "active").length)} icon={UserCheck} iconColor="bg-success/10 text-success" />
         <StatCard title="متأخرون" value={String(attendance.filter(a => a.status === "pending").length)} icon={Clock} iconColor="bg-warning/10 text-warning" />

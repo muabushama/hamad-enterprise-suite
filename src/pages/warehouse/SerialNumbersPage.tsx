@@ -10,8 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { QrCode, Search, Eye, Edit, Trash2 } from "lucide-react";
+import { QrCode, Search, Eye, Edit, Trash2 , Printer} from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 
 const initialSerials = [
   { id: "SN-001", chassisNo: "YD-T9-2026-00001", motorNo: "MOT-58921", batteryExpiry: "2028-01-15", product: "اسكوتر Yadea T9", category: "اسكوتر كهربائي", warehouse: "مخزن المحل الرئيسي", status: "in_stock", customer: "", soldDate: "" },
@@ -31,6 +33,8 @@ export default function SerialNumbersPage() {
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ chassisNo: "", motorNo: "", batteryExpiry: "", product: "", category: "اسكوتر كهربائي", warehouse: "مخزن المحل الرئيسي", status: "in_stock" });
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<any>(null);
 
   const filtered = serials.filter(s => !search || s.chassisNo.includes(search) || s.motorNo.includes(search) || s.product.includes(search) || s.customer.includes(search));
 
@@ -56,7 +60,7 @@ export default function SerialNumbersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="الأرقام التسلسلية" subtitle="تتبع الشاسيه والموتور والبطارية" actionLabel="إضافة" onAction={() => { setForm({ chassisNo: "", motorNo: "", batteryExpiry: "", product: "", category: "اسكوتر كهربائي", warehouse: "مخزن المحل الرئيسي", status: "in_stock" }); setOpen(true); }} />
+      <PageHeader title="الأرقام التسلسلية" subtitle="تتبع الشاسيه والموتور والبطارية" actionLabel="إضافة" onAction={() => { setForm({ chassisNo: "", motorNo: "", batteryExpiry: "", product: "", category: "اسكوتر كهربائي", warehouse: "مخزن المحل الرئيسي", status: "in_stock" }); setOpen(true); }} onPrint={() => printTable({ title: "الأرقام التسلسلية", columns, data: filtered })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="بالمخزن" value={String(serials.filter(s => s.status === "in_stock").length)} icon={QrCode} iconColor="bg-primary/10 text-primary" />
         <StatCard title="مباع" value={String(serials.filter(s => s.status === "sold").length)} icon={QrCode} iconColor="bg-success/10 text-success" />
@@ -103,6 +107,20 @@ export default function SerialNumbersPage() {
           <DialogFooter><Button onClick={handleSave}>إضافة</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            setSerials(serials.filter((item: any) => item.id !== deleteItem.id));
+            toast.success("تم الحذف بنجاح");
+            setDeleteItem(null);
+          }
+        }}
+      />
     </div>
   );
 }
