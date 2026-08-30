@@ -1,0 +1,14 @@
+{
+  "code": "122",
+  "name": "علامات تجارية",
+  "nameEn": "علامات تجارية",
+  "accountNumber": "122",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "12",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

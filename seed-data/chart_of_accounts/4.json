@@ -1,0 +1,14 @@
+{
+  "code": "4",
+  "name": "الإيرادات",
+  "nameEn": "Revenue",
+  "accountNumber": "4",
+  "type": "revenue",
+  "mainSection": "revenue",
+  "parentCode": null,
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

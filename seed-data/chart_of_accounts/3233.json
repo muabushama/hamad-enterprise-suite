@@ -1,0 +1,14 @@
+{
+  "code": "3233",
+  "name": "أوراق دفع (شيكات صادرة)",
+  "nameEn": "أوراق دفع (شيكات صادرة)",
+  "accountNumber": "3233",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "323",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

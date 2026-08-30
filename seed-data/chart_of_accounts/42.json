@@ -1,0 +1,14 @@
+{
+  "code": "42",
+  "name": "مردودات ومسموحات مبيعات (مدين)",
+  "nameEn": "مردودات ومسموحات مبيعات (مدين)",
+  "accountNumber": "42",
+  "type": "revenue",
+  "mainSection": "revenue",
+  "parentCode": "4",
+  "nature": "debit",
+  "systemRole": "salesReturns",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

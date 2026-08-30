@@ -1,0 +1,14 @@
+{
+  "code": "31",
+  "name": "التزامات طويلة الأجل",
+  "nameEn": "التزامات طويلة الأجل",
+  "accountNumber": "31",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "3",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

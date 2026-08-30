@@ -1,0 +1,57 @@
+const DB_NAME = "erp-durable-backup-v1";
+const STORE = "kv";
+
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onerror = () => resolve(null);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+  });
+}
+
+export async function durableSet(key: string, value: string): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+  db.close();
+}
+
+export async function restoreDurableBackup(): Promise<number> {
+  const db = await openDb();
+  if (!db) return 0;
+  const entries = await new Promise<Array<[string, string]>>((resolve) => {
+    const tx = db.transaction(STORE, "readonly");
+    const req = tx.objectStore(STORE).openCursor();
+    const rows: Array<[string, string]> = [];
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return resolve(rows);
+      if (typeof cursor.key === "string" && typeof cursor.value === "string") {
+        rows.push([cursor.key, cursor.value]);
+      }
+      cursor.continue();
+    };
+    req.onerror = () => resolve(rows);
+  });
+  db.close();
+
+  let restored = 0;
+  for (const [key, value] of entries) {
+    if (!key.startsWith("erp_")) continue;
+    const current = localStorage.getItem(key);
+    if (!current || current === "[]" || current === "{}" || current === "null") {
+      Storage.prototype.setItem.call(localStorage, key, value);
+      restored += 1;
+    }
+  }
+  return restored;
+}

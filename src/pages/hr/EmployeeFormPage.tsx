@@ -1,0 +1,868 @@
+import { useEffect, useState } from "react";
+import { Link, useMatch, useNavigate } from "react-router-dom";
+import { ArrowRight, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { toast } from "sonner";
+import { OWNER_ADMIN_EMAIL } from "@/lib/demoAuth";
+import {
+  DEFAULT_EMPLOYEES,
+  loadEmployees,
+  saveEmployees,
+  nextEmployeeId,
+  type FamilyMember,
+  type StoredEmployee,
+  type CustomField,
+} from "@/lib/employeesStorage";
+import {
+  DEFAULT_DEPARTMENTS,
+  loadDepartments,
+  getDepartmentPath,
+  flattenForSelect,
+  resolveDepartmentIdForLegacyName,
+} from "@/lib/departmentsStorage";
+import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
+import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
+import { loadWarehouses } from "@/lib/warehouses";
+
+function fmId() {
+  return `fm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function emptyCustomSlots(count = 5): CustomField[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `cf-empty-${i + 1}`,
+    label: "",
+    value: "",
+  }));
+}
+
+type FormState = {
+  name: string;
+  departmentId: string;
+  department: string;
+  position: string;
+  phone: string;
+  salary: string;
+  salaryCode: string;
+  loginEmail: string;
+  loginPassword: string;
+  annualLeaveDays: string;
+  contractEndDate: string;
+  joinDate: string;
+  maritalStatus: "" | "married" | "single";
+  hasDependents: "" | "yes" | "no";
+  familyMembers: FamilyMember[];
+  shiftId: string;
+  primaryWorkLocationId: string;
+  defaultAttendanceLocationId: string;
+  assignedWarehouseId: string;
+  // بيانات الدخول والتواصل والبنك
+  title: string;
+  shortName: string;
+  phone2: string;
+  phone3: string;
+  email1: string;
+  email2: string;
+  facebook: string;
+  whatsapp: string;
+  wechat: string;
+  viber: string;
+  imo: string;
+  telegram: string;
+  twitter: string;
+  instagram: string;
+  youtube: string;
+  bankAccountHolder: string;
+  iban: string;
+  bankAccountNumber: string;
+  bankName: string;
+  bankSwift: string;
+  bankBranch: string;
+  // بيانات عامة
+  birthDate: string;
+  gender: "" | "male" | "female";
+  governorate: string;
+  district: string;
+  address: string;
+  ageAtWork: string;
+  insuranceDate: string;
+  insuranceNumber: string;
+  drivingLicense: string;
+  militaryStatus: string;
+  insuranceStatus: string;
+  taxStatus: string;
+  bloodType: string;
+  education: string;
+  guardianName: string;
+  guardianIdProof: string;
+  guardianPhone: string;
+  // بيانات الأسرة
+  spouseName: string;
+  nationalId: string;
+  childrenCount: string;
+  childrenNames: string;
+  familyNationalIds: string;
+  familyNotes: string;
+  emergencyName: string;
+  emergencyPhone: string;
+  customFields: CustomField[];
+};
+
+const EXTRA_TEXT_DEFAULTS = {
+  title: "", shortName: "", phone2: "", phone3: "", email1: "", email2: "",
+  facebook: "", whatsapp: "", wechat: "", viber: "", imo: "", telegram: "",
+  twitter: "", instagram: "", youtube: "",
+  bankAccountHolder: "", iban: "", bankAccountNumber: "", bankName: "", bankSwift: "", bankBranch: "",
+  birthDate: "", governorate: "", district: "", address: "", ageAtWork: "",
+  insuranceDate: "", insuranceNumber: "", drivingLicense: "", militaryStatus: "",
+  insuranceStatus: "", taxStatus: "", bloodType: "", education: "",
+  guardianName: "", guardianIdProof: "", guardianPhone: "",
+  spouseName: "", nationalId: "", childrenCount: "", childrenNames: "",
+  familyNationalIds: "", familyNotes: "", emergencyName: "", emergencyPhone: "",
+};
+
+function newFormDefaults(): FormState {
+  const deptNodes = loadDepartments(DEFAULT_DEPARTMENTS);
+  const opts = flattenForSelect(deptNodes);
+  const first = opts[0]?.id ?? "";
+  return {
+    name: "",
+    departmentId: first,
+    department: first ? getDepartmentPath(deptNodes, first) : "",
+    position: "",
+    phone: "",
+    salary: "",
+    salaryCode: "",
+    loginEmail: "",
+    loginPassword: "",
+    annualLeaveDays: "21",
+    contractEndDate: "",
+    joinDate: new Date().toISOString().split("T")[0],
+    maritalStatus: "",
+    hasDependents: "",
+    familyMembers: [],
+    shiftId: "",
+    primaryWorkLocationId: "",
+    defaultAttendanceLocationId: "",
+    assignedWarehouseId: "",
+    gender: "",
+    customFields: emptyCustomSlots(5),
+    ...EXTRA_TEXT_DEFAULTS,
+  };
+}
+
+export default function EmployeeFormPage() {
+  const navigate = useNavigate();
+  const isNew = !!useMatch({ path: "/hr/employees/new", end: true });
+  const editMatch = useMatch({ path: "/hr/employees/:employeeId/edit", end: true });
+  const editId = editMatch?.params.employeeId;
+
+  const deptNodes = loadDepartments(DEFAULT_DEPARTMENTS);
+  const deptOptions = flattenForSelect(deptNodes);
+  const shifts = loadShifts(DEFAULT_SHIFTS);
+  const workLocs = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
+  const whList = loadWarehouses();
+
+  const [form, setForm] = useState<FormState>(() => newFormDefaults());
+  const [ready, setReady] = useState(isNew);
+
+  useEffect(() => {
+    if (isNew) {
+      setForm(newFormDefaults());
+      setReady(true);
+      return;
+    }
+    if (!editId) {
+      setReady(false);
+      return;
+    }
+    const list = loadEmployees(DEFAULT_EMPLOYEES);
+    const row = list.find((e) => e.id === editId);
+    if (!row) {
+      toast.error("الموظف غير موجود");
+      navigate("/hr/employees", { replace: true });
+      return;
+    }
+    const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
+    let departmentId = row.departmentId ?? "";
+    if (!departmentId) {
+      departmentId = resolveDepartmentIdForLegacyName(nodes, row.department);
+    }
+    const path = departmentId ? getDepartmentPath(nodes, departmentId) : row.department;
+    const savedCustom = (row.customFields ?? []).map((c) => ({ ...c, id: c.id || fmId() }));
+    const paddedCustom =
+      savedCustom.length >= 5
+        ? savedCustom
+        : [...savedCustom, ...emptyCustomSlots(5 - savedCustom.length)];
+    setForm({
+      name: row.name,
+      departmentId,
+      department: path || row.department,
+      position: row.position,
+      phone: row.phone,
+      salary: row.salary.replace(/,/g, ""),
+      salaryCode: row.salaryCode ?? "",
+      loginEmail: row.loginEmail ?? "",
+      loginPassword: "",
+      annualLeaveDays: String(row.annualLeaveDays ?? 21),
+      contractEndDate: row.contractEndDate ?? "",
+      joinDate: row.joinDate ?? "",
+      maritalStatus: row.maritalStatus ?? "",
+      hasDependents:
+        row.hasDependents === true ? "yes" : row.hasDependents === false ? "no" : "",
+      familyMembers: (row.familyMembers?.length ? row.familyMembers : []).map((m) => ({
+        ...m,
+        id: m.id || fmId(),
+      })),
+      shiftId: row.shiftId ?? "",
+      primaryWorkLocationId: row.primaryWorkLocationId ?? "",
+      defaultAttendanceLocationId: row.defaultAttendanceLocationId ?? "",
+      assignedWarehouseId: row.assignedWarehouseId ?? "",
+      gender: row.gender ?? "",
+      customFields: paddedCustom,
+      title: row.title ?? "",
+      shortName: row.shortName ?? "",
+      phone2: row.phone2 ?? "",
+      phone3: row.phone3 ?? "",
+      email1: row.email1 ?? "",
+      email2: row.email2 ?? "",
+      facebook: row.facebook ?? "",
+      whatsapp: row.whatsapp ?? "",
+      wechat: row.wechat ?? "",
+      viber: row.viber ?? "",
+      imo: row.imo ?? "",
+      telegram: row.telegram ?? "",
+      twitter: row.twitter ?? "",
+      instagram: row.instagram ?? "",
+      youtube: row.youtube ?? "",
+      bankAccountHolder: row.bankAccountHolder ?? "",
+      iban: row.iban ?? "",
+      bankAccountNumber: row.bankAccountNumber ?? "",
+      bankName: row.bankName ?? "",
+      bankSwift: row.bankSwift ?? "",
+      bankBranch: row.bankBranch ?? "",
+      birthDate: row.birthDate ?? "",
+      governorate: row.governorate ?? "",
+      district: row.district ?? "",
+      address: row.address ?? "",
+      ageAtWork: row.ageAtWork ?? "",
+      insuranceDate: row.insuranceDate ?? "",
+      insuranceNumber: row.insuranceNumber ?? "",
+      drivingLicense: row.drivingLicense ?? "",
+      militaryStatus: row.militaryStatus ?? "",
+      insuranceStatus: row.insuranceStatus ?? "",
+      taxStatus: row.taxStatus ?? "",
+      bloodType: row.bloodType ?? "",
+      education: row.education ?? "",
+      guardianName: row.guardianName ?? "",
+      guardianIdProof: row.guardianIdProof ?? "",
+      guardianPhone: row.guardianPhone ?? "",
+      spouseName: row.spouseName ?? "",
+      nationalId: row.nationalId ?? "",
+      childrenCount: row.childrenCount ?? "",
+      childrenNames: row.childrenNames ?? "",
+      familyNationalIds: row.familyNationalIds ?? "",
+      familyNotes: row.familyNotes ?? "",
+      emergencyName: row.emergencyName ?? "",
+      emergencyPhone: row.emergencyPhone ?? "",
+    });
+    setReady(true);
+  }, [isNew, editId, navigate]);
+
+  const setDepartmentById = (id: string) => {
+    const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
+    const path = id ? getDepartmentPath(nodes, id) : "";
+    setForm((f) => ({ ...f, departmentId: id, department: path }));
+  };
+
+  const addFamilyRow = () => {
+    setForm((f) => ({
+      ...f,
+      familyMembers: [...f.familyMembers, { id: fmId(), name: "", relation: "" }],
+    }));
+  };
+
+  const updateFamily = (id: string, patch: Partial<FamilyMember>) => {
+    setForm((f) => ({
+      ...f,
+      familyMembers: f.familyMembers.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+    }));
+  };
+
+  const removeFamily = (id: string) => {
+    setForm((f) => ({
+      ...f,
+      familyMembers: f.familyMembers.filter((m) => m.id !== id),
+    }));
+  };
+
+  const addCustomField = () => {
+    setForm((f) => ({ ...f, customFields: [...f.customFields, { id: fmId(), label: "", value: "" }] }));
+  };
+  const updateCustomField = (id: string, patch: Partial<CustomField>) => {
+    setForm((f) => ({
+      ...f,
+      customFields: f.customFields.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    }));
+  };
+  const removeCustomField = (id: string) => {
+    setForm((f) => ({ ...f, customFields: f.customFields.filter((c) => c.id !== id) }));
+  };
+
+  const t = (v: string) => v.trim() || undefined;
+  const buildExtraFields = (): Partial<StoredEmployee> => ({
+    title: t(form.title),
+    shortName: t(form.shortName),
+    phone2: t(form.phone2),
+    phone3: t(form.phone3),
+    email1: t(form.email1),
+    email2: t(form.email2),
+    facebook: t(form.facebook),
+    whatsapp: t(form.whatsapp),
+    wechat: t(form.wechat),
+    viber: t(form.viber),
+    imo: t(form.imo),
+    telegram: t(form.telegram),
+    twitter: t(form.twitter),
+    instagram: t(form.instagram),
+    youtube: t(form.youtube),
+    bankAccountHolder: t(form.bankAccountHolder),
+    salaryCode: t(form.salaryCode),
+    iban: t(form.iban),
+    bankAccountNumber: t(form.bankAccountNumber),
+    bankName: t(form.bankName),
+    bankSwift: t(form.bankSwift),
+    bankBranch: t(form.bankBranch),
+    birthDate: t(form.birthDate),
+    gender: form.gender || undefined,
+    governorate: t(form.governorate),
+    district: t(form.district),
+    address: t(form.address),
+    ageAtWork: t(form.ageAtWork),
+    insuranceDate: t(form.insuranceDate),
+    insuranceNumber: t(form.insuranceNumber),
+    drivingLicense: t(form.drivingLicense),
+    militaryStatus: t(form.militaryStatus),
+    insuranceStatus: t(form.insuranceStatus),
+    taxStatus: t(form.taxStatus),
+    bloodType: t(form.bloodType),
+    education: t(form.education),
+    guardianName: t(form.guardianName),
+    guardianIdProof: t(form.guardianIdProof),
+    guardianPhone: t(form.guardianPhone),
+    spouseName: t(form.spouseName),
+    nationalId: t(form.nationalId),
+    childrenCount: t(form.childrenCount),
+    childrenNames: t(form.childrenNames),
+    familyNationalIds: t(form.familyNationalIds),
+    familyNotes: t(form.familyNotes),
+    emergencyName: t(form.emergencyName),
+    emergencyPhone: t(form.emergencyPhone),
+    customFields: form.customFields
+      .filter((c) => c.label.trim() || c.value.trim())
+      .map((c) => ({ id: c.id, label: c.label.trim(), value: c.value.trim() })),
+  });
+
+  const handleSave = () => {
+    if (!form.name.trim()) {
+      toast.error("يرجى ملء الاسم");
+      return;
+    }
+    if (!form.departmentId) {
+      toast.error("اختر القسم من القائمة");
+      return;
+    }
+    const salaryFormatted = Number(form.salary).toLocaleString("ar-EG");
+    const annual = Math.max(0, Number(form.annualLeaveDays) || 0);
+    const loginEmail = form.loginEmail.trim() || undefined;
+    const pwdTrim = form.loginPassword.trim();
+    if (
+      loginEmail &&
+      loginEmail.toLowerCase() === OWNER_ADMIN_EMAIL.toLowerCase()
+    ) {
+      toast.error("لا يمكن استخدام بريد المدير العام لحساب موظف");
+      return;
+    }
+    const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
+    const deptLabel = getDepartmentPath(nodes, form.departmentId);
+
+    const maritalStatus =
+      form.maritalStatus === "married" || form.maritalStatus === "single"
+        ? form.maritalStatus
+        : undefined;
+    const hasDependents =
+      form.hasDependents === "yes" ? true : form.hasDependents === "no" ? false : undefined;
+
+    const familyClean = form.familyMembers
+      .filter((m) => m.name.trim() || m.relation.trim())
+      .map((m) => ({
+        ...m,
+        name: m.name.trim(),
+        relation: m.relation.trim(),
+        phone: m.phone?.trim() || undefined,
+        birthYear: m.birthYear?.trim() || undefined,
+        notes: m.notes?.trim() || undefined,
+      }));
+
+    const list = loadEmployees(DEFAULT_EMPLOYEES);
+
+    if (isNew) {
+      const row: StoredEmployee = {
+        id: nextEmployeeId(list),
+        name: form.name.trim(),
+        department: deptLabel,
+        departmentId: form.departmentId,
+        position: form.position.trim(),
+        phone: form.phone.trim(),
+        salary: salaryFormatted,
+        salaryCode: form.salaryCode.trim() || undefined,
+        joinDate: form.joinDate.trim() || new Date().toISOString().split("T")[0],
+        status: "active",
+        loginEmail,
+        loginPassword: pwdTrim || undefined,
+        annualLeaveDays: annual,
+        contractEndDate: form.contractEndDate.trim() || undefined,
+        maritalStatus,
+        hasDependents,
+        familyMembers: familyClean.length ? familyClean : undefined,
+        shiftId: form.shiftId || undefined,
+        primaryWorkLocationId: form.primaryWorkLocationId || undefined,
+        defaultAttendanceLocationId: form.defaultAttendanceLocationId || undefined,
+        assignedWarehouseId: form.assignedWarehouseId || undefined,
+        ...buildExtraFields(),
+      };
+      saveEmployees([row, ...list]);
+      toast.success("تم إضافة الموظف");
+    } else if (editId) {
+      const prev = list.find((e) => e.id === editId);
+      if (!prev) return;
+      const row: StoredEmployee = {
+        ...prev,
+        name: form.name.trim(),
+        department: deptLabel,
+        departmentId: form.departmentId,
+        position: form.position.trim(),
+        phone: form.phone.trim(),
+        salary: salaryFormatted,
+        salaryCode: form.salaryCode.trim() || undefined,
+        joinDate: form.joinDate.trim() || prev.joinDate,
+        loginEmail,
+        loginPassword: pwdTrim || prev.loginPassword,
+        annualLeaveDays: annual,
+        contractEndDate: form.contractEndDate.trim() || undefined,
+        maritalStatus,
+        hasDependents,
+        familyMembers: familyClean.length ? familyClean : undefined,
+        shiftId: form.shiftId || undefined,
+        primaryWorkLocationId: form.primaryWorkLocationId || undefined,
+        defaultAttendanceLocationId: form.defaultAttendanceLocationId || undefined,
+        assignedWarehouseId: form.assignedWarehouseId || undefined,
+        ...buildExtraFields(),
+      };
+      saveEmployees(list.map((e) => (e.id === editId ? row : e)));
+      toast.success("تم تعديل بيانات الموظف");
+    }
+    navigate("/hr/employees");
+  };
+
+  const txt = (
+    key: keyof FormState,
+    label: string,
+    opts?: { type?: string; dir?: string; placeholder?: string }
+  ) => (
+    <div>
+      <Label className="text-xs">{label}</Label>
+      <Input
+        type={opts?.type}
+        dir={opts?.dir}
+        placeholder={opts?.placeholder}
+        value={(form[key] as string) ?? ""}
+        onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+      />
+    </div>
+  );
+
+  if (!ready) {
+    return (
+      <div className="py-16 text-center text-muted-foreground text-sm">جاري تحميل البيانات…</div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 max-w-3xl mx-auto pb-10">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/hr/employees">
+            <ArrowRight className="h-4 w-4 ml-1" />
+            رجوع للقائمة
+          </Link>
+        </Button>
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/hr/employees/departments">هيكل الأقسام</Link>
+        </Button>
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/hr/employees/shifts">الشيفتات</Link>
+        </Button>
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/hr/employees/holidays">الأعياد والإجازات</Link>
+        </Button>
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/hr/locations">أماكن العمل</Link>
+        </Button>
+      </div>
+
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">
+          {isNew ? "إضافة موظف جديد" : "تعديل بيانات الموظف"}
+        </h1>
+        <p className="text-sm text-muted-foreground mt-1">
+          نموذج بصفحة كاملة؛ يُحفظ في المتصفح مع بقية بيانات الموارد البشرية.
+        </p>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">بيانات العامل — الدخول والبنك</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <Label className="text-xs">كود الموظف</Label>
+              <Input readOnly className="bg-muted font-mono" value={isNew ? "(يُولَّد عند الحفظ)" : editId || ""} />
+            </div>
+            <div>
+              <Label className="text-xs">اللقب (سيد / سيدة)</Label>
+              <Select value={form.title || "unset"} onValueChange={(v) => setForm({ ...form, title: v === "unset" ? "" : v })}>
+                <SelectTrigger><SelectValue placeholder="اختر" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unset">— غير محدد —</SelectItem>
+                  <SelectItem value="سيد">سيد</SelectItem>
+                  <SelectItem value="سيدة">سيدة</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {txt("shortName", "الاسم المختصر")}
+            <div className="sm:col-span-3">
+              <Label className="text-xs">اسم الموظف</Label>
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </div>
+            {txt("phone", "رقم التليفون 1")}
+            {txt("phone2", "رقم التليفون 2")}
+            {txt("phone3", "رقم التليفون 3")}
+            {txt("email1", "البريد الإلكتروني 1", { type: "email", dir: "ltr" })}
+            {txt("email2", "البريد الإلكتروني 2", { type: "email", dir: "ltr" })}
+            {txt("facebook", "فيس بوك")}
+            {txt("bankAccountHolder", "اسم صاحب الحساب")}
+            {txt("salaryCode", "كود الراتب", { dir: "ltr" })}
+            {txt("iban", "رقم الآي بان", { dir: "ltr" })}
+            {txt("bankAccountNumber", "رقم الحساب", { dir: "ltr" })}
+            {txt("bankName", "اسم البنك")}
+            {txt("bankSwift", "الرمز التعريفي للبنك", { dir: "ltr" })}
+            {txt("bankBranch", "الفرع")}
+            <div>
+              <Label className="text-xs">القسم (محاسب - عامل…)</Label>
+              <Select value={form.departmentId} onValueChange={(id) => setDepartmentById(id)}>
+                <SelectTrigger><SelectValue placeholder="اختر القسم" /></SelectTrigger>
+                <SelectContent className="max-h-72">
+                  {deptOptions.map((o) => (
+                    <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                <Link className="text-primary underline" to="/hr/employees/departments">إدارة الأقسام</Link>
+              </p>
+            </div>
+            <div>
+              <Label className="text-xs">المسمى الوظيفي</Label>
+              <Input value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">الشفت</Label>
+              <Select value={form.shiftId || "none"} onValueChange={(v) => setForm({ ...form, shiftId: v === "none" ? "" : v })}>
+                <SelectTrigger><SelectValue placeholder="—" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">— غير محدد —</SelectItem>
+                  {shifts.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>{s.name}{s.split ? " (فترتين)" : ""}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">البريد الإلكتروني للموظف (دخول)</Label>
+              <Input type="email" dir="ltr" className="font-mono" value={form.loginEmail} onChange={(e) => setForm({ ...form, loginEmail: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">كلمة المرور</Label>
+              <Input type="password" dir="ltr" placeholder={isNew ? "" : "اتركها فارغة للإبقاء"} value={form.loginPassword} onChange={(e) => setForm({ ...form, loginPassword: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">الراتب الأساسي (ج.م)</Label>
+              <Input type="number" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">أيام الإجازة السنوية</Label>
+              <Input type="number" min={0} value={form.annualLeaveDays} onChange={(e) => setForm({ ...form, annualLeaveDays: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">تاريخ انتهاء العقد</Label>
+              <Input type="date" value={form.contractEndDate} onChange={(e) => setForm({ ...form, contractEndDate: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">مكان العمل</Label>
+              <Select value={form.primaryWorkLocationId || "none"} onValueChange={(v) => setForm({ ...form, primaryWorkLocationId: v === "none" ? "" : v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">—</SelectItem>
+                  {workLocs.map((l) => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">مكان البصمة</Label>
+              <Select value={form.defaultAttendanceLocationId || "none"} onValueChange={(v) => setForm({ ...form, defaultAttendanceLocationId: v === "none" ? "" : v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">—</SelectItem>
+                  {workLocs.map((l) => <SelectItem key={`d-${l.id}`} value={l.id}>{l.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">المخزن المعيّن</Label>
+              <Select value={form.assignedWarehouseId || "none"} onValueChange={(v) => setForm({ ...form, assignedWarehouseId: v === "none" ? "" : v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">—</SelectItem>
+                  {whList.map((w) => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">بيانات عامة</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3">
+            {txt("birthDate", "تاريخ الميلاد", { type: "date" })}
+            <div>
+              <Label className="text-xs">الجنس</Label>
+              <Select value={form.gender || "unset"} onValueChange={(v) => setForm({ ...form, gender: v === "unset" ? "" : (v as "male" | "female") })}>
+                <SelectTrigger><SelectValue placeholder="اختر" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unset">— غير محدد —</SelectItem>
+                  <SelectItem value="male">ذكر</SelectItem>
+                  <SelectItem value="female">أنثى</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {txt("governorate", "المحافظة")}
+            {txt("district", "المركز")}
+            {txt("address", "العنوان")}
+            {txt("joinDate", "تاريخ التعيين", { type: "date" })}
+            {txt("ageAtWork", "العمر عند العمل")}
+            {txt("insuranceDate", "تاريخ التأمين", { type: "date" })}
+            {txt("insuranceNumber", "الرقم التأميني", { dir: "ltr" })}
+            {txt("drivingLicense", "رخصة قيادة")}
+            {txt("militaryStatus", "موقف التجنيد")}
+            {txt("insuranceStatus", "الموقف التأميني")}
+            {txt("bloodType", "فصيلة الدم")}
+            {txt("education", "المؤهل الدراسي")}
+            {txt("guardianName", "اسم الوصي")}
+            {txt("guardianIdProof", "إثبات شخصية الوصي", { dir: "ltr" })}
+            {txt("guardianPhone", "رقم تليفون الوصي")}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">بيانات الأسرة</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label>الحالة الاجتماعية</Label>
+              <Select
+                value={form.maritalStatus || "unset"}
+                onValueChange={(v) =>
+                  setForm({
+                    ...form,
+                    maritalStatus: v === "unset" ? "" : (v as "married" | "single"),
+                  })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="اختر" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unset">— غير محدد —</SelectItem>
+                  <SelectItem value="married">متزوج</SelectItem>
+                  <SelectItem value="single">غير متزوج</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>المعالون</Label>
+              <Select
+                value={form.hasDependents || "unset"}
+                onValueChange={(v) =>
+                  setForm({
+                    ...form,
+                    hasDependents: v === "unset" ? "" : (v as "yes" | "no"),
+                  })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="اختر" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unset">— غير محدد —</SelectItem>
+                  <SelectItem value="yes">يعول</SelectItem>
+                  <SelectItem value="no">لا يعول</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            {txt("spouseName", "اسم الزوج أو الزوجة")}
+            {txt("nationalId", "الرقم القومي", { dir: "ltr" })}
+            {txt("childrenCount", "عدد الأبناء", { type: "number" })}
+            {txt("childrenNames", "أسماء الأبناء")}
+            {txt("familyNationalIds", "الرقم القومي (للأسرة)", { dir: "ltr" })}
+            {txt("emergencyName", "اسم شخص للطوارئ")}
+            {txt("emergencyPhone", "رقم شخص للطوارئ")}
+          </div>
+          <div>
+            <Label className="text-xs">ملاحظات أسرية</Label>
+            <Textarea
+              rows={2}
+              value={form.familyNotes}
+              onChange={(e) => setForm({ ...form, familyNotes: e.target.value })}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Label className="text-base">أفراد الأسرة</Label>
+              <Button type="button" variant="outline" size="sm" onClick={addFamilyRow}>
+                <Plus className="h-4 w-4 ml-1" />
+                إضافة فرد
+              </Button>
+            </div>
+            {form.familyMembers.length === 0 ? (
+              <p className="text-sm text-muted-foreground">لا توجد أفراد مسجّلون — اضغط «إضافة فرد» إن لزم</p>
+            ) : (
+              <div className="space-y-3">
+                {form.familyMembers.map((m) => (
+                  <div
+                    key={m.id}
+                    className="rounded-lg border bg-muted/20 p-3 space-y-2 grid gap-2 sm:grid-cols-2"
+                  >
+                    <div className="sm:col-span-2 flex justify-end">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="text-destructive h-8 w-8"
+                        onClick={() => removeFamily(m.id)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                    <div>
+                      <Label className="text-xs">الاسم</Label>
+                      <Input
+                        value={m.name}
+                        onChange={(e) => updateFamily(m.id, { name: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">صلة القرابة</Label>
+                      <Input
+                        value={m.relation}
+                        onChange={(e) => updateFamily(m.id, { relation: e.target.value })}
+                        placeholder="مثال: زوجة، ابن"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">الهاتف (اختياري)</Label>
+                      <Input
+                        value={m.phone ?? ""}
+                        onChange={(e) => updateFamily(m.id, { phone: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">سنة الميلاد (اختياري)</Label>
+                      <Input
+                        value={m.birthYear ?? ""}
+                        onChange={(e) => updateFamily(m.id, { birthYear: e.target.value })}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Label className="text-xs">ملاحظات</Label>
+                      <Textarea
+                        rows={2}
+                        value={m.notes ?? ""}
+                        onChange={(e) => updateFamily(m.id, { notes: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">5 خانات فارغة (حقول مخصصة)</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" onClick={addCustomField}>
+              <Plus className="h-4 w-4 ml-1" />
+              إضافة خانة
+            </Button>
+          </div>
+          <div className="space-y-2">
+            {form.customFields.map((c, idx) => (
+              <div key={c.id} className="grid gap-2 sm:grid-cols-[1fr,1fr,auto] items-end">
+                <div>
+                  <Label className="text-xs">خانة {idx + 1} — الاسم</Label>
+                  <Input value={c.label} onChange={(e) => updateCustomField(c.id, { label: e.target.value })} placeholder="اسم الحقل" />
+                </div>
+                <div>
+                  <Label className="text-xs">القيمة</Label>
+                  <Input value={c.value} onChange={(e) => updateCustomField(c.id, { value: e.target.value })} />
+                </div>
+                <Button type="button" variant="ghost" size="icon" className="text-destructive h-9 w-9" onClick={() => removeCustomField(c.id)}>
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={handleSave}>{isNew ? "حفظ وإضافة" : "حفظ التعديلات"}</Button>
+        <Button variant="outline" asChild>
+          <Link to="/hr/employees">إلغاء</Link>
+        </Button>
+      </div>
+    </div>
+  );
+}

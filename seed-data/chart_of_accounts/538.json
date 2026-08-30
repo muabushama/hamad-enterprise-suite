@@ -1,0 +1,14 @@
+{
+  "code": "538",
+  "name": "استهلاك أصول حق انتفاع",
+  "nameEn": "استهلاك أصول حق انتفاع",
+  "accountNumber": "538",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

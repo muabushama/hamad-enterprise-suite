@@ -1,0 +1,14 @@
+{
+  "code": "1",
+  "name": "الأصول",
+  "nameEn": "Assets",
+  "accountNumber": "1",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": null,
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

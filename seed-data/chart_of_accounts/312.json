@@ -1,0 +1,14 @@
+{
+  "code": "312",
+  "name": "التزامات عقود تأجير غير متداولة",
+  "nameEn": "التزامات عقود تأجير غير متداولة",
+  "accountNumber": "312",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "31",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

@@ -1,0 +1,14 @@
+{
+  "code": "14",
+  "name": "الأصول المتداولة",
+  "nameEn": "الأصول المتداولة",
+  "accountNumber": "14",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "1",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

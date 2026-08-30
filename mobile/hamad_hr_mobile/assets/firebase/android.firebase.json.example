@@ -1,0 +1,7 @@
+{
+  "apiKey": "PASTE_ANDROID_API_KEY_HERE",
+  "appId": "PASTE_ANDROID_APP_ID_HERE",
+  "messagingSenderId": "PASTE_PROJECT_NUMBER_HERE",
+  "projectId": "PASTE_PROJECT_ID_HERE",
+  "storageBucket": "PASTE_STORAGE_BUCKET_HERE"
+}

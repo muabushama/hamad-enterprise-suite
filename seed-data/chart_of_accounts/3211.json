@@ -1,0 +1,14 @@
+{
+  "code": "3211",
+  "name": "موردون خارجيون",
+  "nameEn": "موردون خارجيون",
+  "accountNumber": "3211",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "321",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

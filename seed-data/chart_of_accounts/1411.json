@@ -1,0 +1,14 @@
+{
+  "code": "1411",
+  "name": "مخزن قطع غيار رئيسي",
+  "nameEn": "مخزن قطع غيار رئيسي",
+  "accountNumber": "1411",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "141",
+  "nature": "debit",
+  "systemRole": "inventory_main",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

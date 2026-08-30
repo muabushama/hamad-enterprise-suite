@@ -1,0 +1,14 @@
+{
+  "code": "133",
+  "name": "مجمع استهلاك أصول حق انتفاع (دائن)",
+  "nameEn": "مجمع استهلاك أصول حق انتفاع (دائن)",
+  "accountNumber": "133",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "13",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

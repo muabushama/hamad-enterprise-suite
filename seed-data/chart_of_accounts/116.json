@@ -1,0 +1,14 @@
+{
+  "code": "116",
+  "name": "مجمع إهلاك أصول ثابتة (دائن)",
+  "nameEn": "مجمع إهلاك أصول ثابتة (دائن)",
+  "accountNumber": "116",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "11",
+  "nature": "credit",
+  "systemRole": "depreciation",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

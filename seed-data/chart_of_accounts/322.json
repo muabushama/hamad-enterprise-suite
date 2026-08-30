@@ -1,0 +1,14 @@
+{
+  "code": "322",
+  "name": "الضرائب (أرصدة دائنة)",
+  "nameEn": "الضرائب (أرصدة دائنة)",
+  "accountNumber": "322",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "32",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

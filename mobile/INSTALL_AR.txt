@@ -1,0 +1,70 @@
+Hamad HR — تطبيق Flutter + Firebase (APK)
+========================================
+
+1) إنشاء مشروع Firebase
+   - من https://console.firebase.google.com أنشئ مشروعاً.
+   - فعّل Authentication → طريقة تسجيل الدخول → البريد وكلمة المرور.
+   - أنشئ Cloud Firestore.
+
+2) ربط تطبيق Android
+   - أضف تطبيق Android باسم الحزمة بالضبط:
+     com.hamadenterprisesuite.hamad_hr_mobile
+   - نزّل google-services.json وضعه في:
+     mobile/hamad_hr_mobile/android/app/google-services.json
+
+3) مزامنة مفاتيح Dart مع Firebase
+   - dart pub global activate flutterfire_cli
+   - من mobile/hamad_hr_mobile: flutterfire configure
+   - ملف mobile/hamad_hr_mobile/.firebaserc يجب أن يشير لـ projectId الحقيقي (مثلاً gmarek-9b851)
+
+4) نشر قواعد Firestore (ضروري لزر «تجهيز الحسابات التجريبية»)
+   - npm i -g firebase-tools
+   - firebase login   (بحساب Google له صلاحية على نفس المشروع في .firebaserc)
+   - من mobile/hamad_hr_mobile:
+       firebase deploy --only firestore:rules --project gmarek-9b851
+     أو:
+       powershell -ExecutionPolicy Bypass -File scripts/deploy_firestore_rules.ps1
+   - إن ظهر 403: أضف حسابك في IAM للمشروع (مثلاً دور Editor) أو انشر القواعد يدوياً:
+     Firebase Console -> Firestore Database -> Rules -> انسخ محتوى firestore.rules -> Publish
+   - القواعد تسمح بإنشاء users/{uid} لصاحب الجلسة + صلاحيات HR/الأدمن كما في الملف.
+
+5) مستخدمون وأدوار (users/{uid})
+   - role: admin | hr | employee
+   - للموظف: employeeId يطابق معرّف مستند employees/{employeeId}
+
+6) مستند سياسة HR (اختياري لكن موصى به)
+   - المسار: settings/hr_policy (مستند واحد)
+   - مثال حقول:
+     holidaySalaryMultiplier: 2
+     leaveRequiresHrApproval: true
+     maxPendingLeaveRequests: 10
+     companyHolidays: [
+       {
+         "id": "h-1",
+         "name": "عيد الفطر",
+         "kind": "eid-fitr",
+         "startDate": "2026-03-30",
+         "endDate": "2026-04-02",
+         "salaryMultiplierIfWorked": 2
+       }
+     ]
+
+7) بناء APK
+   cd mobile/hamad_hr_mobile
+   flutter pub get
+   flutter build apk --release
+
+8) مسارات APK
+   mobile/hamad_hr_mobile/build/app/outputs/flutter-apk/app-release.apk
+   mobile/deliverables/HR-1-Ver.apk  (يُحدَّث بعد البناء عند النسخ اليدوي أو من سكربت البناء)
+
+9) أول تشغيل بدون مستخدمين في Authentication
+   - من شاشة الدخول في التطبيق: «تجهيز الحسابات التجريبية (@pxl.local)» بعد نشر firestore.rules أعلاه.
+
+10) التوزيع: Firebase App Distribution أو Play أو رابط ملف على سيرفرك.
+
+مجموعات Firestore المستخدمة في التطبيق:
+  users, employees, departments, shifts, hr_staff,
+  settings (مستند hr_policy), work_locations,
+  attendance_records, leave_requests, payroll_lines,
+  tasks, messages

@@ -1,0 +1,14 @@
+{
+  "code": "1412",
+  "name": "مخزن قطع غيار فرعي",
+  "nameEn": "مخزن قطع غيار فرعي",
+  "accountNumber": "1412",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "141",
+  "nature": "debit",
+  "systemRole": "inventory_sub",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

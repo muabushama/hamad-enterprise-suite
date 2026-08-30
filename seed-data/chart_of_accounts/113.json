@@ -1,0 +1,14 @@
+{
+  "code": "113",
+  "name": "وسائل نقل وانتقال (سيارات)",
+  "nameEn": "وسائل نقل وانتقال (سيارات)",
+  "accountNumber": "113",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "11",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

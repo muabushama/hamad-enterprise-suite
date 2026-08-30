@@ -1,0 +1,14 @@
+{
+  "code": "3212",
+  "name": "موردون محليون",
+  "nameEn": "موردون محليون",
+  "accountNumber": "3212",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "321",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

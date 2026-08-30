@@ -1,0 +1,14 @@
+{
+  "code": "54",
+  "name": "مصروفات تمويلية",
+  "nameEn": "مصروفات تمويلية",
+  "accountNumber": "54",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "5",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

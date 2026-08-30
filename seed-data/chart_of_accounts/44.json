@@ -1,0 +1,14 @@
+{
+  "code": "44",
+  "name": "أرباح فروق عملة",
+  "nameEn": "أرباح فروق عملة",
+  "accountNumber": "44",
+  "type": "revenue",
+  "mainSection": "revenue",
+  "parentCode": "4",
+  "nature": "credit",
+  "systemRole": "fx_gain",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

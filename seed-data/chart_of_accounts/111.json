@@ -1,0 +1,14 @@
+{
+  "code": "111",
+  "name": "أراضي وعقارات",
+  "nameEn": "أراضي وعقارات",
+  "accountNumber": "111",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "11",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

@@ -1,0 +1,319 @@
+import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
+import { useAuth } from "@/hooks/useAuth";
+import { PageHeader } from "@/components/PageHeader";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Card, CardContent } from "@/components/ui/card";
+import { RefreshCw, Wallet } from "lucide-react";
+import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import {
+  currentPeriodKey,
+  loadPayroll,
+  payrollPeriodTotals,
+  recomputeNet,
+  savePayroll,
+  syncPayrollFromHr,
+  type PayrollStoredRow,
+} from "@/lib/payrollStorage";
+import {
+  PAYROLL_STATUS_LABEL,
+  applyDebtPayment,
+  isPayrollLocked,
+  loadCommissions,
+  loadPayrollRun,
+  savePayrollRun,
+  transitionPayrollRun,
+  type PayrollRunStatus,
+} from "@/lib/payrollIslamStorage";
+import { fmtMoney, n, parsePeriodKey, periodKeyOf } from "@/lib/islamPayrollEngine";
+import { createPayrollJournal } from "@/lib/journalEntries";
+import { IslamSalarySheet } from "@/components/hr/IslamPayrollSheets";
+import { EmployeeStatement, SalaryPayslips } from "@/components/hr/IslamPayslips";
+import { PayrollCustomItemsPanel, PayrollDebtsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
+import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
+import { PayrollDemoBar } from "@/components/hr/PayrollDemoBar";
+
+const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+
+export default function PayrollPage() {
+  const location = useLocation();
+  const { isEmployeePortal, employeeId, displayEmail, employeeName, hrStaffName, isAdmin } = useAuth();
+  const actor = employeeName || hrStaffName || displayEmail || "user";
+  const now = new Date();
+  const initial = parsePeriodKey(currentPeriodKey());
+  const [month, setMonth] = useState(initial.monthIndex0);
+  const [year, setYear] = useState(initial.year);
+  const periodKey = periodKeyOf(year, month);
+  const [payroll, setPayroll] = useState<PayrollStoredRow[]>(() => loadPayroll(periodKey));
+  const [status, setStatus] = useState<PayrollRunStatus>(() => loadPayrollRun(periodKey)?.status || "draft");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [jobFilter, setJobFilter] = useState("");
+  const [employeeFilter, setEmployeeFilter] = useState("");
+  const [tab, setTab] = useState("sheet");
+
+  const reload = (key = periodKey) => {
+    setPayroll(loadPayroll(key));
+    setStatus(loadPayrollRun(key)?.status || "draft");
+  };
+
+  useEffect(() => {
+    reload(periodKey);
+    const refresh = () => reload(periodKey);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+  }, [location.pathname, periodKey]);
+
+  useEffect(() => {
+    if (isPayrollLocked(status)) return;
+    savePayroll(payroll, periodKey);
+  }, [payroll]);
+
+  const locked = isPayrollLocked(status);
+  const canEdit = !isEmployeePortal && !locked;
+
+  const visiblePayroll = useMemo(() => {
+    let rows = payroll;
+    if (isEmployeePortal && employeeId) rows = rows.filter((p) => p.id === employeeId);
+    if (search.trim()) {
+      const q = search.trim();
+      rows = rows.filter((r) => (r.name + r.code + r.id).includes(q));
+    }
+    if (jobFilter) rows = rows.filter((r) => r.jobTitle === jobFilter);
+    if (employeeFilter) rows = rows.filter((r) => r.id === employeeFilter);
+    return rows;
+  }, [payroll, isEmployeePortal, employeeId, search, jobFilter, employeeFilter]);
+
+  const jobs = useMemo(() => [...new Set(payroll.map((r) => r.jobTitle).filter(Boolean))] as string[], [payroll]);
+  const monthLabel = AR_MONTHS[month] || "";
+  const selected = visiblePayroll.find((r) => r.id === selectedId) || visiblePayroll[0];
+  const totals = payrollPeriodTotals(visiblePayroll);
+  const taxTotal = visiblePayroll.reduce((s, r) => s + n(r.monthlyIncomeTax), 0);
+  const siTotal = visiblePayroll.reduce((s, r) => s + n(r.companyInsurance), 0);
+  const extraTotal = visiblePayroll.reduce((s, r) => s + n(r.totalExtra), 0);
+  const commissionOfSelected = selected ? n(loadCommissions(periodKey).find((c) => c.id === selected.id)?.net) : 0;
+
+  const changeStatus = (next: PayrollRunStatus) => {
+    try {
+      const run = transitionPayrollRun(periodKey, next, actor);
+      setStatus(run.status);
+      if (next === "approved") toast.success("اعتُمد الكشف وجُمدت إعدادات الفترة");
+      else toast.success(`حالة الكشف: ${PAYROLL_STATUS_LABEL[next]}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const payFromBank = () => {
+    if (status !== "approved") {
+      toast.error("يجب اعتماد الكشف قبل الصرف من الخزينة");
+      return;
+    }
+    if (totals.grossTotal <= 0) {
+      toast.error("لا توجد مرتبات لصرفها");
+      return;
+    }
+    try {
+      const run = transitionPayrollRun(periodKey, "paid", actor, "صرف من البنك");
+      createPayrollJournal({ periodKey, grossTotal: totals.grossTotal, netTotal: totals.netTotal, payFrom: "bank" });
+      payroll.forEach((r) => applyDebtPayment(r.id, n(r.debtRepayment)));
+      savePayrollRun({ ...run, journalRef: `PAYROLL-${periodKey}` });
+      setStatus("paid");
+      toast.success(`تم صرف المرتبات: صافي ${totals.netTotal.toLocaleString("ar-EG")} ج.م`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  const accrue = () => {
+    if (status !== "approved" && status !== "paid") {
+      toast.error("التسميع المحاسبي بعد الاعتماد");
+      return;
+    }
+    try {
+      createPayrollJournal({ periodKey, grossTotal: totals.grossTotal, netTotal: totals.netTotal, payFrom: "accrual" });
+      toast.success("تم تسميع الاستحقاق على 531/322");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title={isEmployeePortal ? "راتبي" : "المرتبات والموظفين"}
+        subtitle="كشف شهري مستقل — الجنيه المصري — معادلات نموذج اسلام"
+        onPrint={() =>
+          printTable({
+            title: `كشف المرتبات ${monthLabel} ${year}`,
+            columns: [
+              { key: "code", label: "الكود" },
+              { key: "name", label: "الاسم" },
+              { key: "jobTitle", label: "الوظيفة" },
+              { key: "totalSalaryAllowances", label: "المستحق" },
+              { key: "totalDeductedPlusExtra", label: "المستقطع" },
+              { key: "net", label: "الصافي المنصرف" },
+            ],
+            data: visiblePayroll,
+          })
+        }
+      />
+      {!isEmployeePortal ? <PayrollSubnav /> : null}
+      {!isEmployeePortal ? <PayrollDemoBar periodKey={periodKey} /> : null}
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="إجمالي المستحق" value={fmtMoney(totals.grossTotal)} />
+        <Kpi label="الصافي المنصرف" value={fmtMoney(totals.netTotal)} accent />
+        <Kpi label="الإضافي" value={fmtMoney(extraTotal)} />
+        <Kpi label="ضريبة + تأمينات شركة" value={`${fmtMoney(taxTotal)} / ${fmtMoney(siTotal)}`} />
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
+        <div>
+          <Label className="text-xs">الشهر</Label>
+          <select className="flex h-9 w-32 rounded-md border bg-background px-2 text-sm" value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+            {AR_MONTHS.map((label, i) => (
+              <option key={label} value={i}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <Label className="text-xs">السنة</Label>
+          <Input className="w-24" type="number" value={year} onChange={(e) => setYear(Number(e.target.value) || year)} />
+        </div>
+        <div>
+          <Label className="text-xs">بحث بالكود أو الاسم</Label>
+          <Input className="w-40" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <div>
+          <Label className="text-xs">الموظف</Label>
+          <select className="flex h-9 w-40 rounded-md border bg-background px-2 text-sm" value={employeeFilter} onChange={(e) => setEmployeeFilter(e.target.value)}>
+            <option value="">الكل</option>
+            {payroll.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <Label className="text-xs">الوظيفة</Label>
+          <select className="flex h-9 w-36 rounded-md border bg-background px-2 text-sm" value={jobFilter} onChange={(e) => setJobFilter(e.target.value)}>
+            <option value="">الكل</option>
+            {jobs.map((j) => (
+              <option key={j} value={j}>
+                {j}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Badge variant={status === "paid" ? "default" : "secondary"}>{PAYROLL_STATUS_LABEL[status]}</Badge>
+        {!isEmployeePortal ? (
+          <div className="mr-auto flex flex-wrap gap-2">
+            {canEdit ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setPayroll(syncPayrollFromHr(periodKey));
+                  toast.success("تمت مزامنة الغياب والمديونية من الحضور والسلف");
+                }}
+              >
+                <RefreshCw className="ml-1 h-4 w-4" />
+                مزامنة حضور ومديونية
+              </Button>
+            ) : null}
+            {status === "draft" ? <Button size="sm" onClick={() => changeStatus("review")}>إرسال للمراجعة</Button> : null}
+            {status === "review" ? (
+              <>
+                <Button size="sm" variant="outline" onClick={() => changeStatus("draft")}>
+                  إعادة لمسودة
+                </Button>
+                <Button size="sm" onClick={() => changeStatus("approved")}>
+                  اعتماد
+                </Button>
+              </>
+            ) : null}
+            {status === "approved" || status === "paid" ? (
+              <Button size="sm" variant="outline" onClick={accrue}>
+                تسميع استحقاق
+              </Button>
+            ) : null}
+            {status === "approved" ? (
+              <Button size="sm" onClick={payFromBank}>
+                <Wallet className="ml-1 h-4 w-4" />
+                صرف المرتبات
+              </Button>
+            ) : null}
+            {status === "draft" || status === "review" ? (
+              <Button size="sm" variant="ghost" onClick={() => changeStatus("cancelled")}>
+                إلغاء
+              </Button>
+            ) : null}
+            {status === "cancelled" ? <Button size="sm" onClick={() => changeStatus("draft")}>إعادة فتح</Button> : null}
+          </div>
+        ) : null}
+      </div>
+
+      <Tabs value={tab} onValueChange={setTab} dir="rtl">
+        <TabsList className="flex h-auto flex-wrap">
+          <TabsTrigger value="sheet">كشف المرتبات</TabsTrigger>
+          {!isEmployeePortal ? <TabsTrigger value="settings">الإعدادات</TabsTrigger> : null}
+          {!isEmployeePortal ? <TabsTrigger value="items">بنود مخصصة</TabsTrigger> : null}
+          {!isEmployeePortal ? <TabsTrigger value="debts">المديونية</TabsTrigger> : null}
+        </TabsList>
+        <TabsContent value="sheet" className="space-y-4">
+          <IslamSalarySheet
+            rows={visiblePayroll}
+            canEdit={canEdit}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            monthLabel={monthLabel}
+            year={year}
+            onPatch={(id, patch) => {
+              if (locked) {
+                toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
+                return;
+              }
+              setPayroll((prev) => prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r)));
+            }}
+          />
+          {selected ? (
+            <>
+              <EmployeeStatement row={selected} monthLabel={monthLabel} year={year} commissionNet={commissionOfSelected} />
+              <SalaryPayslips row={selected} monthLabel={monthLabel} year={year} />
+            </>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="settings">
+          <PayrollSettingsPanel canEdit={canEdit || (Boolean(isAdmin) && !locked)} onSaved={() => reload(periodKey)} />
+        </TabsContent>
+        <TabsContent value="items">
+          <PayrollCustomItemsPanel canEdit={canEdit} onChanged={() => reload(periodKey)} />
+        </TabsContent>
+        <TabsContent value="debts">
+          <PayrollDebtsPanel canEdit={canEdit} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function Kpi({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
+  return (
+    <Card className={accent ? "border-emerald-200 bg-emerald-50/70" : ""}>
+      <CardContent className="pt-4">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="text-xl font-bold tabular-nums">{value}</p>
+      </CardContent>
+    </Card>
+  );
+}

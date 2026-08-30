@@ -1,0 +1,14 @@
+{
+  "code": "535",
+  "name": "أدوات كتابية ومطبوعات",
+  "nameEn": "أدوات كتابية ومطبوعات",
+  "accountNumber": "535",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

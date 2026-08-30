@@ -1,0 +1,1539 @@
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { PageHeader } from "@/components/PageHeader";
+import { DataTable } from "@/components/DataTable";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { ArrowRight, Eye, Edit, Trash2, Printer, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { InvoiceReviewDialog } from "@/components/InvoiceReviewDialog";
+import { getInvoiceTotalsFromLines, findBelowCostLines, minAllowedPrice } from "@/components/InvoiceLinesSection";
+import { splitCategoryPath } from "@/components/SalesInvoiceCard";
+import { InvoiceFormOverview, DEFERRED_WAREHOUSE_LABEL } from "@/components/InvoiceFormOverview";
+import { resolveProductWarehouseName } from "@/lib/productWarehouse";
+import {
+  newHoldSessionId,
+  upsertLineHold,
+  releaseLineHold,
+  releaseSessionHolds,
+} from "@/lib/salesHoldStorage";
+import { createLastCustomerSaleFinder, findLastProductSale } from "@/lib/lastCustomerPrice";
+import { useInvoiceSuggestions, type InvoiceSuggestion } from "@/hooks/useInvoiceSuggestions";
+import { convertPriceBetweenUnits, priceForUnit } from "@/lib/unitPricing";
+import {
+  createSalesInvoiceJournal,
+  upsertCustomerReceiptJournal,
+  repostSalesInvoiceJournal,
+  voidInvoiceWithRelatedPayments,
+  getJournalEntries,
+} from "@/lib/journalEntries";
+import { reverseStockByRef, getAvailableQty } from "@/lib/stockMovementsStorage";
+import { applySalesInvoiceStock, assertSalesStockAvailable, replaceSalesInvoiceStock } from "@/lib/invoiceStockOps";
+import {
+  loadCustomers,
+  saveCustomers,
+  nextCustomerId,
+  adjustCustomerWallet,
+  getCustomerOpening,
+  getCustomerAccountSummary,
+  type Customer,
+} from "@/lib/customersStorage";
+import { buildPartyLedger, partyLiveBalance } from "@/lib/partyLedger";
+import {
+  loadSalesInvoiceRows,
+  saveSalesInvoiceRows,
+  upsertSalesInvoiceDoc,
+  type SalesInvoiceRow,
+} from "@/lib/salesInvoicesStorage";
+import { loadPosInvoiceRows, savePosInvoiceRows, upsertPosInvoiceDoc, POS_PAYMENT_LABELS, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
+import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
+import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
+import {
+  catalogPriceForSaleType,
+  catalogPurchaseForSaleType,
+  catalogBasePrice,
+  inventorySalePrice,
+} from "@/lib/invoicePricing";
+import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
+import { loadCatalog, DEFAULT_CATALOG, catalogUnitCost, resolveSaleUnits } from "@/lib/productCatalogStorage";
+import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
+import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { loadWarehouses } from "@/lib/warehouses";
+import { useAuth } from "@/hooks/useAuth";
+import { resolveCurrentUserDisplayName } from "@/lib/currentUserDisplay";
+import {
+  formatMoney,
+  parseAmount,
+  linesToStored,
+  storedToLines,
+  lineId,
+} from "@/lib/invoiceFormUtils";
+
+function defaultBranchName() {
+  try {
+    return loadActivityBranches().find((b) => b.isActive)?.name || "";
+  } catch {
+    return "";
+  }
+}
+
+function defaultWarehouseName() {
+  return "";
+}
+
+function branchQtyForSku(sku: string, productId: string | undefined, branchName: string): number {
+  try {
+    const branches = loadActivityBranches();
+    const br = branches.find((b) => b.name === branchName);
+    const catalog = loadCatalog(DEFAULT_CATALOG);
+    const cat = catalog.find(
+      (p) =>
+        p.id === productId ||
+        p.sku === sku ||
+        p.warehouseSku === sku ||
+        p.id === sku
+    );
+    if (cat && br && cat.branchStocks?.length) {
+      const hit = cat.branchStocks.find((s) => s.branchId === br.id);
+      if (hit) return Math.max(0, Number(hit.qty) || 0);
+    }
+    if (sku) return getAvailableQty(sku);
+  } catch {
+    /* ignore */
+  }
+  return 0;
+}
+
+const emptyForm = {
+  customerId: "",
+  customer: "",
+  type: "جملة",
+  amount: "",
+  salesperson: "",
+  statement: "",
+  date: new Date().toISOString().split("T")[0],
+  branch: defaultBranchName(),
+  warehouse: defaultWarehouseName(),
+};
+
+function unitChoicesFor(l: InvoiceLine | null): string[] {
+  if (!l) return ["قطعة", "دستة", "نص دستة", "أروسة", "جوز", "كرتونة"];
+  const base = (l.availableUnits?.length
+    ? l.availableUnits
+    : ["قطعة", "دستة", "نص دستة", "أروسة", "جوز", "كرتونة"]
+  ).map((u) => (u === "عروسة" ? "أروسة" : u));
+  const unit = l.unit === "عروسة" ? "أروسة" : l.unit;
+  if (unit && !base.includes(unit)) return [unit, ...base];
+  return Array.from(new Set(base));
+}
+
+function repriceLines(lines: InvoiceLine[], saleType: string): InvoiceLine[] {
+  const catalog = loadCatalog(DEFAULT_CATALOG);
+  const inventory = loadInventory(DEFAULT_INVENTORY);
+  return lines.map((l) => {
+    const cat = catalog.find(
+      (p) =>
+        p.id === l.productId ||
+        p.id === l.sku ||
+        p.sku === l.sku ||
+        p.warehouseSku === l.sku ||
+        p.nameAr === l.name
+    );
+    if (cat) {
+      const price = catalogPriceForSaleType(cat, saleType) || catalogBasePrice(cat);
+      const units = resolveSaleUnits(cat).map((u) => u.unitName);
+      return {
+        ...l,
+        productId: cat.id,
+        price,
+        basePrice: l.basePrice || catalogBasePrice(cat) || price,
+        costPerPiece: catalogPurchaseForSaleType(cat, saleType) || catalogUnitCost(cat),
+        tierMinPrice: price > 0 ? price : undefined,
+        priceHints: {
+          defaultSale: cat.defaultSalePrice || catalogBasePrice(cat) || undefined,
+          wholesale: cat.priceWholesale || undefined,
+          halfWholesale: cat.priceHalfWholesale || undefined,
+          retail: cat.priceRetail || undefined,
+        },
+        availableUnits: units.length ? units : l.availableUnits,
+      };
+    }
+    const inv = inventory.find((i) => i.id === l.sku || i.productCode === l.sku || i.name === l.name);
+    if (inv) return { ...l, price: inventorySalePrice(inv), basePrice: l.basePrice || inventorySalePrice(inv) };
+    return l;
+  });
+}
+
+export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sales" | "pos" }) {
+  const isPos = channel === "pos";
+  const listPath = isPos ? "/sales/pos/invoices" : "/sales/invoices";
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { invoiceId: routeInvoiceId } = useParams<{ invoiceId?: string }>();
+  const isNewRoute = isPos
+    ? location.pathname.endsWith("/sales/pos/invoices/new") ||
+      location.pathname === "/pos/new" ||
+      location.pathname.endsWith("/pos/new")
+    : location.pathname.endsWith("/sales/invoices/new");
+  const isFormRoute = isNewRoute || Boolean(routeInvoiceId);
+  const auth = useAuth();
+  const currentUserName = useMemo(
+    () =>
+      resolveCurrentUserDisplayName({
+        employeeName: auth.employeeName,
+        hrStaffName: auth.hrStaffName,
+        displayEmail: auth.displayEmail,
+        demoSession: auth.demoSession,
+      }),
+    [auth.employeeName, auth.hrStaffName, auth.displayEmail, auth.demoSession]
+  );
+
+  const [invoices, setInvoices] = useState<SalesInvoiceRow[]>(() =>
+    isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows()
+  );
+  const [open, setOpen] = useState(false);
+  const [editItem, setEditItem] = useState<SalesInvoiceRow | null>(null);
+  const [form, setForm] = useState({ ...emptyForm, salesperson: currentUserName });
+  const [lines, setLines] = useState<InvoiceLine[]>([]);
+  const [discountAmount, setDiscountAmount] = useState(0);
+  const [paidAmount, setPaidAmount] = useState(0);
+  const [paymentMethod, setPaymentMethod] = useState<PosPaymentMethod>("cash");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteItem, setDeleteItem] = useState<SalesInvoiceRow | null>(null);
+  const [reviewInvoice, setReviewInvoice] = useState<SalesInvoiceRow | null>(null);
+
+  const [customers, setCustomers] = useState<Customer[]>(() => listSalesParties());
+  const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
+  const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "", facebook: "", category: "جملة" });
+  const saleTypes = activeSalesGroupNames();
+  const branchOptions = useMemo(
+    () => loadActivityBranches().filter((b) => b.isActive !== false).map((b) => b.name),
+    []
+  );
+  const warehouseOptions = useMemo(() => loadWarehouses().map((w) => w.name), []);
+
+  /** السطر الجاري إدخاله حالياً في فورم الفاتورة */
+  const [draft, setDraft] = useState<InvoiceLine | null>(null);
+  const [draftPicker, setDraftPicker] = useState("");
+  const [draftCategoryId, setDraftCategoryId] = useState<string | undefined>();
+  const [draftCategoryPath, setDraftCategoryPath] = useState<string | undefined>();
+  const [filterBrand, setFilterBrand] = useState("");
+  const [filterOrigin, setFilterOrigin] = useState("");
+  const [holdSessionId, setHoldSessionId] = useState(() => newHoldSessionId());
+  const draftSuggestions = useInvoiceSuggestions(draftPicker, form.type, draftCategoryId, {
+    browseAll: true,
+    brand: filterBrand,
+    origin: filterOrigin,
+    limit: 80,
+  });
+
+  const reserveLineStock = (line: InvoiceLine) => {
+    if (!line.sku) return;
+    const qty = line.side === "pair" ? line.qty * 2 : line.qty;
+    upsertLineHold({
+      sessionId: holdSessionId,
+      lineId: line.id,
+      sku: line.sku,
+      productName: line.name,
+      qty,
+    });
+  };
+
+  const liveTotals = useMemo(
+    () => getInvoiceTotalsFromLines(lines, form.amount, undefined, discountAmount),
+    [lines, form.amount, discountAmount]
+  );
+  const productMeta = useMemo(() => {
+    const first = lines[0];
+    if (!first) return { categoryMain: "", category1: "", category2: "", brand: "", originCountry: "" };
+    const catalog = loadCatalog(DEFAULT_CATALOG);
+    const cat = catalog.find(
+      (p) =>
+        p.id === first.productId ||
+        p.sku === first.sku ||
+        p.warehouseSku === first.sku ||
+        p.nameAr === first.name
+    );
+    if (!cat) {
+      return {
+        categoryMain: first.category || "",
+        category1: "",
+        category2: "",
+        brand: "",
+        originCountry: "",
+      };
+    }
+    const parts = splitCategoryPath(cat.categoryPath);
+    return {
+      categoryMain: parts.main || cat.categoryPath || "",
+      category1: parts.cat1 || cat.subCategory || "",
+      category2: parts.cat2 || cat.subCategory2 || "",
+      brand: cat.brandPath || cat.brand || "",
+      originCountry: cat.originCountry || "",
+    };
+  }, [lines]);
+  const reviewCustomer = useMemo(
+    () =>
+      reviewInvoice
+        ? customers.find(
+            (c) => c.id === reviewInvoice.customerId || c.name === reviewInvoice.customer
+          )
+        : undefined,
+    [reviewInvoice, customers]
+  );
+  /** آخر سعر باعه هذا العميل لنفس منتج السطر الجاري إدخاله */
+  const draftLastSale = useMemo(() => {
+    if (!draft) return null;
+    try {
+      return createLastCustomerSaleFinder({
+        customerId: form.customerId,
+        customerName: form.customer,
+        excludeInvoiceId: editItem?.id,
+      })({
+        productId: draft.productId,
+        sku: draft.sku,
+        name: draft.name,
+      });
+    } catch {
+      return null;
+    }
+  }, [draft, form.customerId, form.customer, editItem?.id]);
+  const draftLastProductSale = useMemo(() => {
+    if (!draft?.name && !draft?.sku && !draft?.productId) return null;
+    try {
+      return findLastProductSale({
+        product: { productId: draft?.productId, sku: draft?.sku, name: draft?.name },
+        excludeInvoiceId: editItem?.id,
+      });
+    } catch {
+      return null;
+    }
+  }, [draft?.productId, draft?.sku, draft?.name, editItem?.id]);
+  const draftMinPrice = draft ? minAllowedPrice(draft) : 0;
+  const draftBelowCost = draft ? draftMinPrice > 0 && draft.price < draftMinPrice - 0.001 : false;
+  const draftBelowTier = draft
+    ? !!draft.tierMinPrice && draft.tierMinPrice > 0 && draft.price < draft.tierMinPrice - 0.001
+    : false;
+
+  const customerAccount = useMemo(() => {
+    const c = customers.find((x) => x.id === form.customerId);
+    if (!c) return null;
+    try {
+      const opening = getCustomerOpening(c);
+      const live = partyLiveBalance("customer", c.id, opening);
+      const summary = getCustomerAccountSummary(c, live);
+      const ledger = buildPartyLedger("customer", c.id, opening);
+      const lastReceipt = [...ledger.rows].reverse().find((r) => r.refType === "receipt");
+      return {
+        owedToCustomer: summary.owedToCustomer,
+        owedByCustomer: summary.owedByCustomer,
+        lastPaymentDate: lastReceipt?.date,
+        lastPaymentAmount: lastReceipt ? lastReceipt.credit || lastReceipt.debit : undefined,
+        previousBalance: live,
+        owedAtInvoiceDate: form.date,
+        owedAtInvoiceAmount: summary.owedByCustomer,
+      };
+    } catch {
+      return null;
+    }
+  }, [customers, form.customerId, form.date]);
+
+  useEffect(() => {
+    if (isPos) savePosInvoiceRows(invoices);
+    else saveSalesInvoiceRows(invoices);
+  }, [invoices, isPos]);
+
+  const resetDraftPicker = () => {
+    setDraft(null);
+    setDraftPicker("");
+    setDraftCategoryId(undefined);
+    setDraftCategoryPath(undefined);
+    setFilterBrand("");
+    setFilterOrigin("");
+  };
+
+  const closeForm = () => {
+    releaseSessionHolds(holdSessionId);
+    setHoldSessionId(newHoldSessionId());
+    setOpen(false);
+    setEditItem(null);
+    setLines([]);
+    setDiscountAmount(0);
+    setPaidAmount(0);
+    setPaymentMethod("cash");
+    resetDraftPicker();
+    setForm({ ...emptyForm, salesperson: currentUserName });
+    if (isFormRoute) navigate(listPath);
+  };
+
+  const hydrateEdit = (row: SalesInvoiceRow) => {
+    if (row.isReturn || row.status === "returned") {
+      toast.error("لا يمكن تعديل فاتورة مرتجعة");
+      navigate(listPath);
+      return;
+    }
+    setEditItem(row);
+    setForm({
+      customerId: row.customerId || "",
+      customer: row.customer,
+      type: row.type,
+      amount: String(row.subtotal || parseAmount(row.amount)),
+      salesperson: row.salesperson || currentUserName,
+      statement: row.statement || "",
+      date: row.date || new Date().toISOString().split("T")[0],
+      branch: defaultBranchName(),
+      warehouse: defaultWarehouseName(),
+    });
+    const restored = storedToLines(row.invoiceItems).map((l) => ({
+      ...l,
+      branch: l.branch || defaultBranchName(),
+      warehouse: l.warehouse || defaultWarehouseName(),
+      branchQty: branchQtyForSku(l.sku || "", l.productId, defaultBranchName()),
+    }));
+    setLines(restored);
+    if (!row.confirmed) {
+      const session = newHoldSessionId();
+      setHoldSessionId(session);
+      for (const l of restored) {
+        if (!l.sku) continue;
+        try {
+          upsertLineHold({
+            sessionId: session,
+            lineId: l.id,
+            sku: l.sku,
+            productName: l.name,
+            qty: l.side === "pair" ? l.qty * 2 : l.qty,
+          });
+        } catch {
+          /* تعديل فاتورة: الكمية قد تكون صُرفت مسبقاً */
+        }
+      }
+    }
+    const lineDiscSum = restored.reduce((s, l) => s + (Number(l.discount) || 0), 0);
+    setDiscountAmount(Math.max(0, (Number(row.discount) || 0) - lineDiscSum));
+    setPaidAmount((Number(row.paidAmount) || 0) + (Number(row.overpayAmount) || 0));
+    setPaymentMethod(row.paymentMethod || "cash");
+    resetDraftPicker();
+    setOpen(true);
+  };
+
+  const openEdit = (row: SalesInvoiceRow) => {
+    navigate(`${listPath}/${row.id}/edit`);
+  };
+
+  useEffect(() => {
+    if (isNewRoute) {
+      setEditItem(null);
+      setForm({
+        ...emptyForm,
+        type: saleTypes[0] || "جملة",
+        salesperson: currentUserName,
+        branch: defaultBranchName(),
+        warehouse: defaultWarehouseName(),
+      });
+      setLines([]);
+      setDiscountAmount(0);
+      setPaidAmount(0);
+      setPaymentMethod("cash");
+      resetDraftPicker();
+      setOpen(true);
+      return;
+    }
+    if (routeInvoiceId) {
+      const row = (isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows()).find((r) => r.id === routeInvoiceId);
+      if (!row) {
+        toast.error("الفاتورة غير موجودة");
+        navigate(listPath);
+        return;
+      }
+      hydrateEdit(row);
+    } else {
+      setOpen(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNewRoute, routeInvoiceId, currentUserName]);
+
+  const columns = [
+    {
+      key: "id",
+      label: "رقم الفاتورة",
+      render: (v: string, row: SalesInvoiceRow) => (
+        <span className="inline-flex items-center gap-2">
+          {v}
+          {(row.isReturn || row.status === "returned") && <StatusBadge status="returned" />}
+        </span>
+      ),
+    },
+    { key: "customer", label: "العميل" },
+    { key: "type", label: "نوع البيع" },
+    { key: "items", label: "عدد الأصناف" },
+    { key: "amount", label: "الإجمالي (ج.م)" },
+    {
+      key: "paidAmount",
+      label: "المدفوع",
+      render: (_: unknown, row: SalesInvoiceRow) =>
+        `${(Number(row.paidAmount) || 0).toLocaleString("ar-EG")}`,
+    },
+    ...(isPos
+      ? [
+          {
+            key: "paymentMethod",
+            label: "طريقة الدفع",
+            render: (_: unknown, row: SalesInvoiceRow) =>
+              POS_PAYMENT_LABELS[row.paymentMethod || "cash"],
+          },
+          { key: "salesperson", label: "الكاشير" },
+          { key: "branch", label: "الفرع" },
+        ]
+      : []),
+    { key: "date", label: "التاريخ" },
+    {
+      key: "status",
+      label: "حالة الدفع",
+      render: (v: string, row: SalesInvoiceRow) => (
+        <div className="flex flex-wrap gap-1">
+          <StatusBadge status={row.isReturn || v === "returned" ? "returned" : v || "unpaid"} />
+        </div>
+      ),
+    },
+    {
+      key: "actions",
+      label: "إجراءات",
+      render: (_: unknown, row: SalesInvoiceRow) => (
+        <div className="flex gap-1">
+          {!row.confirmed && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-muted-foreground hover:text-success"
+              title="اعتماد وصرف من المخزون"
+              onClick={(e) => {
+                e.stopPropagation();
+                confirmInvoice(row);
+              }}
+            >
+              <CheckCircle2 className="h-4 w-4" />
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              setReviewInvoice(row);
+            }}
+          >
+            <Eye className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-info"
+            onClick={(e) => {
+              e.stopPropagation();
+              openEdit(row);
+            }}
+          >
+            <Edit className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              setReviewInvoice(row);
+            }}
+          >
+            <Printer className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-destructive"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDeleteItem(row);
+              setDeleteOpen(true);
+            }}
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
+  const confirmInvoice = (row: SalesInvoiceRow) => {
+    if (row.confirmed) {
+      toast.info("الفاتورة معتمدة بالفعل");
+      return;
+    }
+    if (row.isReturn || row.status === "returned") {
+      toast.error("لا يمكن اعتماد فاتورة مرتجعة");
+      return;
+    }
+    const items = row.invoiceItems || [];
+    let dispensed = 0;
+    try {
+      assertSalesStockAvailable(items);
+      dispensed = applySalesInvoiceStock({
+        invoiceId: row.id,
+        items,
+        note: row.customer,
+        date: row.date,
+      });
+    } catch (err) {
+      toast.error((err as Error).message);
+      return;
+    }
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === row.id
+          ? {
+              ...inv,
+              confirmed: true,
+              status: inv.status === "paid" || inv.status === "partial" ? inv.status : "unpaid",
+            }
+          : inv
+      )
+    );
+    toast.success(
+      dispensed
+        ? `تم اعتماد الفاتورة وصرف ${dispensed} صنف من المخزون`
+        : "تم اعتماد الفاتورة (المخزون مُحدَّث مسبقاً أو لا أصناف)"
+    );
+  };
+
+  const handleSave = () => {
+    const customer = customers.find((c) => c.id === form.customerId);
+    if (!customer) {
+      toast.error("يرجى اختيار العميل من القائمة");
+      return;
+    }
+    const below = findBelowCostLines(lines);
+    if (below.length) {
+      toast.error(
+        `لا يمكن حفظ الفاتورة: السعر أقل من سعر الشراء في «${below
+          .map((l) => {
+            const min = minAllowedPrice(l);
+            return `${l.name || "صنف"} (الشراء ${min.toLocaleString("ar-EG")})`;
+          })
+          .join("، ")}»`
+      );
+      return;
+    }
+    const fromLines = lines.length > 0;
+    const { subtotal, discount, tax, total, discountPct: appliedPct } = getInvoiceTotalsFromLines(
+      lines,
+      form.amount,
+      undefined,
+      discountAmount
+    );
+    if (!subtotal) {
+      toast.error("أضف أصنافاً بأسعار أو أدخل مبلغ الفاتورة");
+      return;
+    }
+    const amountStr = formatMoney(total);
+    const itemCount = fromLines ? lines.length : Math.max(1, Math.round(parseAmount(form.amount) / 1000) || 1);
+    const invoiceItems = fromLines ? linesToStored(lines) : undefined;
+    const paidRaw = Math.max(0, Number(paidAmount) || 0);
+    const overpay = Math.max(0, Math.round(paidRaw - total));
+    const paidTowardInvoice = Math.min(paidRaw, total);
+    const credit = Math.max(0, total - paidTowardInvoice);
+    const status =
+      paidTowardInvoice <= 0 ? "unpaid" : paidTowardInvoice + 0.001 >= total ? "paid" : "partial";
+    const meta = {
+      categoryMain: productMeta.categoryMain || undefined,
+      category1: productMeta.category1 || undefined,
+      category2: productMeta.category2 || undefined,
+      brand: productMeta.brand || undefined,
+      originCountry: productMeta.originCountry || undefined,
+      paidAmount: paidTowardInvoice,
+      overpayAmount: overpay,
+      creditAmount: credit,
+      discountPct: appliedPct,
+      paymentMethod: isPos ? paymentMethod : undefined,
+      branch: form.branch || undefined,
+      warehouse: form.warehouse || undefined,
+    };
+
+    const postPaymentAndWallet = (invoiceId: string, prevOverpay = 0) => {
+      upsertCustomerReceiptJournal({
+        customer: { id: customer.id, name: customer.name },
+        amount: paidTowardInvoice,
+        payTo: isPos && paymentMethod !== "cash" ? "bank" : "cash",
+        reference: `PAY-${invoiceId}`,
+        statement: `تحصيل فاتورة ${invoiceId}${isPos ? ` — ${POS_PAYMENT_LABELS[paymentMethod]}` : ""}`,
+      });
+      const walletDelta = overpay - prevOverpay;
+      if (walletDelta !== 0) {
+        const wallet = adjustCustomerWallet(customer.id, walletDelta);
+        setCustomers(listSalesParties());
+        if (walletDelta > 0) {
+          toast.info(
+            `تم إضافة فائض ${walletDelta.toLocaleString("ar-EG")} ج.م لمحفظة العميل (الرصيد ${wallet.toLocaleString("ar-EG")})`
+          );
+        }
+      }
+    };
+
+    try {
+      if (fromLines) {
+        assertSalesStockAvailable(
+          lines.map((l) => ({
+            sku: l.sku,
+            productId: l.productId,
+            name: l.name,
+            qty: l.qty,
+            side: l.side,
+            sideKind: l.sideKind,
+          })),
+          {
+            ...(editItem?.confirmed ? { creditInvoiceId: editItem.id } : {}),
+            holdSessionId,
+          }
+        );
+      }
+    } catch (err) {
+      toast.error((err as Error).message);
+      return;
+    }
+
+    // تحويل الحجوزات إلى صرف فعلي عند الحفظ
+    releaseSessionHolds(holdSessionId);
+
+    if (editItem) {
+      const updated: SalesInvoiceRow = {
+        ...editItem,
+        customerId: customer.id,
+        customer: customer.name,
+        type: form.type,
+        subtotal,
+        discount,
+        tax,
+        amount: amountStr,
+        date: form.date || editItem.date,
+        salesperson: form.salesperson,
+        statement: form.statement,
+        items: itemCount,
+        invoiceItems,
+        status,
+        ...meta,
+      };
+      try {
+        repostSalesInvoiceJournal({
+          invoiceId: editItem.id,
+          customer: { id: customer.id, name: customer.name },
+          subtotal,
+          discount,
+          tax,
+          date: updated.date,
+          statement: form.statement || `فاتورة بيع ${editItem.id}`,
+        });
+        postPaymentAndWallet(editItem.id, Number(editItem.overpayAmount) || 0);
+        const stockLines = (invoiceItems || []).map((it) => ({
+          sku: it.sku,
+          name: it.name,
+          qty: it.qty,
+          side: it.side,
+          sideKind: it.sideKind,
+        }));
+        const prevStockLines = (editItem.invoiceItems || []).map((it) => ({
+          sku: it.sku,
+          name: it.name,
+          qty: it.qty,
+          side: it.side,
+          sideKind: it.sideKind,
+        }));
+        const stocked = editItem.confirmed
+          ? replaceSalesInvoiceStock({
+              invoiceId: editItem.id,
+              items: stockLines,
+              previousItems: prevStockLines,
+              note: customer.name,
+              date: updated.date,
+            })
+          : applySalesInvoiceStock({
+              invoiceId: editItem.id,
+              items: stockLines,
+              note: customer.name,
+              date: updated.date,
+            });
+        const withStock: SalesInvoiceRow = { ...updated, confirmed: true, channel: isPos ? "pos" : "sales" };
+        setInvoices(invoices.map((inv) => (inv.id === editItem.id ? withStock : inv)));
+        if (isPos) upsertPosInvoiceDoc(withStock);
+        else upsertSalesInvoiceDoc(withStock);
+        toast.success(
+          stocked
+            ? "تم تعديل الفاتورة وتسميعها وتحديث المخزون"
+            : "تم تعديل الفاتورة وتسميعها في الحسابات"
+        );
+      } catch (err) {
+        toast.error((err as Error).message);
+        return;
+      }
+    } else {
+      const newId = `${isPos ? "POS" : "INV"}-${String(invoices.length + 1).padStart(3, "0")}-${Date.now()
+        .toString()
+        .slice(-4)}`;
+      const newInv: SalesInvoiceRow = {
+        id: newId,
+        customerId: customer.id,
+        customer: customer.name,
+        type: form.type,
+        subtotal,
+        discount,
+        tax,
+        amount: amountStr,
+        date: form.date || new Date().toISOString().split("T")[0],
+        status,
+        confirmed: true,
+        items: itemCount,
+        salesperson: form.salesperson || "غير محدد",
+        statement: form.statement,
+        invoiceItems,
+        channel: isPos ? "pos" : "sales",
+        ...meta,
+      };
+      try {
+        createSalesInvoiceJournal({
+          invoiceId: newInv.id,
+          customer: { id: customer.id, name: customer.name },
+          subtotal,
+          discount,
+          tax,
+          statement: form.statement || `فاتورة بيع ${newInv.id}`,
+        });
+        postPaymentAndWallet(newInv.id, 0);
+        try {
+          applySalesInvoiceStock({
+            invoiceId: newInv.id,
+            items: (invoiceItems || []).map((it) => ({
+              sku: it.sku,
+              name: it.name,
+              qty: it.qty,
+              side: it.side,
+              sideKind: it.sideKind,
+            })),
+            note: customer.name,
+            date: newInv.date,
+          });
+        } catch (stockErr) {
+          voidInvoiceWithRelatedPayments(newInv.id, "sales");
+          if (overpay > 0) adjustCustomerWallet(customer.id, -overpay);
+          throw stockErr;
+        }
+      } catch (err) {
+        toast.error((err as Error).message);
+        return;
+      }
+      setInvoices([newInv, ...invoices]);
+      if (isPos) upsertPosInvoiceDoc(newInv);
+      else upsertSalesInvoiceDoc(newInv);
+      toast.success(
+        status === "paid"
+          ? "تمت إضافة الفاتورة — مدفوعة، مسمّعة، ومسحوبة من المخزون"
+          : status === "partial"
+            ? "تمت إضافة الفاتورة — مدفوعة جزئياً، مسمّعة، ومسحوبة من المخزون"
+            : "تمت إضافة الفاتورة — مسمّعة في الحسابات ومسحوبة من المخزون"
+      );
+    }
+    closeForm();
+  };
+
+  const openAdd = () => {
+    navigate(`${listPath}/new`);
+  };
+
+  const saveQuickCustomer = () => {
+    if (!quickCustomer.name.trim() || !quickCustomer.phone.trim()) {
+      toast.error("أدخل اسم العميل والهاتف");
+      return;
+    }
+    const reservedIds = getJournalEntries()
+      .filter((e) => e.partyType === "customer" && e.partyId)
+      .map((e) => e.partyId as string);
+    const newCustomer: Customer = {
+      id: nextCustomerId(customers, reservedIds),
+      name: quickCustomer.name.trim(),
+      type: "B2C",
+      category: quickCustomer.category,
+      phone: quickCustomer.phone.trim(),
+      facebook: quickCustomer.facebook.trim() || undefined,
+      balance: "0",
+      openingBalance: "0",
+      walletBalance: 0,
+      status: "active",
+      salesperson: form.salesperson || "غير محدد",
+      source: isPos ? "pos" : "sales",
+    };
+    const stored = [newCustomer, ...loadCustomers()];
+    saveCustomers(stored);
+    setCustomers(listSalesParties());
+    setForm((f) => ({ ...f, customerId: newCustomer.id, customer: newCustomer.name }));
+    setQuickCustomer({ name: "", phone: "", facebook: "", category: saleTypes[0] || "جملة" });
+    setQuickCustomerOpen(false);
+    toast.success("تمت إضافة العميل واختياره في الفاتورة");
+  };
+
+  const changeCustomer = (v: string) => {
+    const c = findSalesParty(v) || customers.find((x) => x.id === v);
+    const nextType = c?.category && saleTypes.includes(c.category) ? c.category : form.type;
+    setForm({ ...form, customerId: v, customer: c?.name || "", type: nextType });
+    if (lines.length && nextType !== form.type) setLines(repriceLines(lines, nextType));
+  };
+
+  const changeSaleType = (v: string) => {
+    setForm({ ...form, type: v });
+    if (lines.length) setLines(repriceLines(lines, v));
+    if (draft?.productId) {
+      const cat = loadCatalog(DEFAULT_CATALOG).find((p) => p.id === draft.productId);
+      if (cat) {
+        const price = catalogPriceForSaleType(cat, v) || catalogBasePrice(cat);
+        const cost = catalogPurchaseForSaleType(cat, v) || catalogUnitCost(cat);
+        setDraft({
+          ...draft,
+          price,
+          costPerPiece: cost,
+          tierMinPrice: price > 0 ? price : draft.tierMinPrice,
+          tierPricePerPiece: price || draft.tierPricePerPiece,
+        });
+      }
+    }
+  };
+
+  const patchDraft = (patch: Partial<InvoiceLine>) => {
+    setDraft((prev) => {
+      if (prev) return { ...prev, ...patch };
+      return {
+        id: lineId(),
+        name: "",
+        category: "",
+        serial: "",
+        qty: 1,
+        unit: "قطعة",
+        price: 0,
+        ...patch,
+      };
+    });
+  };
+
+  const enrichLineMeta = (line: InvoiceLine): InvoiceLine => {
+    const sku = line.sku || "";
+    const cat = loadCatalog(DEFAULT_CATALOG).find(
+      (p) =>
+        p.id === line.productId ||
+        p.sku === sku ||
+        p.warehouseSku === sku ||
+        p.id === sku
+    );
+    const supplierCode =
+      line.supplierCode ||
+      cat?.supplierCodes?.[0] ||
+      "";
+    return {
+      ...line,
+      branch: line.branch || form.branch,
+      warehouse:
+        resolveProductWarehouseName({ sku, productId: line.productId || cat?.id }) ||
+        (line.warehouse && line.warehouse !== DEFERRED_WAREHOUSE_LABEL ? line.warehouse : "") ||
+        "",
+      supplierCode,
+      branchQty: branchQtyForSku(sku, line.productId || cat?.id, form.branch),
+      brand: line.brand || cat?.brandPath || cat?.brand || "",
+      originCountry: line.originCountry || cat?.originCountry || "",
+      imageUrl: line.imageUrl || cat?.imageUrl,
+      imageUrl2: line.imageUrl2 || cat?.imageUrl2,
+      note: line.note || "",
+    };
+  };
+
+  const selectDraftSuggestion = (s: InvoiceSuggestion) => {
+    if (s.line.serial && lines.some((l) => l.serial === s.line.serial)) {
+      toast.error("هذا الرقم التسلسلي مضاف بالفعل في الفاتورة");
+      return;
+    }
+    setDraft(
+      enrichLineMeta({
+        ...s.line,
+        note: s.line.note || "",
+        discount: s.line.discount || 0,
+        category: s.line.category || draftCategoryPath || "",
+      })
+    );
+    setDraftPicker("");
+  };
+
+  const resolveDraftByCode = (code: string) => {
+    const q = code.trim().toLowerCase();
+    if (!q) {
+      patchDraft({ sku: "" });
+      return;
+    }
+    const hit = draftSuggestions.find(
+      (s) =>
+        s.line.sku?.toLowerCase() === q ||
+        s.line.productId?.toLowerCase() === q ||
+        (s.line as InvoiceLine).supplierCode?.toLowerCase() === q ||
+        s.title.toLowerCase() === q
+    );
+    if (hit) {
+      selectDraftSuggestion(hit);
+      return;
+    }
+    const cat = loadCatalog(DEFAULT_CATALOG).find((p) => {
+      const keys = [p.sku, p.warehouseSku, p.id, ...(p.supplierCodes || [])]
+        .filter(Boolean)
+        .map((x) => String(x).toLowerCase());
+      return keys.includes(q);
+    });
+    if (cat) {
+      const fake: InvoiceSuggestion = {
+        kind: "cat",
+        key: `code-${cat.id}`,
+        title: cat.nameAr,
+        subtitle: cat.warehouseSku || cat.sku || cat.id,
+        line: {
+          id: lineId(),
+          sku: cat.warehouseSku || cat.sku || cat.id,
+          productId: cat.id,
+          name: cat.nameAr,
+          category: cat.categoryPath || "",
+          serial: "",
+          qty: 1,
+          unit: cat.preferredUnit || "قطعة",
+          price: catalogPriceForSaleType(cat, form.type) || catalogBasePrice(cat),
+          costPerPiece: catalogUnitCost(cat),
+          brand: cat.brandPath || cat.brand || "",
+          originCountry: cat.originCountry || "",
+          preferredUnit: cat.preferredUnit || "",
+          imageUrl: cat.imageUrl,
+          imageUrl2: cat.imageUrl2,
+          supplierCode: cat.supplierCodes?.[0] || "",
+          priceHints: {
+            defaultSale: cat.defaultSalePrice || undefined,
+            wholesale: cat.priceWholesale || undefined,
+            halfWholesale: cat.priceHalfWholesale || undefined,
+            retail: cat.priceRetail || undefined,
+          },
+        },
+      };
+      selectDraftSuggestion(fake);
+      return;
+    }
+    patchDraft({ sku: code, note: draft?.name ? `إذن استلام: ${draft.name}` : "" });
+  };
+
+  const changeDraftUnit = (unit: string) => {
+    if (!draft) {
+      patchDraft({ unit });
+      return;
+    }
+    const cat = draft.productId ? loadCatalog(DEFAULT_CATALOG).find((x) => x.id === draft.productId) : undefined;
+    const saleUnits = cat ? resolveSaleUnits(cat) : undefined;
+    const converted = convertPriceBetweenUnits(draft.price, draft.unit, unit, saleUnits);
+    const tierPerPiece = Number(draft.tierPricePerPiece) || 0;
+    const tierMin =
+      tierPerPiece > 0
+        ? priceForUnit(tierPerPiece, unit, saleUnits)
+        : convertPriceBetweenUnits(Number(draft.tierMinPrice) || 0, draft.unit, unit, saleUnits);
+    setDraft({ ...draft, unit, price: converted, tierMinPrice: tierMin > 0 ? tierMin : draft.tierMinPrice });
+  };
+
+  const applySalePrice = (sale: { price: number; unit?: string } | null | undefined, label: string) => {
+    if (!draft || !sale) return;
+    const cat = draft.productId ? loadCatalog(DEFAULT_CATALOG).find((x) => x.id === draft.productId) : undefined;
+    const saleUnits = cat ? resolveSaleUnits(cat) : undefined;
+    const next =
+      sale.unit && sale.unit !== draft.unit
+        ? convertPriceBetweenUnits(sale.price, sale.unit, draft.unit, saleUnits)
+        : sale.price;
+    setDraft({ ...draft, price: next });
+    toast.success(`تم استخدام ${label} (${next.toLocaleString("ar-EG")} ج.م)`);
+  };
+
+  const useLastSalePrice = () => applySalePrice(draftLastSale, "آخر سعر للعميل");
+  const useLastProductSalePrice = () => applySalePrice(draftLastProductSale, "آخر سعر للمنتج");
+
+  const quickPickProduct = (s: InvoiceSuggestion) => {
+    if (s.line.serial && lines.some((l) => l.serial === s.line.serial)) {
+      toast.error("هذا الرقم التسلسلي مضاف بالفعل في الفاتورة");
+      return;
+    }
+    const line = enrichLineMeta({
+      ...s.line,
+      id: lineId(),
+      note: s.line.note || "",
+      discount: s.line.discount || 0,
+      category: s.line.category || draftCategoryPath || "",
+      branch: form.branch,
+    });
+    const minP = minAllowedPrice(line);
+    if (minP > 0 && line.price < minP - 0.001) {
+      setDraft(line);
+      toast.error(
+        `السعر أقل من سعر الشراء اللي هو ${minP.toLocaleString("ar-EG")} ج.م — عدّل السعر قبل الإضافة`
+      );
+      return;
+    }
+    try {
+      reserveLineStock(line);
+    } catch (err) {
+      toast.error((err as Error).message);
+      return;
+    }
+    setLines((prev) => [...prev, line]);
+    setDraft(line);
+    setDraftPicker("");
+    toast.success(`تمت إضافة «${line.name}» وحجز الكمية`);
+  };
+
+  const addDraftLine = () => {
+    if (!draft || !draft.name?.trim()) {
+      toast.error("اكتب أو اختر المنتج من خانة «اسم المنتج»");
+      return;
+    }
+    const minP = minAllowedPrice(draft);
+    if (minP > 0 && draft.price < minP - 0.001) {
+      toast.error(
+        `السعر أقل من سعر الشراء اللي هو ${minP.toLocaleString("ar-EG")} ج.م — لا يمكن إضافة هذا الصنف`
+      );
+      return;
+    }
+    if (draft.serial && lines.some((l) => l.serial === draft.serial && l.id !== draft.id)) {
+      toast.error("هذا الرقم التسلسلي مضاف بالفعل في الفاتورة");
+      return;
+    }
+    const line = enrichLineMeta({
+      ...draft,
+      id: draft.id || lineId(),
+      branch: draft.branch || form.branch,
+    });
+    try {
+      reserveLineStock(line);
+    } catch (err) {
+      toast.error((err as Error).message);
+      return;
+    }
+    setLines((prev) => {
+      const without = prev.filter((l) => l.id !== line.id);
+      return [...without, line];
+    });
+    setDraft(null);
+    setDraftPicker("");
+    toast.success("تمت إضافة الصنف وحجز الكمية من المخزن");
+  };
+
+  const removeDraftedLine = (id: string) => {
+    releaseLineHold(holdSessionId, id);
+    setLines(lines.filter((l) => l.id !== id));
+  };
+
+  const editDraftedLine = (id: string) => {
+    const hit = lines.find((l) => l.id === id);
+    if (!hit) return;
+    releaseLineHold(holdSessionId, id);
+    setLines(lines.filter((l) => l.id !== id));
+    setDraft({ ...hit });
+    toast.info("عدّل الصنف ثم اضغط إضافة");
+  };
+
+  const patchLineWithHold = (id: string, patch: Partial<InvoiceLine>) => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l;
+        const next = { ...l, ...patch };
+        try {
+          if (next.sku && (patch.qty != null || patch.side != null)) {
+            reserveLineStock(next);
+          }
+        } catch (err) {
+          toast.error((err as Error).message);
+          return l;
+        }
+        return next;
+      })
+    );
+  };
+
+  if (open && isFormRoute) {
+    return (
+      <div className="space-y-4 pb-10">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="ghost" size="sm" className="gap-1" onClick={closeForm}>
+              <ArrowRight className="h-4 w-4" />
+              رجوع للقائمة
+            </Button>
+            <div>
+              <h1 className="text-xl font-bold">
+                {editItem ? (isPos ? "تعديل فاتورة نقطة البيع" : "تعديل فاتورة البيع") : isPos ? "فاتورة نقطة بيع جديدة" : "فاتورة بيع جديدة"}
+              </h1>
+              <p className="text-xs text-muted-foreground">صفحة كاملة لإدخال فاتورة البيع</p>
+            </div>
+          </div>
+          <Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
+        </div>
+        <InvoiceFormOverview
+          invoiceId={editItem?.id || "يُنشأ عند الحفظ"}
+          date={form.date}
+          onDateChange={(v) => setForm({ ...form, date: v })}
+          customerId={form.customerId}
+          onCustomerChange={changeCustomer}
+          customerOptions={customers.map((c) => ({
+            value: c.id,
+            label: c.name,
+            hint: `${c.phone || ""}${c.category ? ` · ${c.category}` : ""}`,
+          }))}
+          onQuickAddCustomer={() => {
+            setQuickCustomer({ name: "", phone: "", facebook: "", category: saleTypes[0] || "جملة" });
+            setQuickCustomerOpen(true);
+          }}
+          customerAccount={customerAccount}
+          branch={form.branch}
+          onBranchChange={(v) => setForm({ ...form, branch: v })}
+          branchOptions={branchOptions}
+          warehouse={form.warehouse}
+          onWarehouseChange={(v) => setForm({ ...form, warehouse: v })}
+          warehouseOptions={warehouseOptions}
+          salesperson={form.salesperson}
+          onSalespersonChange={(v) => setForm({ ...form, salesperson: v })}
+          saleType={form.type}
+          saleTypeOptions={saleTypes}
+          onSaleTypeChange={changeSaleType}
+          categoryId={draftCategoryId}
+          categoryPath={draftCategoryPath}
+          onCategoryChange={({ categoryId, categoryPath }) => {
+            setDraftCategoryId(categoryId);
+            setDraftCategoryPath(categoryPath);
+            setDraftPicker("");
+          }}
+          filterBrand={filterBrand}
+          onFilterBrandChange={setFilterBrand}
+          filterOrigin={filterOrigin}
+          onFilterOriginChange={setFilterOrigin}
+          picker={draftPicker}
+          onPickerChange={setDraftPicker}
+          suggestions={draftSuggestions}
+          onSelectSuggestion={selectDraftSuggestion}
+          onQuickPickProduct={quickPickProduct}
+          draft={draft}
+          onDraftNameChange={(v) => patchDraft({ name: v })}
+          onDraftSkuChange={resolveDraftByCode}
+          onQtyChange={(v) => patchDraft({ qty: v })}
+          onPriceChange={(v) => patchDraft({ price: v })}
+          onUnitChange={changeDraftUnit}
+          onNoteChange={(v) => patchDraft({ note: v })}
+          onLineDiscountChange={(v) => patchDraft({ discount: v })}
+          onLineDiscountPctChange={(v) => patchDraft({ discountPct: v })}
+          onSupplierCodeChange={(v) => patchDraft({ supplierCode: v })}
+          onDraftWarehouseChange={(v) => patchDraft({ warehouse: v })}
+          onDraftSideChange={(side) => patchDraft({ side })}
+          onSelectSalePrice={(priceId) => {
+            if (!draft?.salePriceOptions?.length) return;
+            const hit = draft.salePriceOptions.find((x) => x.id === priceId);
+            if (!hit) return;
+            const cat = draft.productId
+              ? loadCatalog(DEFAULT_CATALOG).find((x) => x.id === draft.productId)
+              : undefined;
+            const saleUnits = cat ? resolveSaleUnits(cat) : undefined;
+            const perPiece = hit.amount;
+            const price = priceForUnit(perPiece, draft.unit, saleUnits);
+            setDraft({
+              ...draft,
+              selectedSalePriceId: hit.id,
+              salePriceLabel: hit.label,
+              price,
+              tierPricePerPiece: perPiece,
+              tierMinPrice: price > 0 ? price : draft.tierMinPrice,
+            });
+          }}
+          unitChoices={unitChoicesFor(draft)}
+          lastCustomerSale={draftLastSale}
+          lastProductSale={draftLastProductSale}
+          onUseLastCustomerSalePrice={useLastSalePrice}
+          onUseLastProductSalePrice={useLastProductSalePrice}
+          belowCost={draftBelowCost}
+          belowCostPurchase={draftMinPrice > 0 ? draftMinPrice : undefined}
+          belowTier={draftBelowTier}
+          onAddLine={addDraftLine}
+          invoiceDiscount={discountAmount}
+          onInvoiceDiscountChange={setDiscountAmount}
+          linesGross={liveTotals.subtotal}
+          linesDiscountTotal={liveTotals.lineDiscounts || 0}
+          grandTotal={liveTotals.total}
+          lines={lines}
+          onRemoveLine={removeDraftedLine}
+          onEditLine={editDraftedLine}
+          statement={form.statement}
+          onStatementChange={(v) => setForm({ ...form, statement: v })}
+          hideWarehouse
+          onPatchLine={patchLineWithHold}
+        />
+        {isPos && (
+          <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-3">
+            <div>
+              <Label>طريقة الدفع</Label>
+              <Select value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as PosPaymentMethod)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">نقدي</SelectItem>
+                  <SelectItem value="card">بطاقة</SelectItem>
+                  <SelectItem value="bank">تحويل بنكي</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label>المبلغ المستلم / المحصّل</Label>
+              <Input
+                type="number"
+                min={0}
+                value={paidAmount || ""}
+                onChange={(e) => setPaidAmount(Math.max(0, Number(e.target.value) || 0))}
+                placeholder={String(Math.round(liveTotals.total) || 0)}
+              />
+            </div>
+            <div className="flex items-end text-sm text-muted-foreground">
+              المطلوب {liveTotals.total.toLocaleString("ar-EG")} ج.م
+              {paidAmount > liveTotals.total
+                ? ` · فائض ${(paidAmount - liveTotals.total).toLocaleString("ar-EG")}`
+                : paidAmount < liveTotals.total
+                  ? ` · آجل ${Math.max(0, liveTotals.total - paidAmount).toLocaleString("ar-EG")}`
+                  : " · مسددة بالكامل"}
+            </div>
+          </div>
+        )}
+        <Dialog open={quickCustomerOpen} onOpenChange={setQuickCustomerOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>إضافة عميل سريع</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div>
+                <Label>اسم العميل</Label>
+                <Input
+                  value={quickCustomer.name}
+                  onChange={(e) => setQuickCustomer({ ...quickCustomer, name: e.target.value })}
+                  placeholder="اسم العميل"
+                />
+              </div>
+              <div>
+                <Label>الهاتف</Label>
+                <Input
+                  value={quickCustomer.phone}
+                  onChange={(e) => setQuickCustomer({ ...quickCustomer, phone: e.target.value })}
+                  placeholder="01xxxxxxxxx"
+                />
+              </div>
+              <div>
+                <Label>فيسبوك (اختياري)</Label>
+                <Input
+                  dir="ltr"
+                  value={quickCustomer.facebook}
+                  onChange={(e) => setQuickCustomer({ ...quickCustomer, facebook: e.target.value })}
+                  placeholder="رابط أو اسم الصفحة"
+                />
+              </div>
+              <div>
+                <Label>المجموعة البيعية</Label>
+                <Select
+                  value={quickCustomer.category}
+                  onValueChange={(v) => setQuickCustomer({ ...quickCustomer, category: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {saleTypes.map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button onClick={saveQuickCustomer}>حفظ واختيار العميل</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={isPos ? "فواتير نقطة البيع" : "فواتير البيع"}
+        subtitle={
+          isPos
+            ? "سجل فواتير الكاشير — التحصيل يُسمّع في الحسابات والكميات تُصرف من المخزون"
+            : "كل فاتورة بيع تُسمّع فوراً في حساب العميل، وعند الاعتماد تُصرف الكميات من المخزون"
+        }
+        actionLabel={isPos ? "فتح نقطة البيع" : "فاتورة جديدة"}
+        onAction={isPos ? () => navigate("/sales/pos") : openAdd}
+        onPrint={() =>
+          printTable({ title: isPos ? "فواتير نقطة البيع" : "فواتير البيع", columns, data: invoices })
+        }
+      />
+      {isPos && (
+        <div className="-mt-2">
+          <Button variant="outline" size="sm" onClick={openAdd}>
+            نموذج فاتورة POS كامل
+          </Button>
+        </div>
+      )}
+      <DataTable
+        columns={columns}
+        data={invoices}
+        onRowClick={(row) => setReviewInvoice(row)}
+      />
+      <Dialog open={quickCustomerOpen} onOpenChange={setQuickCustomerOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>إضافة عميل سريع</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div>
+              <Label>اسم العميل</Label>
+              <Input
+                value={quickCustomer.name}
+                onChange={(e) => setQuickCustomer({ ...quickCustomer, name: e.target.value })}
+                placeholder="اسم العميل"
+              />
+            </div>
+            <div>
+              <Label>الهاتف</Label>
+              <Input
+                value={quickCustomer.phone}
+                onChange={(e) => setQuickCustomer({ ...quickCustomer, phone: e.target.value })}
+                placeholder="01xxxxxxxxx"
+              />
+            </div>
+            <div>
+              <Label>فيسبوك (اختياري)</Label>
+              <Input
+                dir="ltr"
+                value={quickCustomer.facebook}
+                onChange={(e) => setQuickCustomer({ ...quickCustomer, facebook: e.target.value })}
+                placeholder="رابط أو اسم الصفحة"
+              />
+            </div>
+            <div>
+              <Label>المجموعة البيعية</Label>
+              <Select
+                value={quickCustomer.category}
+                onValueChange={(v) => setQuickCustomer({ ...quickCustomer, category: v })}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {saleTypes.map((t) => (
+                    <SelectItem key={t} value={t}>{t}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={saveQuickCustomer}>حفظ واختيار العميل</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <InvoiceReviewDialog
+        invoice={
+          reviewInvoice
+            ? {
+                id: reviewInvoice.id,
+                customer: reviewInvoice.customer,
+                customerId: reviewInvoice.customerId,
+                phone: reviewCustomer?.phone,
+                address:
+                  reviewCustomer?.addressLine ||
+                  reviewCustomer?.address1 ||
+                  [reviewCustomer?.city, reviewCustomer?.country].filter(Boolean).join(" - ") ||
+                  undefined,
+                paymentMethod: isPos
+                  ? POS_PAYMENT_LABELS[reviewInvoice.paymentMethod || "cash"]
+                  : reviewCustomer?.dealMethod,
+                type: reviewInvoice.type,
+                date: reviewInvoice.date,
+                status: reviewInvoice.status,
+                salesperson: reviewInvoice.salesperson,
+                amount: reviewInvoice.amount,
+                subtotal: reviewInvoice.subtotal,
+                discount: reviewInvoice.discount,
+                discountPct:
+                  reviewInvoice.subtotal > 0
+                    ? Math.round((reviewInvoice.discount / reviewInvoice.subtotal) * 1000) / 10
+                    : undefined,
+                tax: 0,
+                paidAmount: reviewInvoice.paidAmount,
+                creditAmount: reviewInvoice.creditAmount,
+                categoryMain: reviewInvoice.categoryMain,
+                category1: reviewInvoice.category1,
+                category2: reviewInvoice.category2,
+                brand: reviewInvoice.brand,
+                originCountry: reviewInvoice.originCountry,
+                statement: reviewInvoice.statement,
+                invoiceItems: reviewInvoice.invoiceItems,
+              }
+            : null
+        }
+        open={!!reviewInvoice}
+        onClose={() => setReviewInvoice(null)}
+      />
+
+      <DeleteConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="تأكيد الحذف"
+        description="هل أنت متأكد من حذف هذا العنصر؟"
+        onConfirm={() => {
+          if (deleteItem) {
+            try {
+              voidInvoiceWithRelatedPayments(deleteItem.id, "sales");
+              if (deleteItem.confirmed) {
+                reverseStockByRef(deleteItem.id, "sales_invoice");
+              }
+              const prevOverpay = Number(deleteItem.overpayAmount) || 0;
+              if (prevOverpay > 0 && deleteItem.customerId) {
+                adjustCustomerWallet(deleteItem.customerId, -prevOverpay);
+                setCustomers(listSalesParties());
+              }
+            } catch (err) {
+              toast.error((err as Error).message);
+              return;
+            }
+            setInvoices(invoices.filter((item) => item.id !== deleteItem.id));
+            toast.success("تم حذف الفاتورة وإلغاء تسميعها (بما فيه التحصيل)");
+            setDeleteItem(null);
+          }
+        }}
+      />
+    </div>
+  );
+}

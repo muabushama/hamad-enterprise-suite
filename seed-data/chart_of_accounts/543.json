@@ -1,0 +1,14 @@
+{
+  "code": "543",
+  "name": "فوائد تمويلية - حق انتفاع",
+  "nameEn": "فوائد تمويلية - حق انتفاع",
+  "accountNumber": "543",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "54",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

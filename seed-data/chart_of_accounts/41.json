@@ -1,0 +1,14 @@
+{
+  "code": "41",
+  "name": "مبيعات قطع غيار",
+  "nameEn": "مبيعات قطع غيار",
+  "accountNumber": "41",
+  "type": "revenue",
+  "mainSection": "revenue",
+  "parentCode": "4",
+  "nature": "credit",
+  "systemRole": "sales",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

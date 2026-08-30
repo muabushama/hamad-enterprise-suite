@@ -1,0 +1,14 @@
+{
+  "code": "3235",
+  "name": "قروض قصيرة الأجل",
+  "nameEn": "قروض قصيرة الأجل",
+  "accountNumber": "3235",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "323",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

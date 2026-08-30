@@ -1,0 +1,14 @@
+{
+  "code": "512",
+  "name": "رسوم جمركية ومصروفات تخليص",
+  "nameEn": "رسوم جمركية ومصروفات تخليص",
+  "accountNumber": "512",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "51",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

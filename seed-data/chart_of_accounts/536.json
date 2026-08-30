@@ -1,0 +1,14 @@
+{
+  "code": "536",
+  "name": "إهلاك أصول ثابتة",
+  "nameEn": "إهلاك أصول ثابتة",
+  "accountNumber": "536",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

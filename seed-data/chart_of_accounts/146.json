@@ -1,0 +1,14 @@
+{
+  "code": "146",
+  "name": "النقدية وما في حكمها",
+  "nameEn": "النقدية وما في حكمها",
+  "accountNumber": "146",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "14",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

@@ -1,0 +1,14 @@
+{
+  "code": "534",
+  "name": "صيانة",
+  "nameEn": "صيانة",
+  "accountNumber": "534",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

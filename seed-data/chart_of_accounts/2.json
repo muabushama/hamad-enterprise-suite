@@ -1,0 +1,14 @@
+{
+  "code": "2",
+  "name": "حقوق الملكية",
+  "nameEn": "Equity",
+  "accountNumber": "2",
+  "type": "equity",
+  "mainSection": "equity",
+  "parentCode": null,
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

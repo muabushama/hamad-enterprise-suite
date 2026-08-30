@@ -1,0 +1,14 @@
+{
+  "code": "52",
+  "name": "مصروفات بيعية وتوزيع",
+  "nameEn": "مصروفات بيعية وتوزيع",
+  "accountNumber": "52",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "5",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

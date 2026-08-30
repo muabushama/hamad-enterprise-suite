@@ -1,0 +1,14 @@
+{
+  "code": "521",
+  "name": "أجور ورواتب بيعية",
+  "nameEn": "أجور ورواتب بيعية",
+  "accountNumber": "521",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "52",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

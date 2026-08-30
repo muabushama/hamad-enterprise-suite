@@ -1,0 +1,14 @@
+{
+  "code": "1413",
+  "name": "بضاعة بالطريق",
+  "nameEn": "بضاعة بالطريق",
+  "accountNumber": "1413",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "141",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

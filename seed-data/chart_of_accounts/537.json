@@ -1,0 +1,14 @@
+{
+  "code": "537",
+  "name": "استهلاك أصول غير ملموسة",
+  "nameEn": "استهلاك أصول غير ملموسة",
+  "accountNumber": "537",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

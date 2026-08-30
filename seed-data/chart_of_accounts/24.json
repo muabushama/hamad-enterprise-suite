@@ -1,0 +1,14 @@
+{
+  "code": "24",
+  "name": "صافي ربح أو خسارة العام",
+  "nameEn": "صافي ربح أو خسارة العام",
+  "accountNumber": "24",
+  "type": "equity",
+  "mainSection": "equity",
+  "parentCode": "2",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

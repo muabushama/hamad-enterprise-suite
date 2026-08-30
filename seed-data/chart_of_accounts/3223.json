@@ -1,0 +1,14 @@
+{
+  "code": "3223",
+  "name": "مصلحة الضرائب - خصم وتحصيل (دائنة)",
+  "nameEn": "مصلحة الضرائب - خصم وتحصيل (دائنة)",
+  "accountNumber": "3223",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "322",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

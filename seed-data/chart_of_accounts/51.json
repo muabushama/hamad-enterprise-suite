@@ -1,0 +1,14 @@
+{
+  "code": "51",
+  "name": "تكلفة البضاعة المباعة",
+  "nameEn": "تكلفة البضاعة المباعة",
+  "accountNumber": "51",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "5",
+  "nature": "debit",
+  "systemRole": "cogs",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

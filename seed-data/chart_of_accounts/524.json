@@ -1,0 +1,14 @@
+{
+  "code": "524",
+  "name": "دعاية وإعلان",
+  "nameEn": "دعاية وإعلان",
+  "accountNumber": "524",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "52",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

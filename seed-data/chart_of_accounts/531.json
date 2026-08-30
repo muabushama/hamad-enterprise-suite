@@ -1,0 +1,14 @@
+{
+  "code": "531",
+  "name": "أجور ورواتب إدارية",
+  "nameEn": "أجور ورواتب إدارية",
+  "accountNumber": "531",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": "salaries",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

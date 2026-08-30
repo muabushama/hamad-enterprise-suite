@@ -1,0 +1,14 @@
+{
+  "code": "321",
+  "name": "الموردون",
+  "nameEn": "الموردون",
+  "accountNumber": "321",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "32",
+  "nature": "credit",
+  "systemRole": "suppliers",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

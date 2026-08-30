@@ -1,0 +1,14 @@
+{
+  "code": "23",
+  "name": "أرباح مرحلة",
+  "nameEn": "أرباح مرحلة",
+  "accountNumber": "23",
+  "type": "equity",
+  "mainSection": "equity",
+  "parentCode": "2",
+  "nature": "credit",
+  "systemRole": "retained_earnings",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

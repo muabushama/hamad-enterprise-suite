@@ -1,0 +1,338 @@
+import { markSystemDataActive } from "@/lib/systemDataBackup";
+
+const LAYOUT_KEY = "erp_warehouse_layouts_v1";
+const LOC_KEY = "erp_product_locations_v1";
+const HIST_KEY = "erp_location_history_v1";
+const PLAN_KEY = "erp_slotting_plans_v1";
+const RULES_KEY = "erp_slotting_rules_v1";
+
+export type SlottingPolicy = "FIFO" | "FEFO" | "none";
+export type VelocityClass = "A" | "B" | "C";
+
+export type WarehouseLayout = {
+  id: string;
+  warehouseId: string;
+  name: string;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  aisleMinMm: number;
+  humanReachMm: number;
+  forkliftReachMm: number;
+  unit: "mm" | "cm" | "m";
+  doors: { id: string; x: number; y: number; widthMm: number }[];
+  exits: { id: string; x: number; y: number; widthMm: number }[];
+  zones: Zone[];
+  racks: Rack[];
+  obstacles: Obstacle[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type Zone = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  allowedCategories: string[];
+  velocity: VelocityClass;
+  policy: SlottingPolicy;
+  color?: string;
+};
+
+export type Rack = {
+  id: string;
+  code: string;
+  zoneId?: string;
+  warehouseSlotId?: string;
+  x: number;
+  y: number;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  levels: Level[];
+};
+
+export type Level = {
+  id: string;
+  index: number;
+  z: number;
+  heightMm: number;
+  maxWeightKg: number;
+  bins: Bin[];
+};
+
+export type Bin = {
+  id: string;
+  code: string;
+  x: number;
+  y: number;
+  z: number;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  maxWeightKg: number;
+  maxVolumeMm3: number;
+};
+
+export type Obstacle = {
+  id: string;
+  kind: "column" | "wall" | "hvac" | "forbidden";
+  x: number;
+  y: number;
+  z: number;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  label?: string;
+};
+
+export type ProductLocation = {
+  id: string;
+  productId: string;
+  sku: string;
+  name: string;
+  layoutId: string;
+  binId: string;
+  qty: number;
+  locked?: boolean;
+  reason?: string;
+  updatedAt: string;
+};
+
+export type LocationHistory = {
+  id: string;
+  productId: string;
+  sku: string;
+  fromBinId?: string;
+  toBinId?: string;
+  qty: number;
+  user?: string;
+  reason?: string;
+  at: string;
+};
+
+export type SlottingPlan = {
+  id: string;
+  layoutId: string;
+  mode: SlottingMode;
+  createdAt: string;
+  status: "draft" | "approved" | "revised";
+  revisionOf?: string;
+  placements: PlannedPlacement[];
+  score: number;
+  notes?: string;
+};
+
+export type PlannedPlacement = {
+  productId: string;
+  sku: string;
+  name: string;
+  binId: string;
+  qty: number;
+  score: number;
+  reasons: string[];
+  orientation: string;
+  lengthMm: number;
+  widthMm: number;
+  heightMm: number;
+  weightKg: number;
+};
+
+export type SlottingMode = "fast" | "balanced" | "space" | "picking" | "reorg";
+
+export type SlottingRules = {
+  preferLowForHeavy: boolean;
+  preferFrontForA: boolean;
+  respectZoneCategories: boolean;
+  minAisleMm: number;
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as T;
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key: string, value: unknown) {
+  localStorage.setItem(key, JSON.stringify(value));
+  markSystemDataActive();
+}
+
+export function loadLayouts(): WarehouseLayout[] {
+  return readJson<WarehouseLayout[]>(LAYOUT_KEY, []);
+}
+
+export function saveLayouts(rows: WarehouseLayout[]) {
+  writeJson(LAYOUT_KEY, rows);
+}
+
+export function upsertLayout(row: WarehouseLayout) {
+  const rows = loadLayouts();
+  const idx = rows.findIndex((r) => r.id === row.id);
+  const next = { ...row, updatedAt: new Date().toISOString() };
+  if (idx >= 0) rows[idx] = next;
+  else rows.unshift(next);
+  saveLayouts(rows);
+  return next;
+}
+
+export function layoutByWarehouse(warehouseId: string): WarehouseLayout | undefined {
+  return loadLayouts().find((l) => l.warehouseId === warehouseId);
+}
+
+export function loadProductLocations(): ProductLocation[] {
+  return readJson<ProductLocation[]>(LOC_KEY, []);
+}
+
+export function saveProductLocations(rows: ProductLocation[]) {
+  writeJson(LOC_KEY, rows);
+}
+
+export function loadLocationHistory(): LocationHistory[] {
+  return readJson<LocationHistory[]>(HIST_KEY, []);
+}
+
+export function appendLocationHistory(row: LocationHistory) {
+  writeJson(HIST_KEY, [row, ...loadLocationHistory()].slice(0, 2000));
+}
+
+export function loadSlottingPlans(): SlottingPlan[] {
+  return readJson<SlottingPlan[]>(PLAN_KEY, []);
+}
+
+export function saveSlottingPlans(rows: SlottingPlan[]) {
+  writeJson(PLAN_KEY, rows);
+}
+
+export function loadSlottingRules(): SlottingRules {
+  return readJson<SlottingRules>(RULES_KEY, {
+    preferLowForHeavy: true,
+    preferFrontForA: true,
+    respectZoneCategories: true,
+    minAisleMm: 1200,
+  });
+}
+
+export function saveSlottingRules(rules: SlottingRules) {
+  writeJson(RULES_KEY, rules);
+}
+
+export function allBins(layout: WarehouseLayout): Bin[] {
+  return layout.racks.flatMap((r) => r.levels.flatMap((lv) => lv.bins));
+}
+
+export function findBin(layout: WarehouseLayout, binId: string): { rack: Rack; level: Level; bin: Bin } | null {
+  for (const rack of layout.racks) {
+    for (const level of rack.levels) {
+      const bin = level.bins.find((b) => b.id === binId);
+      if (bin) return { rack, level, bin };
+    }
+  }
+  return null;
+}
+
+export function generateBinCode(rackCode: string, levelIndex: number, binIndex: number): string {
+  return `${rackCode}-L${String(levelIndex).padStart(2, "0")}-B${String(binIndex).padStart(2, "0")}`;
+}
+
+export function emptyLayout(warehouseId: string, name: string): WarehouseLayout {
+  const now = new Date().toISOString();
+  return {
+    id: `WL-${Date.now().toString(36)}`,
+    warehouseId,
+    name,
+    lengthMm: 40000,
+    widthMm: 25000,
+    heightMm: 6000,
+    aisleMinMm: 1200,
+    humanReachMm: 1800,
+    forkliftReachMm: 4500,
+    unit: "mm",
+    doors: [{ id: "door-1", x: 0, y: 12000, widthMm: 3000 }],
+    exits: [{ id: "exit-1", x: 40000, y: 12000, widthMm: 2500 }],
+    zones: [],
+    racks: [],
+    obstacles: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** يولّد رفوف ومستويات وباكيات بأبعاد منتظمة */
+export function generateRacks(params: {
+  layout: WarehouseLayout;
+  zoneId?: string;
+  rows: number;
+  racksPerRow: number;
+  levels: number;
+  binsPerLevel: number;
+  rackL: number;
+  rackW: number;
+  rackGap: number;
+  levelH: number;
+  startX?: number;
+  startY?: number;
+}): WarehouseLayout {
+  const { layout, rows, racksPerRow, levels, binsPerLevel, rackL, rackW, rackGap, levelH } = params;
+  const startX = params.startX ?? 2000;
+  const startY = params.startY ?? 2000;
+  const racks: Rack[] = [];
+  let n = 1;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < racksPerRow; c++) {
+      const code = `A${String(n).padStart(2, "0")}`;
+      const x = startX + c * (rackL + rackGap);
+      const y = startY + r * (rackW + Math.max(layout.aisleMinMm, rackGap));
+      const levelRows: Level[] = [];
+      for (let lv = 0; lv < levels; lv++) {
+        const z = lv * levelH;
+        const bins: Bin[] = [];
+        const binL = Math.max(200, Math.floor(rackL / binsPerLevel));
+        for (let b = 0; b < binsPerLevel; b++) {
+          bins.push({
+            id: `BIN-${code}-${lv}-${b}`,
+            code: generateBinCode(code, lv + 1, b + 1),
+            x: x + b * binL,
+            y,
+            z,
+            lengthMm: binL,
+            widthMm: rackW,
+            heightMm: levelH,
+            maxWeightKg: 500,
+            maxVolumeMm3: binL * rackW * levelH,
+          });
+        }
+        levelRows.push({
+          id: `LV-${code}-${lv}`,
+          index: lv,
+          z,
+          heightMm: levelH,
+          maxWeightKg: 2000,
+          bins,
+        });
+      }
+      racks.push({
+        id: `RK-${code}`,
+        code,
+        zoneId: params.zoneId,
+        x,
+        y,
+        lengthMm: rackL,
+        widthMm: rackW,
+        heightMm: levels * levelH,
+        levels: levelRows,
+      });
+      n += 1;
+    }
+  }
+  return { ...layout, racks: [...layout.racks, ...racks], updatedAt: new Date().toISOString() };
+}

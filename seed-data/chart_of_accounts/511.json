@@ -1,0 +1,14 @@
+{
+  "code": "511",
+  "name": "مشتريات بضاعة",
+  "nameEn": "مشتريات بضاعة",
+  "accountNumber": "511",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "51",
+  "nature": "debit",
+  "systemRole": "purchases",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

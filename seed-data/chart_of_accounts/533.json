@@ -1,0 +1,14 @@
+{
+  "code": "533",
+  "name": "إيجارات ومرافق",
+  "nameEn": "إيجارات ومرافق",
+  "accountNumber": "533",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

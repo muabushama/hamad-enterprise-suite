@@ -1,0 +1,14 @@
+{
+  "code": "1431",
+  "name": "ضريبة القيمة المضافة - مدين",
+  "nameEn": "ضريبة القيمة المضافة - مدين",
+  "accountNumber": "1431",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "143",
+  "nature": "debit",
+  "systemRole": "tax_vat_debit",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

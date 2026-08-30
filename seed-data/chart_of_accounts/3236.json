@@ -1,0 +1,14 @@
+{
+  "code": "3236",
+  "name": "التزامات عقود تأجير متداولة",
+  "nameEn": "التزامات عقود تأجير متداولة",
+  "accountNumber": "3236",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "323",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

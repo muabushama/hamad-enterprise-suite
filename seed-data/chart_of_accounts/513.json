@@ -1,0 +1,14 @@
+{
+  "code": "513",
+  "name": "تأمين ونقل مشتريات",
+  "nameEn": "تأمين ونقل مشتريات",
+  "accountNumber": "513",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "51",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

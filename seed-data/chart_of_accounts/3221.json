@@ -1,0 +1,14 @@
+{
+  "code": "3221",
+  "name": "مصلحة الضرائب - قيمة مضافة (دائنة)",
+  "nameEn": "مصلحة الضرائب - قيمة مضافة (دائنة)",
+  "accountNumber": "3221",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "322",
+  "nature": "credit",
+  "systemRole": "tax_vat_credit",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

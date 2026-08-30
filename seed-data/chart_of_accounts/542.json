@@ -1,0 +1,14 @@
+{
+  "code": "542",
+  "name": "خسائر فروق عملة",
+  "nameEn": "خسائر فروق عملة",
+  "accountNumber": "542",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "54",
+  "nature": "debit",
+  "systemRole": "fx_loss",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

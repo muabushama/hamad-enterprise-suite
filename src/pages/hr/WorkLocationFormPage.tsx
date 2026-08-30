@@ -1,0 +1,197 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link, useMatch, useNavigate } from "react-router-dom";
+import { ArrowRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
+import {
+  DEFAULT_WORK_LOCATIONS,
+  loadWorkLocations,
+  saveWorkLocations,
+  type WorkLocation,
+  type WorkLocationKind,
+} from "@/lib/workLocationsStorage";
+
+function newId() {
+  return `LOC-${Date.now().toString(36)}`;
+}
+
+export default function WorkLocationFormPage() {
+  const navigate = useNavigate();
+  const isNew = !!useMatch({ path: "/hr/locations/new", end: true });
+  const editMatch = useMatch({ path: "/hr/locations/:locationId/edit", end: true });
+  const locationId = editMatch?.params.locationId;
+
+  const [ready, setReady] = useState(false);
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState<WorkLocationKind>("other");
+  const [warehouseRef, setWarehouseRef] = useState("");
+  const [address, setAddress] = useState("");
+  const [lat, setLat] = useState("");
+  const [lng, setLng] = useState("");
+  const [radiusMeters, setRadiusMeters] = useState("100");
+  const [singlePunch, setSinglePunch] = useState(false);
+  const [notes, setNotes] = useState("");
+
+  const all = useMemo(() => loadWorkLocations(DEFAULT_WORK_LOCATIONS), []);
+
+  useEffect(() => {
+    if (isNew) {
+      setName("");
+      setKind("other");
+      setWarehouseRef("");
+      setAddress("");
+      setLat("");
+      setLng("");
+      setRadiusMeters("100");
+      setSinglePunch(false);
+      setNotes("");
+      setReady(true);
+      return;
+    }
+    const row = all.find((x) => x.id === locationId);
+    if (!row) {
+      toast.error("الموقع غير موجود");
+      navigate("/hr/locations", { replace: true });
+      return;
+    }
+    setName(row.name);
+    setKind(row.kind);
+    setWarehouseRef(row.warehouseRef || "");
+    setAddress(row.address || "");
+    setLat(row.lat || "");
+    setLng(row.lng || "");
+    setRadiusMeters(String(row.radiusMeters ?? 100));
+    setSinglePunch(!!row.singlePunch);
+    setNotes(row.notes || "");
+    setReady(true);
+  }, [all, isNew, locationId, navigate]);
+
+  const save = () => {
+    if (!name.trim()) {
+      toast.error("اسم الموقع مطلوب");
+      return;
+    }
+    const radius = Math.min(200, Math.max(50, Number(radiusMeters) || 100));
+    const rows = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
+    const payload: WorkLocation = {
+      id: isNew ? newId() : (locationId as string),
+      name: name.trim(),
+      kind,
+      warehouseRef: warehouseRef.trim() || undefined,
+      address: address.trim() || undefined,
+      lat: lat.trim() || undefined,
+      lng: lng.trim() || undefined,
+      radiusMeters: radius,
+      singlePunch,
+      notes: notes.trim() || undefined,
+    };
+    const next = isNew
+      ? [payload, ...rows]
+      : rows.map((x) => (x.id === locationId ? payload : x));
+    saveWorkLocations(next);
+    toast.success(isNew ? "تمت إضافة الموقع" : "تم حفظ التعديلات");
+    navigate("/hr/locations");
+  };
+
+  if (!ready) {
+    return <div className="py-16 text-center text-muted-foreground text-sm">جاري التحميل…</div>;
+  }
+
+  return (
+    <div className="space-y-6 max-w-xl mx-auto pb-10">
+      <Button variant="outline" size="sm" asChild>
+        <Link to="/hr/locations">
+          <ArrowRight className="h-4 w-4 ml-1" />
+          رجوع للمواقع
+        </Link>
+      </Button>
+
+      <h1 className="text-2xl font-bold">{isNew ? "إضافة موقع جديد" : "تعديل موقع"}</h1>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">بيانات الموقع</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div>
+            <Label>الاسم</Label>
+            <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div>
+            <Label>النوع</Label>
+            <Select value={kind} onValueChange={(v) => setKind(v as WorkLocationKind)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="warehouse">مخزن</SelectItem>
+                <SelectItem value="shop">محل</SelectItem>
+                <SelectItem value="office">مكتب</SelectItem>
+                <SelectItem value="other">أخرى</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label>مرجع المخزن (اختياري)</Label>
+            <Input
+              placeholder="مثال: MK126"
+              value={warehouseRef}
+              onChange={(e) => setWarehouseRef(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label>العنوان</Label>
+            <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="العنوان التفصيلي" />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">إعدادات البصمة والموقع الجغرافي</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>خط العرض (Lat)</Label>
+              <Input dir="ltr" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="30.0444" />
+            </div>
+            <div>
+              <Label>خط الطول (Lng)</Label>
+              <Input dir="ltr" value={lng} onChange={(e) => setLng(e.target.value)} placeholder="31.2357" />
+            </div>
+          </div>
+          <div>
+            <Label>نطاق البصم بالمتر (من 50 إلى 200)</Label>
+            <Input type="number" min={50} max={200} value={radiusMeters} onChange={(e) => setRadiusMeters(e.target.value)} />
+            <p className="text-xs text-muted-foreground mt-1">يُحدد المسافة المسموح للموظف أن يبصم خلالها حول اللوكيشن.</p>
+          </div>
+          <div className="flex items-center justify-between rounded-lg border p-3">
+            <div>
+              <Label>البصمة مرة واحدة فقط</Label>
+              <p className="text-xs text-muted-foreground">يُسمح للعامل بالبصم مرة واحدة في هذا المكان</p>
+            </div>
+            <Switch checked={singlePunch} onCheckedChange={setSinglePunch} />
+          </div>
+          <div>
+            <Label>ملاحظة</Label>
+            <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="flex gap-2">
+        <Button onClick={save}>حفظ</Button>
+        <Button variant="outline" asChild>
+          <Link to="/hr/locations">إلغاء</Link>
+        </Button>
+      </div>
+    </div>
+  );
+}

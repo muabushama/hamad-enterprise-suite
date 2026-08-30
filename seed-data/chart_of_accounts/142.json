@@ -1,0 +1,14 @@
+{
+  "code": "142",
+  "name": "حسابات العملاء",
+  "nameEn": "حسابات العملاء",
+  "accountNumber": "142",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "14",
+  "nature": "debit",
+  "systemRole": "customers",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

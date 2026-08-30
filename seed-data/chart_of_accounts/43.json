@@ -1,0 +1,14 @@
+{
+  "code": "43",
+  "name": "إيرادات متنوعة",
+  "nameEn": "إيرادات متنوعة",
+  "accountNumber": "43",
+  "type": "revenue",
+  "mainSection": "revenue",
+  "parentCode": "4",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

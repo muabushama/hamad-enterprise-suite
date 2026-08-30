@@ -1,0 +1,14 @@
+{
+  "code": "532",
+  "name": "تأمينات اجتماعية",
+  "nameEn": "تأمينات اجتماعية",
+  "accountNumber": "532",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

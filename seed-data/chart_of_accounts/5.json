@@ -1,0 +1,14 @@
+{
+  "code": "5",
+  "name": "المصروفات",
+  "nameEn": "Expenses",
+  "accountNumber": "5",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": null,
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

@@ -1,0 +1,14 @@
+{
+  "code": "53",
+  "name": "مصروفات عمومية وإدارية",
+  "nameEn": "مصروفات عمومية وإدارية",
+  "accountNumber": "53",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "5",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

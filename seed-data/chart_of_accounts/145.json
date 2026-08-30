@@ -1,0 +1,14 @@
+{
+  "code": "145",
+  "name": "اعتمادات مستندية (استيراد)",
+  "nameEn": "اعتمادات مستندية (استيراد)",
+  "accountNumber": "145",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "14",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

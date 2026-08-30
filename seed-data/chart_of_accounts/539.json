@@ -1,0 +1,14 @@
+{
+  "code": "539",
+  "name": "مصروفات متنوعة وإكراميات",
+  "nameEn": "مصروفات متنوعة وإكراميات",
+  "accountNumber": "539",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "53",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

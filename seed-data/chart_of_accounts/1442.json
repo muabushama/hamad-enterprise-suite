@@ -1,0 +1,14 @@
+{
+  "code": "1442",
+  "name": "إيرادات مستحقة",
+  "nameEn": "إيرادات مستحقة",
+  "accountNumber": "1442",
+  "type": "assets",
+  "mainSection": "assets",
+  "parentCode": "144",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

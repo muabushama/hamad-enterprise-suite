@@ -1,0 +1,14 @@
+{
+  "code": "32",
+  "name": "التزامات متداولة",
+  "nameEn": "التزامات متداولة",
+  "accountNumber": "32",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "3",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

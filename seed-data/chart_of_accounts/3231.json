@@ -1,0 +1,14 @@
+{
+  "code": "3231",
+  "name": "مصروفات مستحقة",
+  "nameEn": "مصروفات مستحقة",
+  "accountNumber": "3231",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "323",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

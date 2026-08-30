@@ -1,0 +1,14 @@
+{
+  "code": "22",
+  "name": "احتياطيات",
+  "nameEn": "احتياطيات",
+  "accountNumber": "22",
+  "type": "equity",
+  "mainSection": "equity",
+  "parentCode": "2",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

@@ -1,0 +1,14 @@
+{
+  "code": "523",
+  "name": "نقل مبيعات للعملاء",
+  "nameEn": "نقل مبيعات للعملاء",
+  "accountNumber": "523",
+  "type": "expenses",
+  "mainSection": "expenses",
+  "parentCode": "52",
+  "nature": "debit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

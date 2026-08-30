@@ -1,0 +1,14 @@
+{
+  "code": "21",
+  "name": "رأس المال",
+  "nameEn": "رأس المال",
+  "accountNumber": "21",
+  "type": "equity",
+  "mainSection": "equity",
+  "parentCode": "2",
+  "nature": "credit",
+  "systemRole": "capital",
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}

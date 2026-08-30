@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { MapPin } from "lucide-react";
+import { buildMapsUrl, parseLatLng, toGoogleMapsUrl } from "@/lib/mapsLocation";
+
+type Props = {
+  value?: string;
+  onChange: (url: string) => void;
+  label?: string;
+};
+
+const CAIRO = { lat: 30.0444, lng: 31.2357 };
+
+export function MapLocationPicker({ value, onChange, label = "رابط الخرائط (Google Maps)" }: Props) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<{ lat: number; lng: number } | null>(parseLatLng(value));
+  const mapEl = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<any>(null);
+  const markerRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      const L = await import("leaflet");
+      await import("leaflet/dist/leaflet.css");
+      if (cancelled || !mapEl.current) return;
+      const start = parseLatLng(value) || CAIRO;
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+      const map = L.map(mapEl.current).setView([start.lat, start.lng], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap",
+      }).addTo(map);
+      const marker = L.marker([start.lat, start.lng], { draggable: true }).addTo(map);
+      const setPos = (lat: number, lng: number) => {
+        setPicked({ lat, lng });
+        marker.setLatLng([lat, lng]);
+      };
+      map.on("click", (e: { latlng: { lat: number; lng: number } }) => setPos(e.latlng.lat, e.latlng.lng));
+      marker.on("dragend", () => {
+        const p = marker.getLatLng();
+        setPos(p.lat, p.lng);
+      });
+      mapRef.current = map;
+      markerRef.current = marker;
+      setPicked(start);
+    })();
+    return () => {
+      cancelled = true;
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+    };
+  }, [open, value]);
+
+  const searchPlace = async () => {
+    const q = query.trim();
+    if (!q) return;
+    const r = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`,
+      { headers: { Accept: "application/json" } }
+    );
+    const data = (await r.json()) as Array<{ lat: string; lon: string }>;
+    if (!data[0] || !mapRef.current) return;
+    const lat = Number(data[0].lat);
+    const lng = Number(data[0].lon);
+    mapRef.current.setView([lat, lng], 15);
+    markerRef.current?.setLatLng([lat, lng]);
+    setPicked({ lat, lng });
+  };
+
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-2">
+        <Input
+          value={value || ""}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="أو إحداثيات مثل 30.0444,31.2357 — الصق لينك Google Maps"
+        />
+        <Button type="button" variant="outline" className="shrink-0 gap-1" onClick={() => setOpen(true)}>
+          <MapPin className="h-4 w-4" />
+          فتح الخرائط
+        </Button>
+        {value && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="shrink-0"
+            onClick={() => {
+              const url = toGoogleMapsUrl(value);
+              if (url) window.open(url, "_blank", "noopener,noreferrer");
+            }}
+          >
+            عرض
+          </Button>
+        )}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        اضغط «فتح الخرائط» واختر الموقع على الخريطة فيتحط اللينك تلقائي.
+      </p>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-3xl" dir="rtl">
+          <DialogHeader>
+            <DialogTitle>{label}</DialogTitle>
+          </DialogHeader>
+          <div className="flex gap-2">
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ابحث عن مكان…"
+              onKeyDown={(e) => e.key === "Enter" && void searchPlace()}
+            />
+            <Button type="button" onClick={() => void searchPlace()}>
+              بحث
+            </Button>
+          </div>
+          <div ref={mapEl} className="h-[420px] w-full overflow-hidden rounded-md border" />
+          <DialogFooter>
+            <Button
+              type="button"
+              onClick={() => {
+                if (picked) onChange(buildMapsUrl(picked.lat, picked.lng));
+                setOpen(false);
+              }}
+            >
+              اعتماد الموقع
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+{
+  "code": "3224",
+  "name": "مساهمة تكافلية",
+  "nameEn": "مساهمة تكافلية",
+  "accountNumber": "3224",
+  "type": "liabilities",
+  "mainSection": "liabilities",
+  "parentCode": "322",
+  "nature": "credit",
+  "systemRole": null,
+  "balance": 0,
+  "isActive": true,
+  "schemaVersion": "numeric-v3"
+}
