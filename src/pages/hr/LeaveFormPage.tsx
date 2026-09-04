@@ -12,7 +12,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
 import { loadLeaves, saveLeaves, type LeaveRecord } from "@/lib/leavesStorage";
-import { loadLeaveTypes, DEFAULT_LEAVE_TYPES } from "@/lib/leaveTypesStorage";
+import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, employeeLeaveTypeNames, isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
 
 type LeaveForm = {
   employeeId: string;
@@ -22,6 +22,7 @@ type LeaveForm = {
   reason: string;
   payType: "paid" | "unpaid" | "deducted";
   seasonalHolidayId: string;
+  hours: string;
 };
 
 export default function LeaveFormPage() {
@@ -33,22 +34,26 @@ export default function LeaveFormPage() {
 
   const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
   const policy = useMemo(() => loadHrPolicy(), []);
+  const allTypes = useMemo(() => loadLeaveTypes(DEFAULT_LEAVE_TYPES).filter((t) => t.active), []);
   const typeOptions = useMemo(() => {
-    const names = loadLeaveTypes(DEFAULT_LEAVE_TYPES)
-      .filter((t) => t.active)
-      .map((t) => t.name);
+    if (isEmployeePortal) {
+      const vis = employeeLeaveTypeNames();
+      return vis.length ? vis : ["إجازة"];
+    }
+    const names = allTypes.map((t) => t.name);
     return [...names, "موسمية"].filter((name, index, arr) => arr.indexOf(name) === index);
-  }, []);
+  }, [isEmployeePortal, allTypes]);
 
   const [ready, setReady] = useState(false);
   const [form, setForm] = useState<LeaveForm>({
     employeeId: "",
-    type: "سنوية",
+    type: "إجازة",
     from: "",
     to: "",
     reason: "",
     payType: "paid",
     seasonalHolidayId: "",
+    hours: "",
   });
   const [daysValue, setDaysValue] = useState("");
 
@@ -76,6 +81,7 @@ export default function LeaveFormPage() {
       reason: row.reason || "",
       payType: row.payType || "paid",
       seasonalHolidayId: row.seasonalHolidayId || "",
+      hours: row.hours ? String(row.hours) : "",
     });
     setDaysValue(String(row.days || ""));
     setReady(true);
@@ -120,6 +126,10 @@ export default function LeaveFormPage() {
       return;
     }
 
+    const hoursNum = Number(form.hours) || 0;
+    const timeOff = isTimeOffLeaveName(form.type);
+    const category: LeaveRecord["category"] = timeOff ? "time_off" : "leave";
+
     const rows = loadLeaves();
     if (isNew) {
       const nextId = rows.length ? Math.max(...rows.map((r) => r.id)) + 1 : 1;
@@ -127,14 +137,16 @@ export default function LeaveFormPage() {
         id: nextId,
         employeeId: targetEmployeeId,
         employeeName: targetEmployeeName,
-        type: form.type,
+        type: isEmployeePortal && !timeOff ? "إجازة" : form.type,
         from: form.from,
         to: form.to,
-        days: finalDays,
+        days: timeOff ? 0 : finalDays,
         status: "pending",
         reason: form.reason.trim(),
         payType: form.payType,
         seasonalHolidayId: form.seasonalHolidayId || undefined,
+        hours: timeOff ? hoursNum || undefined : undefined,
+        category,
       };
       saveLeaves([next, ...rows]);
       toast.success("تم حفظ طلب الإجازة");
@@ -150,10 +162,12 @@ export default function LeaveFormPage() {
                 type: form.type,
                 from: form.from,
                 to: form.to,
-                days: finalDays,
+                days: timeOff ? 0 : finalDays,
                 reason: form.reason.trim(),
                 payType: form.payType,
                 seasonalHolidayId: form.seasonalHolidayId || undefined,
+                hours: timeOff ? hoursNum || undefined : undefined,
+                category,
               }
             : r
         )
@@ -207,7 +221,12 @@ export default function LeaveFormPage() {
           )}
 
           <div>
-            <Label>نوع الإجازة / الانصراف المبكر / التأخير</Label>
+            <Label>{isEmployeePortal ? "نوع الطلب" : "نوع الإجازة / التصنيف (للإدارة)"}</Label>
+            {isEmployeePortal ? (
+              <p className="text-xs text-muted-foreground mb-1">الموظف يرى «إجازة» أو «مغادرة مؤقتة» فقط — الإدارة تحدد التصنيف لاحقاً.</p>
+            ) : (
+              <p className="text-xs text-muted-foreground mb-1">يمكن تغيير النوع بعد التقديم (مثلاً غير مدفوعة) أو تأجيل الطلب.</p>
+            )}
             <Select
               value={form.type}
               onValueChange={(v) => setForm((f) => ({ ...f, type: v }))}
@@ -275,6 +294,19 @@ export default function LeaveFormPage() {
             <p className="text-xs text-muted-foreground">
               اختر تاريخ الإجازة من التقويم (من / إلى).
             </p>
+          )}
+          {isTimeOffLeaveName(form.type) && (
+            <div>
+              <Label>عدد الساعات (انصراف مبكر / منتصف اليوم / تأخير)</Label>
+              <Input
+                type="number"
+                min={0.25}
+                step={0.25}
+                value={form.hours}
+                onChange={(e) => setForm((f) => ({ ...f, hours: e.target.value }))}
+                placeholder="جزء من الوردية بالساعات"
+              />
+            </div>
           )}
 
           {!isEmployeePortal && (

@@ -68,6 +68,8 @@ export default function TaskFormPage() {
   const [startAt, setStartAt] = useState("");
   const [endAt, setEndAt] = useState("");
   const [estimatedHours, setEstimatedHours] = useState("");
+  const [empSearch, setEmpSearch] = useState("");
+  const [locationManual, setLocationManual] = useState("");
 
   const warehousesInBranch = useMemo(() => {
     if (!branchName) return warehouses;
@@ -146,9 +148,10 @@ export default function TaskFormPage() {
     const finalTitle = title.trim().startsWith("[")
       ? title.trim()
       : `${titlePrefix}${title.trim()}`;
-    const detailExtra = wh
-      ? `\nالمخزن: ${wh.name}${wh.location ? ` — ${wh.location}` : ""}`
-      : "";
+    const detailExtra = [
+      wh ? `المخزن: ${wh.name}${wh.location ? ` — ${wh.location}` : ""}` : "",
+      locationManual.trim() ? `موقع/إجراء يدوي: ${locationManual.trim()}` : "",
+    ].filter(Boolean).join("\n");
 
     const prevRow = !isNew ? rows.find((r) => r.id === taskId) : undefined;
     const base: HrTaskRow = {
@@ -184,7 +187,7 @@ export default function TaskFormPage() {
       warehouseId: warehouseId || undefined,
       warehouseName: wh?.name,
       locationId: locationId || undefined,
-      locationName: loc?.name ?? wh?.name,
+      locationName: locationManual.trim() || loc?.name || wh?.name,
       startLocationId: startLocationId || secondmentFromIds[0] || undefined,
       startLocationName:
         sloc?.name ||
@@ -371,23 +374,39 @@ export default function TaskFormPage() {
           </div>
 
           <div>
-            <Label>موظفو المهمة (يظهرون على حساب الفرع/المخزن)</Label>
-            <ScrollArea className="h-48 rounded-md border p-3 mt-1">
+            <Label>موظفو المهمة — بحث بالاسم أو الكود</Label>
+            <Input className="mt-1 mb-2" value={empSearch} onChange={(e) => setEmpSearch(e.target.value)} placeholder="اكتب الاسم أو EMP-001" />
+            <ScrollArea className="h-48 rounded-md border p-3">
               <div className="space-y-2">
-                {employees.map((e) => (
+                {employees
+                  .filter((e) => {
+                    const q = empSearch.trim();
+                    if (!q) return true;
+                    return e.name.includes(q) || e.id.toLowerCase().includes(q.toLowerCase());
+                  })
+                  .map((e) => (
                   <label key={e.id} className="flex items-center gap-2 text-sm cursor-pointer">
                     <Checkbox
                       checked={selectedIds.includes(e.id)}
                       onCheckedChange={(c) => toggleEmp(e.id, c === true)}
                     />
                     <span>
-                      {e.name}
+                      {e.id} — {e.name}
                       {e.department ? ` — ${e.department}` : ""}
                     </span>
                   </label>
                 ))}
               </div>
             </ScrollArea>
+          </div>
+          <div>
+            <Label>تفاصيل وموقع المهمة يدوياً</Label>
+            <Textarea
+              rows={3}
+              value={locationManual}
+              onChange={(e) => setLocationManual(e.target.value)}
+              placeholder="مثال: نقل أصناف من مخزن القطامية إلى مخزن أكتوبر — الرف 12"
+            />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

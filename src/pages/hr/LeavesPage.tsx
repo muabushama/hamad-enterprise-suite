@@ -25,22 +25,18 @@ import { Check, X, CalendarClock, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { useAuth } from "@/hooks/useAuth";
-import { loadLeaves, saveLeaves, type LeaveRecord } from "@/lib/leavesStorage";
+import { loadLeaves, saveLeaves, isArchivedLeaveStatus, type LeaveRecord } from "@/lib/leavesStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
 import { Card, CardContent } from "@/components/ui/card";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { computeLeaveBalance, DEFAULT_ANNUAL_LEAVE_DAYS } from "@/lib/leaveBalance";
+import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-function daysUsedApproved(leaves: LeaveRecord[], eid: string) {
-  return leaves
-    .filter((l) => l.employeeId === eid && l.status === "approved")
-    .reduce((s, l) => s + l.days, 0);
-}
-
-function remainingForEmployee(leaves: LeaveRecord[], eid: string, annualCap: number) {
-  const used = daysUsedApproved(leaves, eid);
-  return Math.max(0, annualCap - used);
+function remainingForEmployee(leaves: LeaveRecord[], eid: string, emp?: { annualLeaveDays?: number; joinDate?: string }) {
+  return computeLeaveBalance(emp || { annualLeaveDays: DEFAULT_ANNUAL_LEAVE_DAYS, joinDate: "" }, leaves, eid).remaining;
 }
 
 type LeaveForm = {
@@ -59,7 +55,7 @@ export default function LeavesPage() {
   const [editItem, setEditItem] = useState<LeaveRecord | null>(null);
   const [form, setForm] = useState<LeaveForm>({
     employeeId: "",
-    type: "سنوية",
+    type: "إجازة",
     from: "",
     to: "",
     reason: "",
@@ -80,10 +76,11 @@ export default function LeavesPage() {
 
   const myId = employeeId ?? "";
   const myEmp = employees.find((e) => e.id === myId);
-  const annualCap = myEmp?.annualLeaveDays ?? 21;
-  const usedApproved = myId ? daysUsedApproved(leaves, myId) : 0;
-  const remaining = Math.max(0, annualCap - usedApproved);
+  const myBalance = myId
+    ? computeLeaveBalance(myEmp || { annualLeaveDays: DEFAULT_ANNUAL_LEAVE_DAYS, joinDate: "" }, leaves, myId)
+    : null;
   const adminMode = (isAdmin || isHrStaff) && !isEmployeePortal;
+  const leaveTypes = useMemo(() => loadLeaveTypes(DEFAULT_LEAVE_TYPES), []);
 
   const visibleLeaves = useMemo(() => {
     if (isEmployeePortal && myId) return leaves.filter((l) => l.employeeId === myId);
@@ -99,7 +96,7 @@ export default function LeavesPage() {
     setEditItem(null);
     setForm({
       employeeId: isEmployeePortal ? myId : employees[0]?.id ?? "",
-      type: "سنوية",
+      type: "إجازة",
       from: "",
       to: "",
       reason: "",
@@ -144,6 +141,8 @@ export default function LeavesPage() {
       return;
     }
 
+    const category: LeaveRecord["category"] = isTimeOffLeaveName(form.type) ? "time_off" : "leave";
+
     if (editItem) {
       setLeaves((prev) =>
         prev.map((l) =>
@@ -157,6 +156,7 @@ export default function LeavesPage() {
                 to: form.to,
                 days,
                 reason: form.reason.trim(),
+                category,
               }
             : l
         )
@@ -181,6 +181,7 @@ export default function LeavesPage() {
           days,
           status: "pending",
           reason: form.reason.trim(),
+          category,
         },
         ...leaves,
       ]);
@@ -200,7 +201,44 @@ export default function LeavesPage() {
         <div className="text-sm font-medium">{row.employeeName}</div>
       ),
     },
-    { key: "type", label: "نوع الإجازة" },
+    {
+      key: "type",
+      label: "نوع الإجازة",
+      render: (_: unknown, row: LeaveRecord) => (
+        <Select
+          value={row.type}
+          onValueChange={(v) => {
+            const t = leaveTypes.find((x) => x.name === v);
+            setLeaves((prev) =>
+              prev.map((l) =>
+                l.id === row.id
+                  ? {
+                      ...l,
+                      type: v,
+                      category:
+                        (t && (t.kind === "early_leave" || t.kind === "lateness")) || isTimeOffLeaveName(v)
+                          ? "time_off"
+                          : "leave",
+                    }
+                  : l,
+              ),
+            );
+            toast.success("تم تغيير نوع الإجازة");
+          }}
+        >
+          <SelectTrigger className="h-8 w-[170px]" onClick={(e) => e.stopPropagation()}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {leaveTypes.filter((t) => t.active).map((t) => (
+              <SelectItem key={t.id} value={t.name}>
+                {t.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      ),
+    },
     { key: "from", label: "من" },
     { key: "to", label: "إلى" },
     { key: "days", label: "أيام الطلب" },
@@ -228,9 +266,8 @@ export default function LeavesPage() {
       label: "الأيام المتاحة",
       render: (_: unknown, row: LeaveRecord) => {
         const emp = employees.find((e) => e.id === row.employeeId);
-        const cap = emp?.annualLeaveDays ?? 21;
-        const rem = remainingForEmployee(leaves, row.employeeId, cap);
-        return <span className="font-medium tabular-nums">{rem}</span>;
+        const rem = remainingForEmployee(leaves, row.employeeId, emp);
+        return <span className="font-medium tabular-nums">{rem.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span>;
       },
     },
     {
@@ -304,7 +341,12 @@ export default function LeavesPage() {
   ];
 
   const selfColumns = [
-    { key: "type", label: "نوع الإجازة" },
+    {
+      key: "type",
+      label: "النوع",
+      render: (_: unknown, row: LeaveRecord) =>
+        row.category === "time_off" || isTimeOffLeaveName(row.type) ? "مغادرة مؤقتة" : "إجازة",
+    },
     { key: "from", label: "من" },
     { key: "to", label: "إلى" },
     { key: "days", label: "عدد الأيام" },
@@ -325,6 +367,8 @@ export default function LeavesPage() {
   ];
 
   const columns = adminMode ? adminColumns : selfColumns;
+  const inboxLeaves = visibleLeaves.filter((l) => l.status === "pending");
+  const archiveLeaves = visibleLeaves.filter((l) => isArchivedLeaveStatus(l.status));
 
   return (
     <div className="space-y-6">
@@ -340,20 +384,24 @@ export default function LeavesPage() {
         onPrint={() => printTable({ title: "الإجازات", columns, data: visibleLeaves })}
       />
 
-      {isEmployeePortal && myId && (
+      {isEmployeePortal && myId && myBalance && (
         <Card>
           <CardContent className="pt-6 flex flex-wrap gap-6 text-sm">
             <div>
-              <span className="text-muted-foreground">رصيد سنوي: </span>
-              <span className="font-bold">{annualCap}</span> يوم
+              <span className="text-muted-foreground">الرصيد الافتتاحي: </span>
+              <span className="font-bold">{myBalance.opening}</span> يوم
             </div>
             <div>
-              <span className="text-muted-foreground">مستخدم (موافق): </span>
-              <span className="font-bold">{usedApproved}</span> يوم
+              <span className="text-muted-foreground">تراكم ({myBalance.monthsServed} شهر × 1.25): </span>
+              <span className="font-bold">{myBalance.accrued.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
             </div>
             <div>
-              <span className="text-muted-foreground">المتبقي التقريبي: </span>
-              <span className="font-bold text-primary">{remaining}</span> يوم
+              <span className="text-muted-foreground">مسحوب: </span>
+              <span className="font-bold">{myBalance.used}</span> يوم
+            </div>
+            <div>
+              <span className="text-muted-foreground">المتبقي: </span>
+              <span className="font-bold text-primary">{myBalance.remaining.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
             </div>
           </CardContent>
         </Card>
@@ -371,7 +419,18 @@ export default function LeavesPage() {
         </div>
       )}
 
-      <DataTable columns={columns} data={visibleLeaves} />
+      <Tabs defaultValue="inbox">
+        <TabsList>
+          <TabsTrigger value="inbox">الطلبات الجارية ({inboxLeaves.length})</TabsTrigger>
+          <TabsTrigger value="archive">الأرشيف — مقبول/مرفوض ({archiveLeaves.length})</TabsTrigger>
+        </TabsList>
+        <TabsContent value="inbox" className="mt-4">
+          <DataTable columns={columns} data={inboxLeaves} />
+        </TabsContent>
+        <TabsContent value="archive" className="mt-4">
+          <DataTable columns={columns} data={archiveLeaves} />
+        </TabsContent>
+      </Tabs>
 
       <Dialog
         open={open}
@@ -417,9 +476,11 @@ export default function LeavesPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="سنوية">سنوية</SelectItem>
-                  <SelectItem value="مرضية">مرضية</SelectItem>
-                  <SelectItem value="طارئة">طارئة</SelectItem>
+                  {leaveTypes.filter((t) => t.active).map((t) => (
+                    <SelectItem key={t.id} value={t.name}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

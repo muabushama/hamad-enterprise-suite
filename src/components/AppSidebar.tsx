@@ -13,6 +13,8 @@ export type NavMenuGroup = { label: string; items: NavMenuItem[] };
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { filterMenuByPermissions, type PermissionMap } from "@/lib/permissions";
+import { APP_LOGO_SRC } from "@/lib/branding";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
   SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
@@ -178,6 +180,7 @@ export const menuGroups: NavMenuGroup[] = [
   {
     label: "الإدارة والنظام",
     items: [
+      { title: "حسابات وصلاحيات الموظفين", url: "/admin/accounts", icon: UserCog },
       { title: "سجل التدقيق", url: "/admin/audit", icon: History },
       { title: "الإعدادات", url: "/admin/settings", icon: Settings },
     ],
@@ -235,8 +238,14 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
 export function getNavMenuGroups(opts: {
   isEmployeePortal?: boolean;
   isHrPortal?: boolean;
+  isAdmin?: boolean;
+  permissions?: PermissionMap;
 }): NavMenuGroup[] {
   if (opts.isEmployeePortal) return employeePortalMenuGroups;
+  if (opts.isAdmin) return menuGroups;
+  if (opts.isHrPortal && opts.permissions) {
+    return filterMenuByPermissions(menuGroups, opts.permissions);
+  }
   if (opts.isHrPortal) return hrPortalMenuGroups;
   return menuGroups;
 }
@@ -245,17 +254,17 @@ export function AppSidebar() {
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
   const location = useLocation();
-  const { isEmployeePortal, isHrPortal } = useAuth();
-  const groups = getNavMenuGroups({ isEmployeePortal, isHrPortal });
+  const { isEmployeePortal, isHrPortal, isAdmin, permissions } = useAuth();
+  const groups = getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions });
 
   return (
     <Sidebar collapsible="icon" side="right">
       <SidebarHeader className="p-4 border-b border-sidebar-border">
         <div className="flex items-center gap-3">
           <img
-            src="/app_logo.png"
+            src={APP_LOGO_SRC}
             alt="شعار النظام"
-            className="w-10 h-10 rounded-lg object-cover border border-sidebar-border"
+            className="h-11 w-11 object-contain"
           />
           {!collapsed && (
             <div>

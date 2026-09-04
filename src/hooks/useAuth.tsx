@@ -10,7 +10,13 @@ import {
   type DemoSession,
 } from "@/lib/demoAuth";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
-import { loadHrStaff } from "@/lib/hrStaffStorage";
+import { loadHrStaff, staffPermissionsOf } from "@/lib/hrStaffStorage";
+import {
+  allPermissionsGranted,
+  emptyPermissions,
+  type PermissionKey,
+  type PermissionMap,
+} from "@/lib/permissions";
 
 interface AuthContextType {
   user: User | null;
@@ -29,9 +35,13 @@ interface AuthContextType {
   isHrPortal: boolean;
   /** مدير أو موارد بشرية — صلاحيات رواتب وتقارير HR */
   isManager: boolean;
+  /** صلاحيات الوحدات — المدير يملك الكل */
+  permissions: PermissionMap;
+  hasPermission: (key: PermissionKey) => boolean;
   employeeId: string | undefined;
   employeeName: string | undefined;
   hrStaffName: string | undefined;
+  hrStaffId: string | undefined;
   displayEmail: string | undefined;
   isAuthenticated: boolean;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
@@ -136,10 +146,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       : (user?.user_metadata as { employee_id?: string } | undefined)?.employee_id;
 
   const employeeName = demoSession?.mode === "employee" ? demoSession.employeeName : undefined;
+  const hrStaffId =
+    demoSession?.mode === "hr"
+      ? demoSession.hrStaffId
+      : (user?.user_metadata as { hr_staff_id?: string } | undefined)?.hr_staff_id;
   const hrStaffName =
     demoSession?.mode === "hr"
       ? demoSession.hrStaffName
       : (user?.user_metadata as { hr_staff_name?: string } | undefined)?.hr_staff_name;
+
+  const staffRow =
+    !isAdmin && hrStaffId ? loadHrStaff().find((x) => x.id === hrStaffId) : undefined;
+  const permissions: PermissionMap = isAdmin
+    ? allPermissionsGranted()
+    : isHrStaff
+      ? staffPermissionsOf(staffRow)
+      : emptyPermissions(false);
+
+  const hasPermission = (key: PermissionKey) => isAdmin || permissions[key] === true;
 
   const displayEmail = user?.email ?? demoSession?.email;
 
@@ -159,9 +183,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isHrStaff,
         isHrPortal,
         isManager,
+        permissions,
+        hasPermission,
         employeeId,
         employeeName,
         hrStaffName,
+        hrStaffId,
         displayEmail,
         isAuthenticated,
         signIn,

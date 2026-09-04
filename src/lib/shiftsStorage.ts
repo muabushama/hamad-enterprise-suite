@@ -14,8 +14,8 @@ export type WorkShift = {
 };
 
 export const DEFAULT_SHIFTS: WorkShift[] = [
-  { id: "SH-1", name: "الشيفت الصباحي", startTime: "08:00", endTime: "16:00" },
-  { id: "SH-2", name: "الشيفت المسائي", startTime: "16:00", endTime: "00:00" },
+  { id: "SH-1", name: "الشيفت الصباحي", startTime: "08:00", endTime: "19:00" },
+  { id: "SH-2", name: "الشيفت المسائي", startTime: "16:00", endTime: "03:00" },
 ];
 
 export function loadShifts(fallback: WorkShift[] = DEFAULT_SHIFTS): WorkShift[] {

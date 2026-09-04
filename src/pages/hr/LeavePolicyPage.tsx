@@ -44,6 +44,7 @@ const emptyForm = (): Omit<LeaveTypeDef, "id"> => ({
   defaultUnits: 1,
   notes: "",
   active: true,
+  employeeVisible: false,
 });
 
 export default function LeavePolicyPage() {
@@ -80,6 +81,7 @@ export default function LeavePolicyPage() {
       defaultUnits: row.defaultUnits ?? 1,
       notes: row.notes ?? "",
       active: row.active,
+      employeeVisible: !!row.employeeVisible,
     });
     setOpen(true);
   };
@@ -101,6 +103,7 @@ export default function LeavePolicyPage() {
                 defaultUnits: Number(form.defaultUnits) || 1,
                 notes: form.notes?.trim() || undefined,
                 active: form.active,
+                employeeVisible: !!form.employeeVisible,
               }
             : r
         )
@@ -118,6 +121,7 @@ export default function LeavePolicyPage() {
           defaultUnits: Number(form.defaultUnits) || 1,
           notes: form.notes?.trim() || undefined,
           active: form.active,
+          employeeVisible: !!form.employeeVisible,
         },
       ]);
       toast.success("تمت إضافة النوع");
@@ -167,6 +171,7 @@ export default function LeavePolicyPage() {
                   <p className="text-xs text-muted-foreground">
                     {r.deductsPay ? "يخصم من الراتب" : "بدون خصم"} — وحدات افتراضية:{" "}
                     {r.defaultUnits ?? 1}
+                    {r.employeeVisible ? " — يظهر للموظف" : " — للإدارة فقط"}
                     {r.notes ? ` — ${r.notes}` : ""}
                   </p>
                 </div>
@@ -239,6 +244,13 @@ export default function LeavePolicyPage() {
               <Switch
                 checked={!!form.deductsPay}
                 onCheckedChange={(v) => setForm((f) => ({ ...f, deductsPay: v }))}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <Label>يظهر للموظف</Label>
+              <Switch
+                checked={!!form.employeeVisible}
+                onCheckedChange={(v) => setForm((f) => ({ ...f, employeeVisible: v }))}
               />
             </div>
             <div className="flex items-center justify-between gap-2">

@@ -1,7 +1,12 @@
+import { dayTimeMetrics, DEFAULT_OT_AFTER_HOUR, DEFAULT_SHIFT_HOURS } from "@/lib/attendanceUtils";
 import { loadAttendance } from "@/lib/attendanceStorage";
+import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { leaveHoursInPeriod, summarizeTimeAllowance } from "@/lib/hrTimeAllowance";
 import { loadLeaves } from "@/lib/leavesStorage";
 import { loadPayrollIslamSettings } from "@/lib/payrollIslamStorage";
 import { getDemoAttendance } from "@/lib/payrollDemoData";
+import { DEFAULT_SHIFTS, loadShifts } from "@/lib/shiftsStorage";
+import { overtimeFromHours } from "@/lib/islamPayrollEngine";
 
 export type AttendancePayrollSummary = {
   employeeId: string;
@@ -9,27 +14,32 @@ export type AttendancePayrollSummary = {
   absenceDays: number;
   delayHours: number;
   delayDays: number;
+  earlyLeaveHours: number;
   unpaidLeaveDays: number;
   absenceDelayDays: number;
   actualWorkDays: number;
+  overtimeHours: number;
+  timeUsedHours: number;
+  timeExcessHours: number;
+  timeExcessValue: number;
 };
-
-function minutesLate(checkIn: string, official = "08:00"): number {
-  if (!checkIn || checkIn === "-") return 0;
-  const parse = (s: string) => {
-    const [h, m] = s.split(":").map(Number);
-    return (h || 0) * 60 + (m || 0);
-  };
-  return Math.max(0, parse(checkIn) - parse(official));
-}
 
 export function attendanceSummaryForPeriod(employeeId: string, periodKey: string): AttendancePayrollSummary {
   const settings = loadPayrollIslamSettings();
-  const hoursPerDay = Math.max(1, settings.delayHoursPerDay || 8);
-  const records = [...loadAttendance(), ...getDemoAttendance()].filter((r) => r.employeeId === employeeId && r.date?.startsWith(periodKey));
+  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const emp = employees.find((e) => e.id === employeeId);
+  const shifts = loadShifts(DEFAULT_SHIFTS);
+  const shift = shifts.find((s) => s.id === emp?.shiftId);
+  const hoursPerDay = Math.max(1, emp?.overtimeShiftHours || settings.delayHoursPerDay || DEFAULT_SHIFT_HOURS);
+  const otAfter = emp?.overtimeAfterHour || DEFAULT_OT_AFTER_HOUR;
+  const records = [...loadAttendance(), ...getDemoAttendance()].filter(
+    (r) => r.employeeId === employeeId && r.date?.startsWith(periodKey),
+  );
   let presentDays = 0;
   let absenceDays = 0;
   let delayMinutes = 0;
+  let earlyMinutes = 0;
+  let overtimeMinutes = 0;
   for (const r of records) {
     const missing = !r.checkIn || r.checkIn === "-" || r.status === "inactive";
     if (missing) {
@@ -37,13 +47,20 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
       continue;
     }
     presentDays += 1;
-    delayMinutes += minutesLate(r.checkIn);
+    const dayShift = shifts.find((s) => s.id === r.shiftId) || shift;
+    const m = dayTimeMetrics(r.checkIn, r.checkOut && r.checkOut !== "-" ? r.checkOut : r.checkIn, dayShift, otAfter);
+    delayMinutes += m.delayMin;
+    if (r.checkOut && r.checkOut !== "-") {
+      earlyMinutes += m.earlyMin;
+      overtimeMinutes += m.otMin;
+    }
   }
   const leaves = loadLeaves().filter(
     (l) =>
       l.employeeId === employeeId &&
       l.status === "approved" &&
-      (l.payType === "unpaid" || l.payType === "deducted"),
+      (l.payType === "unpaid" || l.payType === "deducted") &&
+      l.category !== "time_off",
   );
   let unpaidLeaveDays = 0;
   const [y, m] = periodKey.split("-").map(Number);
@@ -59,8 +76,16 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
     }
   }
   const delayHours = delayMinutes / 60;
-  const delayDays = delayHours / hoursPerDay;
+  const earlyLeaveHours = earlyMinutes / 60;
+  const clockShortHours = delayHours + earlyLeaveHours;
+  const leaveShortHours = leaveHoursInPeriod(loadLeaves(), employeeId, periodKey);
+  const timeUsedHours = clockShortHours + leaveShortHours;
+  const pool = summarizeTimeAllowance(employeeId, periodKey, timeUsedHours);
+  const delayDays = pool.excessHours / hoursPerDay;
   const absenceDelayDays = absenceDays + unpaidLeaveDays + delayDays;
+  const salary = Number(String(emp?.salary || "0").replace(/,/g, "")) || 0;
+  const monthDays = emp?.overtimeMonthDays && emp.overtimeMonthDays > 0 ? emp.overtimeMonthDays : 30;
+  const timeExcessValue = overtimeFromHours(salary, pool.excessHours, monthDays, hoursPerDay);
   let actualWorkDays = presentDays;
   if (settings.workDaysMode === "actual") {
     actualWorkDays = Math.max(1, presentDays);
@@ -75,9 +100,14 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
     absenceDays,
     delayHours,
     delayDays,
+    earlyLeaveHours,
     unpaidLeaveDays,
     absenceDelayDays,
     actualWorkDays,
+    overtimeHours: overtimeMinutes / 60,
+    timeUsedHours,
+    timeExcessHours: pool.excessHours,
+    timeExcessValue,
   };
 }
 

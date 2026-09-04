@@ -31,7 +31,7 @@ export type PunchGeoResult =
   | { ok: false; error: string };
 
 /**
- * يتحقق من موقع البصمة ضمن نصف القطر (50–200م) لمكان الحضور المعيّن.
+ * يتحقق من موقع البصمة ضمن نصف القطر (50–100م) لمكان الحضور المعيّن.
  * إن لم يُحدد مكان أو لم تُحفظ إحداثيات — يُسمح بالبصم مع تسجيل الموقع فقط.
  */
 export function validatePunchAtLocation(
@@ -79,7 +79,7 @@ export function validatePunchAtLocation(
     };
   }
 
-  const radius = Math.min(200, Math.max(50, workLoc.radiusMeters ?? 100));
+  const radius = Math.min(100, Math.max(50, workLoc.radiusMeters ?? 100));
   const dist = distanceMeters(user.lat, user.lng, siteLat, siteLng);
   if (dist > radius) {
     return {

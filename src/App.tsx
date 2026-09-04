@@ -90,6 +90,8 @@ import JobCardsPage from "./pages/maintenance/JobCardsPage";
 import LegalCasesPage from "./pages/legal/LegalCasesPage";
 import AuditTrailPage from "./pages/admin/AuditTrailPage";
 import SettingsPage from "./pages/admin/SettingsPage";
+import AccountsPage from "./pages/admin/AccountsPage";
+import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
 import ProductUnitsPage from "./pages/products/ProductUnitsPage";
 import SupplierGroupsPage from "./pages/parties/SupplierGroupsPage";
 import CustomerSuppliersPage from "./pages/parties/CustomerSuppliersPage";
@@ -135,23 +137,6 @@ const EMPLOYEE_PORTAL_PATHS = [
   "/tools/voice-search",
 ];
 
-const HR_PORTAL_PATHS = [
-  "/",
-  "/home",
-  "/hr/employees",
-  "/hr/departments",
-  "/hr/attendance",
-  "/hr/attendance/record",
-  "/hr/shifts",
-  "/hr/locations",
-  "/hr/leave-policy",
-  "/hr/leaves",
-  "/hr/payroll",
-  "/hr/tasks",
-  "/messages",
-  "/tools/voice-search",
-];
-
 function pathAllowed(pathname: string, allowed: string[]) {
   return allowed.some(
     (p) => pathname === p || (p !== "/" && pathname.startsWith(p + "/"))
@@ -159,7 +144,7 @@ function pathAllowed(pathname: string, allowed: string[]) {
 }
 
 function RoleRouteGuard({ children }: { children: ReactNode }) {
-  const { isEmployeePortal, isHrPortal, loading } = useAuth();
+  const { isEmployeePortal, isHrPortal, loading, permissions } = useAuth();
   const location = useLocation();
   if (loading) {
     return (
@@ -175,8 +160,8 @@ function RoleRouteGuard({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
   if (isHrPortal) {
-    if (!pathAllowed(location.pathname, HR_PORTAL_PATHS)) {
-      return <Navigate to="/" replace />;
+    if (!staffCanAccessPath(location.pathname, permissions)) {
+      return <Navigate to={firstAllowedStaffPath(permissions)} replace />;
     }
     return <>{children}</>;
   }
@@ -350,6 +335,7 @@ function ProtectedRoutes() {
         <Route path="/legal/cases" element={<LegalCasesPage />} />
         <Route path="/legal/contracts" element={<ContractsPage />} />
         <Route path="/admin/audit" element={<AdminOnlyRoute><AuditTrailPage /></AdminOnlyRoute>} />
+        <Route path="/admin/accounts" element={<AdminOnlyRoute><AccountsPage /></AdminOnlyRoute>} />
         <Route path="/admin/settings" element={<AdminOnlyRoute><SettingsPage /></AdminOnlyRoute>} />
         {/* تحسين تحميل الحاويات */}
         <Route path="/containers" element={<ContainerDashboardPage />} />

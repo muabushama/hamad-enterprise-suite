@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { durableSet, restoreDurableBackup } from "@/lib/durableLocalBackup";
 import { ERP_SYNC_API_URL } from "@/lib/cloudEndpoints";
+import { EMPTY_ARRAY_KEYS, isPreservedWipeKey } from "@/lib/systemDataBackup";
 
 const WORKSPACE_ID = import.meta.env.VITE_ERP_WORKSPACE_ID || "eltemna-group";
 const META_KEY = "erp_cloud_sync_meta_v1";
@@ -20,6 +21,10 @@ const EXCLUDED_KEYS = new Set([
   "erp_cloud_sync_last_seen_v1",
   "erp_cloud_sync_outbox_v1",
   "erp_cloudflare_migrated_v1",
+  "erp_system_data_wiped",
+  "erp_demo_data_cleared",
+  "erp_demo_data_enabled",
+  "erp_client_ready_v2",
 ]);
 
 type SyncMeta = Record<string, number>;
@@ -543,7 +548,36 @@ export async function pullCloudData(full = false): Promise<void> {
 }
 
 export async function wipeCloudData(): Promise<void> {
-  console.warn("[cloudSync] cloud wipe blocked — data is protected");
+  await pushEmptyOperationalKeys();
+}
+
+export async function pushEmptyOperationalKeys(): Promise<void> {
+  if (!hasCloudSync()) return;
+  const ts = Date.now();
+  const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
+  for (const key of EMPTY_ARRAY_KEYS) {
+    if (isPreservedWipeKey(key) || !shouldSyncKey(key)) continue;
+    const value = localStorage.getItem(key) ?? "[]";
+    touchMeta(key, ts);
+    pending.push({ key, value, updated_at_ms: ts });
+  }
+  if (!pending.length) return;
+  if (backend === "api" && pending.length > 1) {
+    try {
+      const savedRows = await pushKeysApi(pending);
+      bumpLastSeen(savedRows);
+      return;
+    } catch (error) {
+      console.warn("[cloudSync] empty wipe batch failed", error);
+    }
+  }
+  for (const row of pending) {
+    try {
+      await pushKey(row.key, row.value, row.updated_at_ms);
+    } catch (error) {
+      console.warn("[cloudSync] empty wipe push failed", row.key, error);
+    }
+  }
 }
 
 function subscribeRealtime() {

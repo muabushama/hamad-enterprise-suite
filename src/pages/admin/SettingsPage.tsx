@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -12,16 +13,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import {
   Settings, Building2, Globe, DollarSign, Trash2, Database, Shield,
   Bell, Printer, Mail, Palette, Download, Upload, RefreshCw, AlertTriangle, CheckCircle,
-  UserCog, Edit, Plus, Container,
+  UserCog, Container,
 } from "lucide-react";
 import { ContainerTypesManager } from "@/components/container3d/ContainerTypesManager";
 import { LlmConnectionCard } from "@/components/ai/LlmConnectionCard";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
-import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { useAuth } from "@/hooks/useAuth";
-import { loadHrStaff, saveHrStaff, type HrStaffRecord } from "@/lib/hrStaffStorage";
-import { OWNER_ADMIN_EMAIL } from "@/lib/demoAuth";
 import { loadAccountingGovernance, saveAccountingGovernance } from "@/lib/accountingGovernance";
 import { loadSalesSettings, saveSalesSettings } from "@/lib/salesSettingsStorage";
 import { loadAccounts } from "@/lib/accounts";
@@ -33,7 +31,7 @@ import {
   wipeAllSystemData,
   restoreDefaultSeedData,
 } from "@/lib/systemDataBackup";
-import { getCloudSyncStatus, hasCloudSync, pullCloudData, pushAllLocalData } from "@/lib/cloudSync";
+import { getCloudSyncStatus, hasCloudSync, pullCloudData, pushAllLocalData, pushEmptyOperationalKeys } from "@/lib/cloudSync";
 import { ensureWorldCountriesPersisted } from "@/lib/originCountriesStorage";
 
 const DEMO_DATA_KEY = "erp_demo_data_cleared";
@@ -79,11 +77,7 @@ const modules = [
 
 export default function SettingsPage() {
   const { isAdmin } = useAuth();
-  const [hrStaff, setHrStaff] = useState<HrStaffRecord[]>(() => loadHrStaff());
-  const [hrDialog, setHrDialog] = useState(false);
-  const [hrEdit, setHrEdit] = useState<HrStaffRecord | null>(null);
-  const [hrForm, setHrForm] = useState({ name: "", loginEmail: "", loginPassword: "" });
-  const [hrDelete, setHrDelete] = useState<HrStaffRecord | null>(null);
+  const navigate = useNavigate();
 
   const [companyName, setCompanyName] = useState("أبناء محمد التمنه");
   const [companyNameEn, setCompanyNameEn] = useState("Abnaa Mohamed El-Temna");
@@ -105,8 +99,8 @@ export default function SettingsPage() {
   const [governance, setGovernance] = useState(() => loadAccountingGovernance());
   const [confirmAccountingReset, setConfirmAccountingReset] = useState(false);
   const [confirmSystemWipe, setConfirmSystemWipe] = useState(false);
-  const [wipePassword, setWipePassword] = useState("");
   const [dataWiped, setDataWiped] = useState(() => isSystemDataWiped());
+  const [wiping, setWiping] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState(() => getCloudSyncStatus());
   const importFileRef = useRef<HTMLInputElement>(null);
   const accountingSchema = getAccountingSchemaVersion();
@@ -142,16 +136,18 @@ export default function SettingsPage() {
     }
   };
 
-  const handleSystemWipe = () => {
+  const handleSystemWipe = async () => {
+    setWiping(true);
     try {
-      wipeAllSystemData(wipePassword);
+      wipeAllSystemData();
       setDataWiped(true);
       setConfirmSystemWipe(false);
-      setWipePassword("");
-      toast.success("تم مسح كل بيانات السيستم. شجرة الحسابات فقط هي اللي فضلت. جارٍ إعادة التحميل...");
+      await pushEmptyOperationalKeys();
+      toast.success("تم تفريغ بيانات التشغيل. شجرة الحسابات والـ AI ومعادلات المرتبات موجودة. جارٍ إعادة التحميل...");
       setTimeout(() => window.location.reload(), 1200);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "تعذر مسح البيانات");
+      setWiping(false);
     }
   };
 
@@ -164,11 +160,13 @@ export default function SettingsPage() {
   };
 
   const handleClearDemoData = () => {
-    localStorage.setItem(DEMO_DATA_KEY, "true");
+    wipeAllSystemData();
     setDemoDataCleared(true);
+    setDataWiped(true);
     setConfirmClear(false);
-    toast.success("تم مسح جميع البيانات التجريبية بنجاح. أعد تحميل الصفحة لتطبيق التغييرات.");
-    setTimeout(() => window.location.reload(), 1500);
+    void pushEmptyOperationalKeys();
+    toast.success("تم مسح بيانات التشغيل. شجرة الحسابات والـ AI ومعادلات المرتبات موجودة.");
+    setTimeout(() => window.location.reload(), 1200);
   };
 
   const handleRestoreDefaultData = () => {
@@ -202,78 +200,6 @@ export default function SettingsPage() {
     toast.success("تم حفظ الإعدادات بنجاح");
   };
 
-  const persistHr = (next: HrStaffRecord[]) => {
-    setHrStaff(next);
-    saveHrStaff(next);
-  };
-
-  const openAddHr = () => {
-    setHrEdit(null);
-    setHrForm({ name: "", loginEmail: "", loginPassword: "" });
-    setHrDialog(true);
-  };
-
-  const openEditHr = (row: HrStaffRecord) => {
-    setHrEdit(row);
-    setHrForm({ name: row.name, loginEmail: row.loginEmail, loginPassword: "" });
-    setHrDialog(true);
-  };
-
-  const saveHrAccount = () => {
-    if (!hrForm.name.trim() || !hrForm.loginEmail.trim()) {
-      toast.error("أدخل الاسم والبريد");
-      return;
-    }
-    const emailLower = hrForm.loginEmail.trim().toLowerCase();
-    if (emailLower === OWNER_ADMIN_EMAIL.toLowerCase()) {
-      toast.error("لا يمكن استخدام بريد المدير لحساب HR");
-      return;
-    }
-    const pwd = hrForm.loginPassword.trim();
-    if (!hrEdit && !pwd) {
-      toast.error("أدخل كلمة المرور للحساب الجديد");
-      return;
-    }
-    const dup = hrStaff.some(
-      (x) =>
-        x.loginEmail.trim().toLowerCase() === emailLower &&
-        (!hrEdit || x.id !== hrEdit.id)
-    );
-    if (dup) {
-      toast.error("البريد مستخدم لحساب HR آخر");
-      return;
-    }
-    if (hrEdit) {
-      persistHr(
-        hrStaff.map((x) =>
-          x.id === hrEdit.id
-            ? {
-                ...x,
-                name: hrForm.name.trim(),
-                loginEmail: hrForm.loginEmail.trim(),
-                loginPassword: pwd || x.loginPassword,
-              }
-            : x
-        )
-      );
-      toast.success("تم تحديث حساب HR");
-    } else {
-      const id = `HR-${Date.now()}`;
-      persistHr([
-        {
-          id,
-          name: hrForm.name.trim(),
-          loginEmail: hrForm.loginEmail.trim(),
-          loginPassword: pwd,
-        },
-        ...hrStaff,
-      ]);
-      toast.success("تم إنشاء حساب HR");
-    }
-    setHrDialog(false);
-    setHrEdit(null);
-  };
-
   return (
     <div className="space-y-6">
       <PageHeader title="إعدادات النظام" subtitle="التحكم الكامل في إعدادات النظام والبيانات" />
@@ -299,69 +225,14 @@ export default function SettingsPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
               <UserCog className="h-5 w-5 text-primary" />
-              حسابات موظفي الموارد البشرية
+              حسابات وصلاحيات الموظفين
             </CardTitle>
             <CardDescription>
-              أنشئ بريداً وكلمة مرور لكل موظف HR؛ عند تسجيل الدخول يرى قسم الموارد البشرية فقط
-              (الموظفين، الحضور، الرواتب، الإجازات، الرسائل). التخزين محلي للوضع التجريبي.
+              بوابة الموظف (حضور وإجازات وراتب) وحسابات الموظفين الإداريين مع صلاحيات الوحدات تُدار من صفحة مستقلة.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex justify-end">
-              <Button onClick={openAddHr}>
-                <Plus className="h-4 w-4 ml-2" />
-                إضافة حساب HR
-              </Button>
-            </div>
-            <div className="rounded-lg border border-border overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th className="text-right p-2 font-medium">الاسم</th>
-                    <th className="text-right p-2 font-medium">البريد</th>
-                    <th className="text-right p-2 font-medium w-24">إجراءات</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {hrStaff.length === 0 ? (
-                    <tr>
-                      <td colSpan={3} className="p-4 text-center text-muted-foreground">
-                        لا توجد حسابات. أضف حساباً ليتمكن فريق HR من الدخول.
-                      </td>
-                    </tr>
-                  ) : (
-                    hrStaff.map((row) => (
-                      <tr key={row.id} className="border-t border-border">
-                        <td className="p-2">{row.name}</td>
-                        <td className="p-2 font-mono text-xs" dir="ltr">
-                          {row.loginEmail}
-                        </td>
-                        <td className="p-2">
-                          <div className="flex gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => openEditHr(row)}
-                            >
-                              <Edit className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-destructive"
-                              onClick={() => setHrDelete(row)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+          <CardContent>
+            <Button onClick={() => navigate("/admin/accounts")}>فتح صفحة الحسابات والصلاحيات</Button>
           </CardContent>
         </Card>
       )}
@@ -623,7 +494,7 @@ export default function SettingsPage() {
             النسخ الاحتياطي ومسح بيانات السيستم
           </CardTitle>
           <CardDescription>
-            صدّر أو استورد نسخة احتياطية. البيانات السحابية محمية ولا تُمسح.
+            صدّر أو استورد نسخة احتياطية، أو امسح بيانات التشغيل لتسليم نظام فاضي للعميل.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -666,9 +537,9 @@ export default function SettingsPage() {
               <RefreshCw className="h-4 w-4 ml-2" />
               استعادة البيانات الافتراضية
             </Button>
-            <Button variant="outline" disabled title="البيانات محمية في السحابة ولا يمكن مسحها">
+            <Button variant="destructive" onClick={() => setConfirmSystemWipe(true)}>
               <Trash2 className="h-4 w-4 ml-2" />
-              مسح البيانات معطّل للحماية
+              مسح بيانات السيستم
             </Button>
           </div>
           <input
@@ -680,9 +551,9 @@ export default function SettingsPage() {
           />
           <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
             <AlertTriangle className="h-3 w-3 inline ml-1" />
-            التصدير بيحفظ كل مفاتيح بيانات السيستم في ملف JSON. الاستيراد يستبدل البيانات الحالية.
-            بعد المسح: استخدم «استعادة البيانات الافتراضية» لإرجاع العملاء والموردين والمخازن والبيانات التجريبية.
-            بياناتك المخصصة بعد المسح لا ترجع إلا من نسخة احتياطية سبق تصديرها.
+            المسح يفضي المبيعات والمشتريات والعملاء والمخزون والموظفين والقيود وكشوف المرتبات.
+            يفضل شجرة الحسابات، إعدادات ومعادلات المرتبات، أنواع الحاويات، وربط الـ AI.
+            بعد المسح استخدم «استعادة البيانات الافتراضية» فقط لو عايز ترجع البيانات التجريبية.
           </div>
         </CardContent>
       </Card>
@@ -758,108 +629,23 @@ export default function SettingsPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangle className="h-5 w-5" />
-              مسح نهائي لكل بيانات السيستم
+              مسح بيانات التشغيل
             </DialogTitle>
             <DialogDescription>
-              الإجراء ده هيمسح كل بيانات السيستم المحفوظة نهائياً من هذا المتصفح (مبيعات، مشتريات، عملاء، موردين، مخزون، موظفين، قيود، تقارير...) مع الإبقاء على شجرة الحسابات فقط. قبل المسح يفضل تصدير نسخة احتياطية.
+              هيتفضى العملاء والموردين والفواتير والمخزون والموظفين والحضور وكشوف المرتبات والقيود.
+              هتفضل شجرة الحسابات، معادلات شيت المرتبات، أنواع الحاويات، وإعدادات الـ AI.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>كلمة مرور المسح</Label>
-              <Input
-                type="password"
-                dir="ltr"
-                value={wipePassword}
-                onChange={(e) => setWipePassword(e.target.value)}
-                placeholder="أدخل كلمة المرور"
-                onKeyDown={(e) => e.key === "Enter" && handleSystemWipe()}
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                لن يتم تنفيذ المسح إلا بكلمة المرور الصحيحة.
-              </p>
-            </div>
-          </div>
           <DialogFooter className="gap-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setConfirmSystemWipe(false);
-                setWipePassword("");
-              }}
-            >
+            <Button variant="outline" onClick={() => setConfirmSystemWipe(false)} disabled={wiping}>
               إلغاء
             </Button>
-            <Button variant="destructive" onClick={handleSystemWipe}>
-              مسح نهائي
+            <Button variant="destructive" onClick={() => void handleSystemWipe()} disabled={wiping}>
+              {wiping ? "جارٍ المسح…" : "تأكيد المسح"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <Dialog open={hrDialog} onOpenChange={setHrDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{hrEdit ? "تعديل حساب HR" : "حساب HR جديد"}</DialogTitle>
-            <DialogDescription>
-              {hrEdit
-                ? "اترك كلمة المرور فارغة للإبقاء على الحالية."
-                : "سيستخدم الموظف هذا البريد وكلمة المرور في شاشة تسجيل الدخول."}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>الاسم</Label>
-              <Input
-                value={hrForm.name}
-                onChange={(e) => setHrForm({ ...hrForm, name: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>البريد الإلكتروني للدخول</Label>
-              <Input
-                type="email"
-                dir="ltr"
-                className="font-mono"
-                value={hrForm.loginEmail}
-                onChange={(e) => setHrForm({ ...hrForm, loginEmail: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label>كلمة المرور</Label>
-              <Input
-                type="password"
-                dir="ltr"
-                placeholder={hrEdit ? "فارغ = الإبقاء على القديمة" : ""}
-                value={hrForm.loginPassword}
-                onChange={(e) => setHrForm({ ...hrForm, loginPassword: e.target.value })}
-              />
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setHrDialog(false)}>
-              إلغاء
-            </Button>
-            <Button onClick={saveHrAccount}>حفظ</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <DeleteConfirmDialog
-        open={!!hrDelete}
-        onOpenChange={(o) => {
-          if (!o) setHrDelete(null);
-        }}
-        title="حذف حساب HR"
-        description="هل تريد حذف هذا الحساب؟ لن يتمكن المستخدم من الدخول بعدها."
-        onConfirm={() => {
-          if (hrDelete) {
-            persistHr(hrStaff.filter((x) => x.id !== hrDelete.id));
-            toast.success("تم حذف الحساب");
-            setHrDelete(null);
-          }
-        }}
-      />
 
       {/* Confirm Accounting Reset */}
       <Dialog open={confirmAccountingReset} onOpenChange={setConfirmAccountingReset}>

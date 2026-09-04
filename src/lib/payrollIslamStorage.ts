@@ -59,16 +59,17 @@ function normalizeSettings(p: Partial<IslamPayrollSettings> | null | undefined):
     annualRetention: n(p?.annualRetention) || d.annualRetention,
     applyPerformanceToAnnual: Boolean(p?.applyPerformanceToAnnual),
     delayHoursPerDay: n(p?.delayHoursPerDay) || d.delayHoursPerDay,
+    netSalaryInput: p?.netSalaryInput !== false,
   };
 }
 
 export function loadPayrollIslamSettings(): IslamPayrollSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...dClone() };
+    if (!raw) return { ...dClone(), netSalaryInput: true };
     return normalizeSettings(JSON.parse(raw) as Partial<IslamPayrollSettings>);
   } catch {
-    return { ...dClone() };
+    return { ...dClone(), netSalaryInput: true };
   }
 }
 

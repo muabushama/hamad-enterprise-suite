@@ -31,10 +31,10 @@ function sectionGroups(groups: NavMenuGroup[]): NavMenuGroup[] {
 
 export default function HomeScreenPage() {
   const navigate = useNavigate();
-  const { isEmployeePortal, isHrPortal } = useAuth();
+  const { isEmployeePortal, isHrPortal, isAdmin, permissions } = useAuth();
   const groups = useMemo(
-    () => sectionGroups(getNavMenuGroups({ isEmployeePortal, isHrPortal })),
-    [isEmployeePortal, isHrPortal]
+    () => sectionGroups(getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions })),
+    [isEmployeePortal, isHrPortal, isAdmin, permissions]
   );
   const [openLabels, setOpenLabels] = useState<string[]>([]);
 

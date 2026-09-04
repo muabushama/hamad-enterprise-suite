@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
 
 const KEY = "erp_leaves_v1";
 
@@ -17,7 +18,15 @@ export type LeaveRecord = {
   payType?: "paid" | "unpaid" | "deducted";
   /** مرجع إجازة موسمية من سياسة HR إن وجدت */
   seasonalHolidayId?: string;
+  /** ساعات المغادرة المؤقتة / التأخير / الانصراف المبكر */
+  hours?: number;
+  /** إجازة يوم كامل أو جزء من اليوم */
+  category?: "leave" | "time_off";
 };
+
+export function isArchivedLeaveStatus(status: LeaveRecord["status"]): boolean {
+  return status === "approved" || status === "rejected" || status === "postponed";
+}
 
 const initial: LeaveRecord[] = [
   { id: 1, employeeId: "EMP-001", employeeName: "أحمد محمد علي", type: "سنوية", from: "2026-04-01", to: "2026-04-05", days: 5, status: "pending", reason: "رحلة عائلية", payType: "paid" },
@@ -36,6 +45,8 @@ export function loadLeaves(): LeaveRecord[] {
       reason: typeof l.reason === "string" ? l.reason : "",
       payType:
         l.payType === "unpaid" || l.payType === "deducted" ? l.payType : "paid",
+      hours: typeof l.hours === "number" && l.hours > 0 ? l.hours : undefined,
+      category: l.category === "time_off" || isTimeOffLeaveName(l.type) ? "time_off" : "leave",
     }));
   } catch {
     return isSeedDataDisabled() ? [] : initial;

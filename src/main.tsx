@@ -3,6 +3,7 @@ import App from "./App.tsx";
 import "./index.css";
 import { runAccountingDataMigration } from "@/lib/accountingDataMigration";
 import { initializeCloudSync } from "@/lib/cloudSync";
+import { ensureFreshClientData } from "@/lib/systemDataBackup";
 import { ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { purgeSeedSerials } from "@/lib/serialsStorage";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
@@ -33,6 +34,7 @@ if ("serviceWorker" in navigator) {
 }
 
 function bootLocalData() {
+  ensureFreshClientData();
   runAccountingDataMigration();
   ensureStandardSaleUnits();
   if (localStorage.getItem("erp_serials_seed_purged_v1") !== "1") {

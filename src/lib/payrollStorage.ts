@@ -18,6 +18,7 @@ import {
 } from "@/lib/payrollIslamStorage";
 import { attendanceSummaryForPeriod } from "@/lib/payrollAttendance";
 import { getDemoPayrollRows, isPayrollDemoId, setDemoPayrollRows } from "@/lib/payrollDemoData";
+import { summarizeByEmployee } from "@/lib/performanceAdjustmentsStorage";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 
 const KEY = "erp_payroll_v1";
@@ -120,7 +121,10 @@ export const EMPLOYEE_SI_RATE = 0.11;
 /** أسر الشهداء = الإجمالي × 5 / 10000 */
 export const MARTYRS_WAGE_RATE = 5 / 10_000;
 export const WORK_DAYS_PER_MONTH = 26;
-export const WORK_HOURS_PER_DAY = 8;
+export const WORK_HOURS_PER_DAY = 11;
+export const OT_MONTH_DAYS = 30;
+export const OT_SHIFT_HOURS = 11;
+export const OT_AFTER_HOUR = 12;
 
 function fmt(value: number) {
   return fmtMoney(value);
@@ -209,8 +213,11 @@ export function payrollOvertimeAmount(r: PayrollStoredRow): number {
   if (n(r.overtimePay) > 0) return n(r.overtimePay);
   const hours = n(r.overtimeHours);
   if (hours <= 0) return 0;
-  const settings = settingsForPeriod(r.periodKey || currentPeriodKey());
-  return overtimeFromHours(n(r.baseSalary), hours, settings.workDays, WORK_HOURS_PER_DAY);
+  const emp = loadEmployees(DEFAULT_EMPLOYEES).find((e) => e.id === r.id);
+  const days = emp?.overtimeMonthDays && emp.overtimeMonthDays > 0 ? emp.overtimeMonthDays : OT_MONTH_DAYS;
+  const hoursPerDay =
+    emp?.overtimeShiftHours && emp.overtimeShiftHours > 0 ? emp.overtimeShiftHours : OT_SHIFT_HOURS;
+  return overtimeFromHours(n(r.baseSalary), hours, days, hoursPerDay);
 }
 
 /** حافز نص سنوي = الأساسي × (الكفاءة%) × 0.5 */
@@ -242,12 +249,17 @@ export function islamFromPayrollRow(r: PayrollStoredRow, periodKey?: string) {
     n(r.extraIncentive);
   const extraDailyBonus = payrollOvertimeAmount(r);
   const exemptionMonthly = n(r.monthlyPersonalExemption);
+  const insuredRaw = r.insuredSalary;
+  const insuredSalary =
+    insuredRaw === undefined || insuredRaw === null || String(insuredRaw).trim() === ""
+      ? settings.insuredMin
+      : n(insuredRaw);
   return computeIslamSalary(
     {
       code: r.code,
       name: r.name,
       jobTitle: r.jobTitle,
-      insuredSalary: n(r.insuredSalary) || settings.insuredMin,
+      insuredSalary,
       workerSalary: n(r.baseSalary),
       allowances,
       workIncentive,
@@ -262,7 +274,7 @@ export function islamFromPayrollRow(r: PayrollStoredRow, periodKey?: string) {
       absenceDelayDays: n(r.absenceDelayDays),
       otherPenalty1: n(r.branchPenalty1) + n(r.penalties),
       otherPenalty2: n(r.branchPenalty2) + n(r.latenessDeduction) + n(r.absenceDeduction),
-      insuranceAmount: n(r.insuranceAmount),
+      insuranceAmount: insuredSalary <= 0 ? 0 : n(r.insuranceAmount),
       customAdditions: custom.additions,
       customDeductions: custom.deductions,
       taxExemptAdditions: custom.taxExempt,
@@ -421,15 +433,23 @@ export function savePayroll(rows: PayrollStoredRow[], periodKey?: string) {
 }
 
 export function syncPayrollFromHr(periodKey: string): PayrollStoredRow[] {
+  const perf = new Map(summarizeByEmployee(periodKey).map((s) => [s.employeeId, s]));
   const rows = loadPayroll(periodKey).map((r) => {
     const att = attendanceSummaryForPeriod(r.id, periodKey);
     const debt = debtInstallmentForPeriod(r.id, periodKey);
+    const p = perf.get(r.id);
     return recomputeNet(
       {
         ...r,
         absenceDelayDays: n(r.absenceDelayDays) > 0 ? r.absenceDelayDays : fmt(att.absenceDelayDays),
         actualWorkDays: String(att.actualWorkDays),
+        overtimeHours: n(r.overtimeHours) > 0 ? r.overtimeHours : fmt(att.overtimeHours),
+        latenessDeduction: n(r.latenessDeduction) > 0 ? r.latenessDeduction : fmt(att.timeExcessValue),
         debtRepayment: n(r.debtRepayment) > 0 ? r.debtRepayment : fmt(debt),
+        bonuses: p ? fmt(p.bonuses) : r.bonuses,
+        grants: p ? fmt(p.grants) : r.grants,
+        incentiveFixed: p ? fmt(p.incentives) : r.incentiveFixed,
+        penalties: p ? fmt(p.penalties) : r.penalties,
       },
       periodKey,
     );

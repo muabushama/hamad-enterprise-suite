@@ -1,4 +1,4 @@
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
 
 const KEY = "erp_container_types_v1";
 
@@ -91,14 +91,12 @@ export const DEFAULT_CONTAINER_TYPES: ContainerType[] = [
 export function loadContainerTypes(): ContainerType[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : DEFAULT_CONTAINER_TYPES;
+    if (!raw) return DEFAULT_CONTAINER_TYPES;
     const parsed = JSON.parse(raw) as ContainerType[];
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return isSeedDataDisabled() ? [] : DEFAULT_CONTAINER_TYPES;
-    }
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CONTAINER_TYPES;
     return parsed.map(normalizeContainerType);
   } catch {
-    return isSeedDataDisabled() ? [] : DEFAULT_CONTAINER_TYPES;
+    return DEFAULT_CONTAINER_TYPES;
   }
 }
 

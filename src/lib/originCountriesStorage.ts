@@ -337,11 +337,14 @@ export function loadOriginCountries(_fallback: OriginCountry[] = WORLD_COUNTRIES
   return mergeWithWorld(loadCustomExtras());
 }
 
-/** يثبّت كل الدول في localStorage فوراً */
+/** يثبّت كل الدول في localStorage فوراً — من غير كتابة لو القيمة نفسها */
 export function ensureWorldCountriesPersisted(): OriginCountry[] {
   const all = mergeWithWorld(loadCustomExtras());
-  localStorage.setItem(KEY, JSON.stringify(all));
-  markSystemDataActive();
+  const next = JSON.stringify(all);
+  if (localStorage.getItem(KEY) !== next) {
+    localStorage.setItem(KEY, next);
+    markSystemDataActive();
+  }
   return all;
 }
 

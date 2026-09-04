@@ -14,24 +14,60 @@ export type LeaveTypeDef = {
   defaultUnits?: number;
   notes?: string;
   active: boolean;
+  /** يظهر للموظف في طلب الإجازة — الأنواع المصنفة للإدارة فقط */
+  employeeVisible?: boolean;
 };
 
 export const DEFAULT_LEAVE_TYPES: LeaveTypeDef[] = [
-  { id: "LT-annual", name: "سنوية", kind: "leave", deductsPay: false, defaultUnits: 1, active: true },
-  { id: "LT-sick", name: "مرضية", kind: "leave", deductsPay: false, defaultUnits: 1, active: true },
-  { id: "LT-unpaid", name: "بدون راتب", kind: "leave", deductsPay: true, defaultUnits: 1, active: true },
-  { id: "LT-early", name: "انصراف مبكر", kind: "early_leave", deductsPay: true, defaultUnits: 1, active: true },
-  { id: "LT-late", name: "تأخير", kind: "lateness", deductsPay: true, defaultUnits: 1, active: true },
+  { id: "LT-leave", name: "إجازة", kind: "leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: true },
+  { id: "LT-annual", name: "سنوية", kind: "leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-sick", name: "مرضية", kind: "leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-unpaid", name: "بدون راتب", kind: "leave", deductsPay: true, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-work", name: "عمل", kind: "leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-temp", name: "مغادرة مؤقتة", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: true },
+  { id: "LT-early", name: "انصراف مبكر", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-mid", name: "انصراف منتصف اليوم", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-late", name: "تأخير", kind: "lateness", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
 ];
+
+const TIME_OFF_NAMES = new Set([
+  "مغادرة مؤقتة",
+  "انصراف مبكر",
+  "انصراف منتصف اليوم",
+  "تأخير",
+]);
+
+export function isTimeOffLeaveName(name?: string): boolean {
+  return TIME_OFF_NAMES.has((name || "").trim());
+}
+
+export function isTimeOffLeaveType(t: LeaveTypeDef): boolean {
+  return t.kind === "early_leave" || t.kind === "lateness" || isTimeOffLeaveName(t.name);
+}
+
+function withEmployeeVisible(t: LeaveTypeDef): LeaveTypeDef {
+  if (typeof t.employeeVisible === "boolean") return t;
+  return { ...t, employeeVisible: t.name === "إجازة" || t.name === "مغادرة مؤقتة" };
+}
+
+function mergeCoreTypes(rows: LeaveTypeDef[]): LeaveTypeDef[] {
+  const byId = new Set(rows.map((r) => r.id));
+  const byName = new Set(rows.map((r) => r.name));
+  const extra = DEFAULT_LEAVE_TYPES.filter((d) => !byId.has(d.id) && !byName.has(d.name));
+  return [...rows, ...extra].map(withEmployeeVisible);
+}
 
 export function loadLeaveTypes(fallback: LeaveTypeDef[] = DEFAULT_LEAVE_TYPES): LeaveTypeDef[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : fallback;
+    if (!raw) return isSeedDataDisabled() ? mergeCoreTypes([]) : fallback.map(withEmployeeVisible);
     const p = JSON.parse(raw) as LeaveTypeDef[];
-    return Array.isArray(p) && p.length ? p : isSeedDataDisabled() ? [] : fallback;
+    if (!Array.isArray(p) || !p.length) {
+      return isSeedDataDisabled() ? mergeCoreTypes([]) : fallback.map(withEmployeeVisible);
+    }
+    return mergeCoreTypes(p);
   } catch {
-    return isSeedDataDisabled() ? [] : fallback;
+    return isSeedDataDisabled() ? mergeCoreTypes([]) : fallback.map(withEmployeeVisible);
   }
 }
 
@@ -52,5 +88,11 @@ export function nextLeaveTypeId(rows: LeaveTypeDef[]): string {
 export function leaveTypeNames(kind?: LeaveTypeKind): string[] {
   return loadLeaveTypes()
     .filter((t) => t.active && (!kind || t.kind === kind))
+    .map((t) => t.name);
+}
+
+export function employeeLeaveTypeNames(): string[] {
+  return loadLeaveTypes()
+    .filter((t) => t.active && t.employeeVisible)
     .map((t) => t.name);
 }

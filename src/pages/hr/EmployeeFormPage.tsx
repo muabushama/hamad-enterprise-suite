@@ -28,6 +28,8 @@ import {
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
 import { loadWarehouses } from "@/lib/warehouses";
+import { loadHrStaff } from "@/lib/hrStaffStorage";
+import { useAuth } from "@/hooks/useAuth";
 
 function fmId() {
   return `fm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -61,6 +63,9 @@ type FormState = {
   primaryWorkLocationId: string;
   defaultAttendanceLocationId: string;
   assignedWarehouseId: string;
+  overtimeMonthDays: string;
+  overtimeShiftHours: string;
+  overtimeAfterHour: string;
   // بيانات الدخول والتواصل والبنك
   title: string;
   shortName: string;
@@ -140,7 +145,7 @@ function newFormDefaults(): FormState {
     salaryCode: "",
     loginEmail: "",
     loginPassword: "",
-    annualLeaveDays: "21",
+    annualLeaveDays: "15",
     contractEndDate: "",
     joinDate: new Date().toISOString().split("T")[0],
     maritalStatus: "",
@@ -150,6 +155,9 @@ function newFormDefaults(): FormState {
     primaryWorkLocationId: "",
     defaultAttendanceLocationId: "",
     assignedWarehouseId: "",
+    overtimeMonthDays: "30",
+    overtimeShiftHours: "11",
+    overtimeAfterHour: "12",
     gender: "",
     customFields: emptyCustomSlots(5),
     ...EXTRA_TEXT_DEFAULTS,
@@ -158,6 +166,7 @@ function newFormDefaults(): FormState {
 
 export default function EmployeeFormPage() {
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const isNew = !!useMatch({ path: "/hr/employees/new", end: true });
   const editMatch = useMatch({ path: "/hr/employees/:employeeId/edit", end: true });
   const editId = editMatch?.params.employeeId;
@@ -209,7 +218,7 @@ export default function EmployeeFormPage() {
       salaryCode: row.salaryCode ?? "",
       loginEmail: row.loginEmail ?? "",
       loginPassword: "",
-      annualLeaveDays: String(row.annualLeaveDays ?? 21),
+      annualLeaveDays: String(row.annualLeaveDays ?? 15),
       contractEndDate: row.contractEndDate ?? "",
       joinDate: row.joinDate ?? "",
       maritalStatus: row.maritalStatus ?? "",
@@ -223,6 +232,9 @@ export default function EmployeeFormPage() {
       primaryWorkLocationId: row.primaryWorkLocationId ?? "",
       defaultAttendanceLocationId: row.defaultAttendanceLocationId ?? "",
       assignedWarehouseId: row.assignedWarehouseId ?? "",
+      overtimeMonthDays: String(row.overtimeMonthDays ?? 30),
+      overtimeShiftHours: String(row.overtimeShiftHours ?? 11),
+      overtimeAfterHour: String(row.overtimeAfterHour ?? 12),
       gender: row.gender ?? "",
       customFields: paddedCustom,
       title: row.title ?? "",
@@ -370,11 +382,19 @@ export default function EmployeeFormPage() {
 
   const handleSave = () => {
     if (!form.name.trim()) {
-      toast.error("يرجى ملء الاسم");
+      toast.error("الاسم مطلوب للحفظ السريع");
       return;
     }
     if (!form.departmentId) {
-      toast.error("اختر القسم من القائمة");
+      toast.error("القسم مطلوب للحفظ السريع");
+      return;
+    }
+    if (!form.position.trim()) {
+      toast.error("الوظيفة مطلوبة للحفظ السريع");
+      return;
+    }
+    if (!form.phone.trim()) {
+      toast.error("رقم التليفون مطلوب للحفظ السريع");
       return;
     }
     const salaryFormatted = Number(form.salary).toLocaleString("ar-EG");
@@ -387,6 +407,14 @@ export default function EmployeeFormPage() {
     ) {
       toast.error("لا يمكن استخدام بريد المدير العام لحساب موظف");
       return;
+    }
+    const emailLower = loginEmail?.toLowerCase();
+    if (emailLower) {
+      const staffHit = loadHrStaff().some((x) => x.loginEmail.trim().toLowerCase() === emailLower);
+      if (staffHit) {
+        toast.error("البريد مستخدم لحساب إداري. استخدم بريداً آخر أو أدر الحساب من صفحة الصلاحيات");
+        return;
+      }
     }
     const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
     const deptLabel = getDepartmentPath(nodes, form.departmentId);
@@ -410,6 +438,15 @@ export default function EmployeeFormPage() {
       }));
 
     const list = loadEmployees(DEFAULT_EMPLOYEES);
+    if (emailLower) {
+      const empHit = list.some(
+        (x) => x.loginEmail?.trim().toLowerCase() === emailLower && x.id !== editId
+      );
+      if (empHit) {
+        toast.error("البريد مستخدم لموظف آخر");
+        return;
+      }
+    }
 
     if (isNew) {
       const row: StoredEmployee = {
@@ -434,6 +471,9 @@ export default function EmployeeFormPage() {
         primaryWorkLocationId: form.primaryWorkLocationId || undefined,
         defaultAttendanceLocationId: form.defaultAttendanceLocationId || undefined,
         assignedWarehouseId: form.assignedWarehouseId || undefined,
+        overtimeMonthDays: Number(form.overtimeMonthDays) || 30,
+        overtimeShiftHours: Number(form.overtimeShiftHours) || 11,
+        overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
       saveEmployees([row, ...list]);
@@ -462,6 +502,9 @@ export default function EmployeeFormPage() {
         primaryWorkLocationId: form.primaryWorkLocationId || undefined,
         defaultAttendanceLocationId: form.defaultAttendanceLocationId || undefined,
         assignedWarehouseId: form.assignedWarehouseId || undefined,
+        overtimeMonthDays: Number(form.overtimeMonthDays) || 30,
+        overtimeShiftHours: Number(form.overtimeShiftHours) || 11,
+        overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
       saveEmployees(list.map((e) => (e.id === editId ? row : e)));
@@ -521,13 +564,13 @@ export default function EmployeeFormPage() {
           {isNew ? "إضافة موظف جديد" : "تعديل بيانات الموظف"}
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          نموذج بصفحة كاملة؛ يُحفظ في المتصفح مع بقية بيانات الموارد البشرية.
+          حفظ سريع: الاسم + القسم + الوظيفة + التليفون فقط. باقي البيانات اختيارية وتُستكمل لاحقاً.
         </p>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">بيانات العامل — الدخول والبنك</CardTitle>
+          <CardTitle className="text-lg">بيانات العامل — التواصل والبنك</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-3">
@@ -548,10 +591,10 @@ export default function EmployeeFormPage() {
             </div>
             {txt("shortName", "الاسم المختصر")}
             <div className="sm:col-span-3">
-              <Label className="text-xs">اسم الموظف</Label>
+              <Label className="text-xs">اسم الموظف *</Label>
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
-            {txt("phone", "رقم التليفون 1")}
+            {txt("phone", "رقم التليفون 1 *")}
             {txt("phone2", "رقم التليفون 2")}
             {txt("phone3", "رقم التليفون 3")}
             {txt("email1", "البريد الإلكتروني 1", { type: "email", dir: "ltr" })}
@@ -565,7 +608,7 @@ export default function EmployeeFormPage() {
             {txt("bankSwift", "الرمز التعريفي للبنك", { dir: "ltr" })}
             {txt("bankBranch", "الفرع")}
             <div>
-              <Label className="text-xs">القسم (محاسب - عامل…)</Label>
+              <Label className="text-xs">القسم *</Label>
               <Select value={form.departmentId} onValueChange={(id) => setDepartmentById(id)}>
                 <SelectTrigger><SelectValue placeholder="اختر القسم" /></SelectTrigger>
                 <SelectContent className="max-h-72">
@@ -579,7 +622,7 @@ export default function EmployeeFormPage() {
               </p>
             </div>
             <div>
-              <Label className="text-xs">المسمى الوظيفي</Label>
+              <Label className="text-xs">المسمى الوظيفي *</Label>
               <Input value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} />
             </div>
             <div>
@@ -595,20 +638,13 @@ export default function EmployeeFormPage() {
               </Select>
             </div>
             <div>
-              <Label className="text-xs">البريد الإلكتروني للموظف (دخول)</Label>
-              <Input type="email" dir="ltr" className="font-mono" value={form.loginEmail} onChange={(e) => setForm({ ...form, loginEmail: e.target.value })} />
-            </div>
-            <div>
-              <Label className="text-xs">كلمة المرور</Label>
-              <Input type="password" dir="ltr" placeholder={isNew ? "" : "اتركها فارغة للإبقاء"} value={form.loginPassword} onChange={(e) => setForm({ ...form, loginPassword: e.target.value })} />
-            </div>
-            <div>
-              <Label className="text-xs">الراتب الأساسي (ج.م)</Label>
+              <Label className="text-xs">الراتب الصافي في اليد (ج.م)</Label>
               <Input type="number" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} />
             </div>
             <div>
-              <Label className="text-xs">أيام الإجازة السنوية</Label>
+              <Label className="text-xs">رصيد الإجازات عند الإضافة (يوم) — الافتراضي 15</Label>
               <Input type="number" min={0} value={form.annualLeaveDays} onChange={(e) => setForm({ ...form, annualLeaveDays: e.target.value })} />
+              <p className="text-[11px] text-muted-foreground mt-1">يُدخل يدوياً لكل موظف. يُضاف يوم وربع عن كل شهر خدمة.</p>
             </div>
             <div>
               <Label className="text-xs">تاريخ انتهاء العقد</Label>
@@ -633,6 +669,18 @@ export default function EmployeeFormPage() {
                   {workLocs.map((l) => <SelectItem key={`d-${l.id}`} value={l.id}>{l.name}</SelectItem>)}
                 </SelectContent>
               </Select>
+            </div>
+            <div>
+              <Label className="text-xs">أيام الشهر لحساب الإضافي</Label>
+              <Input type="number" min={1} value={form.overtimeMonthDays} onChange={(e) => setForm({ ...form, overtimeMonthDays: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">ساعات الوردية (الإضافي)</Label>
+              <Input type="number" min={1} value={form.overtimeShiftHours} onChange={(e) => setForm({ ...form, overtimeShiftHours: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">الإضافي يبدأ بعد الساعة</Label>
+              <Input type="number" min={1} value={form.overtimeAfterHour} onChange={(e) => setForm({ ...form, overtimeAfterHour: e.target.value })} />
             </div>
             <div>
               <Label className="text-xs">المخزن المعيّن</Label>
@@ -681,6 +729,52 @@ export default function EmployeeFormPage() {
             {txt("guardianName", "اسم الوصي")}
             {txt("guardianIdProof", "إثبات شخصية الوصي", { dir: "ltr" })}
             {txt("guardianPhone", "رقم تليفون الوصي")}
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="border-primary/20">
+        <CardHeader>
+          <CardTitle className="text-lg">حساب الدخول — بوابة الموظف</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            إذا عيّنت بريداً وكلمة مرور، يدخل الموظف من شاشة النظام ويرى حضوره وإجازاته وراتبه ومهامه فقط.
+            {isAdmin ? (
+              <>
+                {" "}
+                صلاحيات الوحدات الإدارية تُحدد من{" "}
+                <Link className="text-primary underline" to="/admin/accounts">
+                  حسابات وصلاحيات الموظفين
+                </Link>
+                .
+              </>
+            ) : (
+              " صلاحيات الوحدات الإدارية يحددها المدير العام من صفحة الحسابات."
+            )}
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label className="text-xs">بريد الدخول</Label>
+              <Input
+                type="email"
+                dir="ltr"
+                className="font-mono"
+                value={form.loginEmail}
+                onChange={(e) => setForm({ ...form, loginEmail: e.target.value })}
+                placeholder="emp.name@company.com"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">كلمة المرور</Label>
+              <Input
+                type="password"
+                dir="ltr"
+                placeholder={isNew ? "" : "اتركها فارغة للإبقاء"}
+                value={form.loginPassword}
+                onChange={(e) => setForm({ ...form, loginPassword: e.target.value })}
+              />
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -737,10 +831,9 @@ export default function EmployeeFormPage() {
 
           <div className="grid gap-4 sm:grid-cols-3">
             {txt("spouseName", "اسم الزوج أو الزوجة")}
-            {txt("nationalId", "الرقم القومي", { dir: "ltr" })}
+            {txt("nationalId", "الرقم القومي للموظف", { dir: "ltr" })}
             {txt("childrenCount", "عدد الأبناء", { type: "number" })}
             {txt("childrenNames", "أسماء الأبناء")}
-            {txt("familyNationalIds", "الرقم القومي (للأسرة)", { dir: "ltr" })}
             {txt("emergencyName", "اسم شخص للطوارئ")}
             {txt("emergencyPhone", "رقم شخص للطوارئ")}
           </div>

@@ -16,6 +16,8 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { loadCustomers } from "@/lib/customersStorage";
 import { loadSuppliers } from "@/lib/suppliersStorage";
+import { listSalesParties, listPurchaseParties } from "@/lib/partyOptions";
+import { applyInvoicePayment, outstandingInvoicesForParty } from "@/lib/invoiceOutstanding";
 import { createCustomerReceiptJournal, createSupplierPaymentJournal } from "@/lib/journalEntries";
 
 const initialChecks = [
@@ -34,7 +36,8 @@ export default function ChecksPage() {
   const [checks, setChecks] = usePersistentRows("erp_checks_v1", initialChecks);
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" });
+  const [form, setForm] = useState({ type: "receivable", customer: "", bank: "", bankAccount: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "", invoiceId: "", collectionChannel: "bank" });
+  const [collectAmount, setCollectAmount] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<any>(null);
 
@@ -43,6 +46,7 @@ export default function ChecksPage() {
     { key: "type", label: "النوع", render: (v: string) => <Badge variant={v === "receivable" ? "default" : "secondary"}>{v === "receivable" ? "تحصيل" : "دفع"}</Badge> },
     { key: "customer", label: "الجهة" },
     { key: "bank", label: "البنك" },
+    { key: "invoiceId", label: "الفاتورة", render: (v: string) => v || "—" },
     { key: "checkNo", label: "رقم الشيك" },
     { key: "amount", label: "المبلغ", render: (v: number) => `${v.toLocaleString()} ج.م` },
     { key: "dueDate", label: "تاريخ الاستحقاق" },
@@ -57,52 +61,63 @@ export default function ChecksPage() {
 
   const handleSave = () => {
     if (!form.customer || !form.checkNo) { toast.error("أدخل البيانات المطلوبة"); return; }
-    setChecks([{ id: `CHK-${String(checks.length + 1).padStart(3, "0")}`, ...form, amount: Number(form.amount) || 0 }, ...checks]);
+    setChecks([{ id: `CHK-${String(checks.length + 1).padStart(3, "0")}`, ...form, amount: Number(form.amount) || 0, collectedAmount: 0 }, ...checks]);
     setOpen(false);
     toast.success("تم إضافة الشيك");
   };
 
-  const collectCheck = (row: typeof checks[0]) => {
-    if (row.status === "collected" || row.status === "cashed") {
+  const collectCheck = (row: typeof checks[0], raw?: string) => {
+    const remain = Math.max(0, Number(row.amount) - Number((row as { collectedAmount?: number }).collectedAmount || 0));
+    if (remain <= 0 || row.status === "collected" || row.status === "cashed") {
       toast.info("الشيك محصّل بالفعل");
       return;
     }
+    const amount = Math.min(remain, Number(raw || remain) || remain);
+    if (amount <= 0) {
+      toast.error("أدخل مبلغ التحصيل");
+      return;
+    }
+    const payTo = (row as { collectionChannel?: string }).collectionChannel === "office" ? "cash" : "bank";
     if (row.type === "receivable") {
-      const customer = loadCustomers().find((c) => c.name === row.customer);
+      const customer = loadCustomers().find((c) => c.name === row.customer) || listSalesParties().find((p) => p.name === row.customer);
       try {
         createCustomerReceiptJournal({
           customer: { id: customer?.id, name: row.customer },
-          amount: row.amount,
-          payTo: "bank",
-          reference: `CHK-${row.id}`,
+          amount,
+          payTo,
+          reference: `CHK-${row.id}-${Date.now()}`,
           date: new Date().toISOString().split("T")[0],
+          statement: row.bank ? `${row.bank} ${(row as { bankAccount?: string }).bankAccount || ""}` : undefined,
         });
       } catch (err) {
         toast.error((err as Error).message);
         return;
       }
-      setChecks((prev) =>
-        prev.map((c) => (c.id === row.id ? { ...c, status: "collected" } : c))
-      );
-      toast.success("تم تحصيل الشيك وتسجيله في حساب العميل");
+      if ((row as { invoiceId?: string }).invoiceId) applyInvoicePayment("sales", (row as { invoiceId?: string }).invoiceId!, amount);
     } else {
-      const supplier = loadSuppliers().find((s) => s.name === row.customer || s.id === row.customer);
+      const supplier = loadSuppliers().find((s) => s.name === row.customer || s.id === row.customer) || listPurchaseParties().find((p) => p.name === row.customer);
       try {
         createSupplierPaymentJournal({
           supplier: { id: supplier?.id, name: row.customer },
-          amount: row.amount,
-          payFrom: "bank",
-          reference: `CHK-${row.id}`,
+          amount,
+          payFrom: payTo,
+          reference: `CHK-${row.id}-${Date.now()}`,
+          statement: row.bank ? `${row.bank} ${(row as { bankAccount?: string }).bankAccount || ""}` : undefined,
         });
       } catch (err) {
         toast.error((err as Error).message);
         return;
       }
-      setChecks((prev) =>
-        prev.map((c) => (c.id === row.id ? { ...c, status: "cashed" } : c))
-      );
-      toast.success("تم صرف الشيك وتسجيله في حساب المورد");
+      if ((row as { invoiceId?: string }).invoiceId) applyInvoicePayment("purchase", (row as { invoiceId?: string }).invoiceId!, amount);
     }
+    const collectedAmount = Number((row as { collectedAmount?: number }).collectedAmount || 0) + amount;
+    const done = collectedAmount + 0.001 >= Number(row.amount);
+    const status = done ? (row.type === "receivable" ? "collected" : "cashed") : "deposited";
+    const next = { ...row, collectedAmount, status };
+    setChecks((prev) => prev.map((c) => (c.id === row.id ? next : c)));
+    setViewItem(next);
+    setCollectAmount("");
+    toast.success(done ? "تم تحصيل/صرف الشيك بالكامل" : `تحصيل جزئي ${amount.toLocaleString("ar-EG")} ج.م`);
   };
 
   const receivable = checks.filter(c => c.type === "receivable");
@@ -110,7 +125,7 @@ export default function ChecksPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة الشيكات" subtitle="شيكات التحصيل والدفع" actionLabel="شيك جديد" onAction={() => { setForm({ type: "receivable", customer: "", bank: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "" }); setOpen(true); }} onPrint={() => printTable({ title: "إدارة الشيكات", columns, data: checks })} />
+      <PageHeader title="إدارة الشيكات" subtitle="تحصيل كلي أو جزئي — مكتب أو بنك — مع ربط جزء من الفاتورة" actionLabel="شيك جديد" onAction={() => { setForm({ type: "receivable", customer: "", bank: "", bankAccount: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "", invoiceId: "", collectionChannel: "bank" }); setOpen(true); }} onPrint={() => printTable({ title: "إدارة الشيكات", columns, data: checks })} />
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
         <StatCard title="شيكات تحصيل" value={`${receivable.filter(c => c.status === "pending").reduce((s, c) => s + c.amount, 0).toLocaleString()} ج.م`} icon={DollarSign} iconColor="bg-success/10 text-success" />
         <StatCard title="شيكات دفع" value={`${payable.filter(c => c.status === "pending").reduce((s, c) => s + c.amount, 0).toLocaleString()} ج.م`} icon={FileText} iconColor="bg-destructive/10 text-destructive" />
@@ -139,10 +154,11 @@ export default function ChecksPage() {
             </div>
           )}
           {viewItem && !["collected", "cashed", "bounced", "cancelled"].includes(viewItem.status) && (
-            <DialogFooter>
-              <Button onClick={() => collectCheck(viewItem)}>
+            <DialogFooter className="flex-col sm:flex-row gap-2">
+              <Input type="number" value={collectAmount} onChange={(e) => setCollectAmount(e.target.value)} placeholder={`المتبقي ${Math.max(0, Number(viewItem.amount) - Number(viewItem.collectedAmount || 0))}`} />
+              <Button onClick={() => collectCheck(viewItem, collectAmount)}>
                 <Wallet className="h-4 w-4 ml-1" />
-                {viewItem.type === "receivable" ? "تحصيل الشيك" : "صرف الشيك"}
+                {viewItem.type === "receivable" ? "تحصيل" : "صرف"} كلي/جزئي
               </Button>
             </DialogFooter>
           )}
@@ -154,8 +170,33 @@ export default function ChecksPage() {
           <DialogHeader><DialogTitle>إضافة شيك</DialogTitle></DialogHeader>
           <div className="grid grid-cols-2 gap-4 py-4">
             <div><Label>النوع</Label><Select value={form.type} onValueChange={v => setForm({...form, type: v})}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="receivable">تحصيل</SelectItem><SelectItem value="payable">دفع</SelectItem></SelectContent></Select></div>
-            <div><Label>الجهة</Label><Input value={form.customer} onChange={e => setForm({...form, customer: e.target.value})} /></div>
+            <div><Label>الجهة</Label><Input value={form.customer} onChange={e => setForm({...form, customer: e.target.value, invoiceId: ""})} placeholder="اكتب الاسم فتظهر الفواتير" /></div>
             <div><Label>البنك</Label><Input value={form.bank} onChange={e => setForm({...form, bank: e.target.value})} /></div>
+            <div><Label>رقم الحساب</Label><Input value={form.bankAccount} onChange={e => setForm({...form, bankAccount: e.target.value})} /></div>
+            <div>
+              <Label>قناة التحصيل</Label>
+              <Select value={form.collectionChannel} onValueChange={v => setForm({...form, collectionChannel: v})}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="bank">إرسال للبنك</SelectItem>
+                  <SelectItem value="office">تحصيل بالمكتب</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {form.customer ? (
+              <div className="col-span-2">
+                <Label>فاتورة مستحقة (جزء من القيمة)</Label>
+                <Select value={form.invoiceId || "none"} onValueChange={v => setForm({...form, invoiceId: v === "none" ? "" : v})}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">بدون</SelectItem>
+                    {outstandingInvoicesForParty(form.type === "payable" ? "purchase" : "sales", "", form.customer).map((i) => (
+                      <SelectItem key={i.id} value={i.id}>{i.id} · متبقي {i.remaining.toLocaleString("ar-EG")}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             <div><Label>رقم الشيك</Label><Input value={form.checkNo} onChange={e => setForm({...form, checkNo: e.target.value})} /></div>
             <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={e => setForm({...form, amount: e.target.value})} /></div>
             <div><Label>تاريخ الاستحقاق</Label><Input type="date" value={form.dueDate} onChange={e => setForm({...form, dueDate: e.target.value})} /></div>

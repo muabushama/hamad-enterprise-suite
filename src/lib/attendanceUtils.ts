@@ -10,35 +10,130 @@ export function parseTimeToMinutes(t: string): number | null {
 }
 
 const GRACE_MIN = 5;
-const STD_START = 8 * 60;
 const BREAK_AFTER_MIN = 360;
 const BREAK_MIN = 60;
-const EXPECTED_NET = 8 * 60;
+
+export const DEFAULT_SHIFT_START = "08:00";
+export const DEFAULT_SHIFT_END = "19:00";
+export const DEFAULT_SHIFT_HOURS = 11;
+export const DEFAULT_OT_AFTER_HOUR = 12;
+
+export type ShiftTimes = {
+  startTime?: string;
+  endTime?: string;
+  startTime2?: string;
+  endTime2?: string;
+};
+
+function endMinutes(endTime: string, startMin: number): number {
+  const end = parseTimeToMinutes(endTime);
+  if (end == null) return startMin + DEFAULT_SHIFT_HOURS * 60;
+  return end <= startMin ? end + 24 * 60 : end;
+}
+
+export function shiftDurationMinutes(shift?: ShiftTimes | null): number {
+  const start = parseTimeToMinutes(shift?.startTime || DEFAULT_SHIFT_START) ?? 8 * 60;
+  const end = endMinutes(shift?.endTime || DEFAULT_SHIFT_END, start);
+  let total = Math.max(0, end - start);
+  if (shift?.startTime2 && shift?.endTime2) {
+    const s2 = parseTimeToMinutes(shift.startTime2) ?? 0;
+    total += Math.max(0, endMinutes(shift.endTime2, s2) - s2);
+  }
+  return total || DEFAULT_SHIFT_HOURS * 60;
+}
+
+export function shiftHours(shift?: ShiftTimes | null): number {
+  return shiftDurationMinutes(shift) / 60;
+}
 
 /** صافي دقائق العمل ليوم واحد */
 export function netWorkMinutes(checkIn: string, checkOut: string): number {
   const a = parseTimeToMinutes(checkIn);
   const b = parseTimeToMinutes(checkOut);
-  if (a == null || b == null || b <= a) return 0;
-  let gross = b - a;
+  if (a == null || b == null) return 0;
+  let out = b;
+  if (out <= a) out += 24 * 60;
+  let gross = out - a;
   if (gross > BREAK_AFTER_MIN) gross -= BREAK_MIN;
   return Math.max(0, gross);
 }
 
-export function delayMinutes(checkIn: string): number {
+export function delayMinutes(checkIn: string, shiftStart = DEFAULT_SHIFT_START): number {
   const a = parseTimeToMinutes(checkIn);
+  const start = parseTimeToMinutes(shiftStart) ?? 8 * 60;
   if (a == null) return 0;
-  const limit = STD_START + GRACE_MIN;
-  return Math.max(0, a - limit);
+  return Math.max(0, a - (start + GRACE_MIN));
 }
 
-export function overtimeMinutes(checkIn: string, checkOut: string): number {
+export function earlyLeaveMinutes(checkOut: string, shiftEnd = DEFAULT_SHIFT_END, shiftStart = DEFAULT_SHIFT_START): number {
+  const b = parseTimeToMinutes(checkOut);
+  if (b == null) return 0;
+  const start = parseTimeToMinutes(shiftStart) ?? 8 * 60;
+  const end = endMinutes(shiftEnd, start);
+  let out = b;
+  if (out < start - 6 * 60) out += 24 * 60;
+  return Math.max(0, end - out);
+}
+
+/** الإضافي يبدأ بعد الساعة الـ 12 من الحضور */
+export function overtimeMinutes(
+  checkIn: string,
+  checkOut: string,
+  afterHour = DEFAULT_OT_AFTER_HOUR,
+): number {
   const net = netWorkMinutes(checkIn, checkOut);
-  return Math.max(0, net - EXPECTED_NET);
+  return Math.max(0, net - Math.max(1, afterHour) * 60);
+}
+
+export function shiftPortion(netMin: number, shiftHrs = DEFAULT_SHIFT_HOURS): number {
+  const denom = Math.max(0.5, shiftHrs) * 60;
+  return Math.min(2, netMin / denom);
 }
 
 export function formatDurationMinutes(total: number): string {
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return `${h}س ${m}د`;
+  const sign = total < 0 ? "-" : "";
+  const abs = Math.abs(Math.round(total));
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  return `${sign}${h}س ${m}د`;
+}
+
+export function formatHoursDecimal(hours: number, digits = 2): string {
+  return `${hours.toLocaleString("ar-EG", { maximumFractionDigits: digits })} س`;
+}
+
+export type DayTimeMetrics = {
+  netMin: number;
+  delayMin: number;
+  earlyMin: number;
+  otMin: number;
+  combinedShortMin: number;
+  hours: number;
+  portion: number;
+};
+
+export function dayTimeMetrics(
+  checkIn: string,
+  checkOut: string,
+  shift?: ShiftTimes | null,
+  otAfterHour = DEFAULT_OT_AFTER_HOUR,
+): DayTimeMetrics {
+  const netMin = netWorkMinutes(checkIn, checkOut);
+  const delayMin = delayMinutes(checkIn, shift?.startTime || DEFAULT_SHIFT_START);
+  const earlyMin = earlyLeaveMinutes(
+    checkOut,
+    shift?.endTime || DEFAULT_SHIFT_END,
+    shift?.startTime || DEFAULT_SHIFT_START,
+  );
+  const otMin = overtimeMinutes(checkIn, checkOut, otAfterHour);
+  const hrs = shiftHours(shift);
+  return {
+    netMin,
+    delayMin,
+    earlyMin,
+    otMin,
+    combinedShortMin: delayMin + earlyMin,
+    hours: netMin / 60,
+    portion: shiftPortion(netMin, hrs),
+  };
 }

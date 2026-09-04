@@ -12,6 +12,7 @@ import {
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { receiveStock } from "@/lib/stockMovementsStorage";
+import { loadPurchaseInvoiceRows, savePurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
 
 type Draft = {
   id: string;
@@ -56,50 +57,81 @@ export default function OpeningStockPage() {
   };
 
   const apply = () => {
+    const batch = rows.filter((d) => (Number(d.openingQty) || 0) > 0 && d.sku);
+    if (!batch.length) {
+      toast.error("أدخل كمية لصنف واحد على الأقل في هذه الدفعة");
+      return;
+    }
+    const day = batch[0].openingDate || new Date().toISOString().split("T")[0];
+    const existing = loadPurchaseInvoiceRows();
+    const seq = existing.filter((r) => r.id.startsWith(`OPEN-${day}`)).length + 1;
+    const invoiceId = `OPEN-${day}-${seq}`;
+    const items = batch.map((d) => ({
+      sku: d.sku,
+      productId: d.id,
+      name: d.name,
+      qty: Number(d.openingQty) || 0,
+      unitPrice: Number(d.openingUnitCost) || 0,
+    }));
+    const subtotalEGP = items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+    savePurchaseInvoiceRows([
+      {
+        id: invoiceId,
+        supplier: "بضاعة أول المدة",
+        currency: "EGP",
+        amountForeign: String(subtotalEGP),
+        subtotalEGP,
+        tax: 0,
+        amountEGP: subtotalEGP.toLocaleString("en-US"),
+        date: day,
+        shippingType: "opening",
+        status: "paid",
+        paidAmount: subtotalEGP,
+        confirmed: true,
+        statement: "فاتورة بضاعة أول المدة — تسجيل مرحلي",
+        items,
+        invoiceKind: "local",
+      },
+      ...existing,
+    ]);
     const catalog = loadCatalog(DEFAULT_CATALOG);
-    const byId = new Map(catalog.map((p) => [p.id, p]));
-    let moved = 0;
     const next = catalog.map((p) => {
-      const d = rows.find((r) => r.id === p.id);
+      const d = batch.find((r) => r.id === p.id);
       if (!d) return p;
       const qty = Number(d.openingQty) || 0;
       const cost = Number(d.openingUnitCost) || 0;
-      const updated: CatalogProduct = {
+      return {
         ...p,
-        openingQty: qty || undefined,
-        openingUnitCost: cost || undefined,
-        openingDate: d.openingDate || undefined,
-        openingNote: d.openingNote || undefined,
-        pendingPlacement: qty > 0 ? true : p.pendingPlacement,
+        openingQty: (p.openingQty || 0) + qty,
+        openingUnitCost: cost || p.openingUnitCost,
+        openingDate: d.openingDate || p.openingDate,
+        openingNote: d.openingNote || p.openingNote,
+        pendingPlacement: true,
       };
-      byId.set(p.id, updated);
-      return updated;
     });
     saveCatalog(next);
-    for (const d of rows) {
-      const qty = Number(d.openingQty) || 0;
-      if (qty <= 0 || !d.sku) continue;
+    for (const d of batch) {
       receiveStock({
         sku: d.sku,
         productName: d.name,
-        qty,
+        qty: Number(d.openingQty) || 0,
         refType: "opening",
-        refId: `OPEN-${d.id}`,
+        refId: invoiceId,
         date: d.openingDate,
-        note: d.openingNote || "بضاعة أول المدة",
+        note: d.openingNote || `بضاعة أول المدة — ${invoiceId}`,
         salePrice: Number(d.openingUnitCost) || undefined,
       });
-      moved += 1;
     }
-    toast.success(moved ? `تم تسجيل ${moved} حركة أول مدة — انتقل للتسكين` : "تم حفظ البيانات بدون كميات");
-    if (moved) navigate("/warehouse/placement");
+    setRows((prev) => prev.map((r) => (batch.some((b) => b.id === r.id) ? { ...r, openingQty: "" } : r)));
+    toast.success(`تم حفظ دفعة ${invoiceId} (${batch.length} أصناف) — يمكن إدخال دفعة تالية`);
+    navigate("/warehouse/placement");
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="بضاعة أول المدة"
-        subtitle="إدخال جماعي للكميات الافتتاحية — يُنشئ حركات opening ثم يوجّهك لتسكين المنتجات"
+        subtitle="سجّل على دفعات: كل حفظ ينشئ فاتورة شراء أول مدة ثم يفرّغ الكميات للدفعة التالية"
       />
       <div className="flex flex-wrap items-center gap-2">
         <Input
@@ -108,7 +140,7 @@ export default function OpeningStockPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <Button onClick={apply}>حفظ وإنشاء الحركات</Button>
+        <Button onClick={apply}>حفظ هذه الدفعة كفاتورة أول مدة</Button>
       </div>
       <Card>
         <CardContent className="p-0 overflow-x-auto">

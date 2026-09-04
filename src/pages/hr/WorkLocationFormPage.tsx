@@ -9,6 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { MapLocationPicker } from "@/components/MapLocationPicker";
+import { buildMapsUrl, parseLatLng } from "@/lib/mapsLocation";
 import {
   DEFAULT_WORK_LOCATIONS,
   loadWorkLocations,
@@ -77,7 +79,7 @@ export default function WorkLocationFormPage() {
       toast.error("اسم الموقع مطلوب");
       return;
     }
-    const radius = Math.min(200, Math.max(50, Number(radiusMeters) || 100));
+    const radius = Math.min(100, Math.max(50, Number(radiusMeters) || 100));
     const rows = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
     const payload: WorkLocation = {
       id: isNew ? newId() : (locationId as string),
@@ -157,20 +159,31 @@ export default function WorkLocationFormPage() {
           <CardTitle className="text-lg">إعدادات البصمة والموقع الجغرافي</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <MapLocationPicker
+            value={lat && lng ? buildMapsUrl(Number(lat), Number(lng)) : ""}
+            onChange={(url) => {
+              const p = parseLatLng(url);
+              if (p) {
+                setLat(String(p.lat));
+                setLng(String(p.lng));
+              }
+            }}
+            label="موقع الحضور على الخريطة"
+          />
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>خط العرض (Lat)</Label>
-              <Input dir="ltr" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="30.0444" />
+              <Input dir="ltr" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="يُملأ من الخريطة أو موقعي الحالي" />
             </div>
             <div>
               <Label>خط الطول (Lng)</Label>
-              <Input dir="ltr" value={lng} onChange={(e) => setLng(e.target.value)} placeholder="31.2357" />
+              <Input dir="ltr" value={lng} onChange={(e) => setLng(e.target.value)} placeholder="يُملأ تلقائياً" />
             </div>
           </div>
           <div>
-            <Label>نطاق البصم بالمتر (من 50 إلى 200)</Label>
-            <Input type="number" min={50} max={200} value={radiusMeters} onChange={(e) => setRadiusMeters(e.target.value)} />
-            <p className="text-xs text-muted-foreground mt-1">يُحدد المسافة المسموح للموظف أن يبصم خلالها حول اللوكيشن.</p>
+            <Label>نطاق البصم والمغادرة التلقائية بالمتر (من 50 إلى 100)</Label>
+            <Input type="number" min={50} max={100} value={radiusMeters} onChange={(e) => setRadiusMeters(e.target.value)} />
+            <p className="text-xs text-muted-foreground mt-1">عند الخروج من هذا النطاق يُنهى الشيفت تلقائياً. الافتراضي 100م.</p>
           </div>
           <div className="flex items-center justify-between rounded-lg border p-3">
             <div>

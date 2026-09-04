@@ -20,8 +20,7 @@ import {
   type PaymentPlanPartyKind,
 } from "@/lib/paymentPlansStorage";
 import { listSalesParties, listPurchaseParties } from "@/lib/partyOptions";
-import { loadSalesInvoiceRows, saveSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
-import { loadPurchaseInvoiceRows, savePurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
+import { applyInvoicePayment, outstandingInvoicesForParty } from "@/lib/invoiceOutstanding";
 import { createCustomerReceiptJournal, createSupplierPaymentJournal } from "@/lib/journalEntries";
 
 function instId() {
@@ -36,10 +35,13 @@ export default function PaymentPlansPage() {
     partyKind: "customer" as PaymentPlanPartyKind,
     partyId: "",
     invoiceId: "",
+    openAccount: false,
     totalAmount: "",
     startDate: new Date().toISOString().split("T")[0],
     count: "3",
+    customDates: "",
   });
+  const [payAmount, setPayAmount] = useState("");
 
   useEffect(() => {
     savePaymentPlans(plans);
@@ -51,9 +53,15 @@ export default function PaymentPlansPage() {
   }, [form.partyKind]);
 
   const invoices = useMemo(() => {
-    if (form.partyKind === "supplier") return loadPurchaseInvoiceRows().map((i) => ({ id: i.id, label: `${i.id} · ${i.supplier}`, amount: i.subtotalEGP }));
-    return loadSalesInvoiceRows().map((i) => ({ id: i.id, label: `${i.id} · ${i.customer}`, amount: i.subtotal }));
-  }, [form.partyKind]);
+    const party = parties.find((p) => p.id === form.partyId);
+    if (!party) return [];
+    const kind = form.partyKind === "supplier" ? "purchase" : "sales";
+    return outstandingInvoicesForParty(kind, party.id, party.name).map((i) => ({
+      id: i.id,
+      label: `${i.id} · متبقي ${i.remaining.toLocaleString("ar-EG")}`,
+      amount: i.remaining,
+    }));
+  }, [form.partyKind, form.partyId, parties]);
 
   const handleSave = () => {
     const party = parties.find((p) => p.id === form.partyId);
@@ -63,13 +71,17 @@ export default function PaymentPlansPage() {
       toast.error("أدخل الطرف والإجمالي");
       return;
     }
+    const custom = form.customDates
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
     const each = Math.round((total / count) * 100) / 100;
     const installments: PaymentInstallment[] = Array.from({ length: count }, (_, i) => {
       const d = new Date(form.startDate);
       d.setMonth(d.getMonth() + i);
       return {
         id: instId() + i,
-        dueDate: d.toISOString().split("T")[0],
+        dueDate: custom[i] || d.toISOString().split("T")[0],
         amount: i === count - 1 ? Math.round((total - each * (count - 1)) * 100) / 100 : each,
         paidAmount: 0,
         status: "pending",
@@ -80,8 +92,9 @@ export default function PaymentPlansPage() {
       partyKind: form.partyKind,
       partyId: party.id,
       partyName: party.name,
-      invoiceId: form.invoiceId || undefined,
+      invoiceId: form.openAccount ? undefined : form.invoiceId || undefined,
       invoiceKind: form.partyKind === "supplier" ? "purchase" : "sales",
+      openAccount: form.openAccount,
       totalAmount: total,
       startDate: form.startDate,
       installments,
@@ -91,54 +104,58 @@ export default function PaymentPlansPage() {
     toast.success("تم إنشاء خطة الدفعات");
   };
 
-  const markPaid = (plan: PaymentPlan, inst: PaymentInstallment) => {
+  const markPaid = (plan: PaymentPlan, inst: PaymentInstallment, raw?: string) => {
     if (inst.status === "paid") return;
+    const remain = Math.max(0, inst.amount - (inst.paidAmount || 0));
+    const amount = Math.min(remain, Number(raw || remain) || remain);
+    if (amount <= 0) {
+      toast.error("أدخل مبلغ السداد");
+      return;
+    }
     try {
       if (plan.partyKind === "supplier") {
         createSupplierPaymentJournal({
           supplier: { id: plan.partyId, name: plan.partyName },
-          amount: inst.amount,
+          amount,
           payFrom: "bank",
-          reference: `${plan.id}-${inst.id}`,
+          reference: `${plan.id}-${inst.id}-${Date.now()}`,
         });
-        if (plan.invoiceId) {
-          const invs = loadPurchaseInvoiceRows().map((r) =>
-            r.id === plan.invoiceId ? { ...r, paidAmount: (Number(r.paidAmount) || 0) + inst.amount } : r
-          );
-          savePurchaseInvoiceRows(invs);
-        }
       } else {
         createCustomerReceiptJournal({
           customer: { id: plan.partyId, name: plan.partyName },
-          amount: inst.amount,
+          amount,
           payTo: "bank",
-          reference: `${plan.id}-${inst.id}`,
+          reference: `${plan.id}-${inst.id}-${Date.now()}`,
           date: new Date().toISOString().split("T")[0],
         });
-        if (plan.invoiceId) {
-          const invs = loadSalesInvoiceRows().map((r) =>
-            r.id === plan.invoiceId ? { ...r, paidAmount: (Number(r.paidAmount) || 0) + inst.amount } : r
-          );
-          saveSalesInvoiceRows(invs);
-        }
+      }
+      if (plan.invoiceId && plan.invoiceKind && !plan.openAccount) {
+        applyInvoicePayment(plan.invoiceKind, plan.invoiceId, amount);
       }
     } catch (err) {
       toast.error((err as Error).message);
       return;
     }
-    const nextInst = { ...inst, paidAmount: inst.amount, status: "paid" as const, paidAt: new Date().toISOString() };
+    const paidAmount = (inst.paidAmount || 0) + amount;
+    const nextInst = {
+      ...inst,
+      paidAmount,
+      status: (paidAmount + 0.001 >= inst.amount ? "paid" : "partial") as PaymentInstallment["status"],
+      paidAt: new Date().toISOString(),
+    };
     const nextPlans = plans.map((p) =>
       p.id === plan.id ? { ...p, installments: p.installments.map((i) => (i.id === inst.id ? nextInst : i)) } : p
     );
     setPlans(nextPlans);
     setView(nextPlans.find((p) => p.id === plan.id) || null);
-    toast.success("تم سداد الدفعة وتسجيل القيد");
+    setPayAmount("");
+    toast.success(nextInst.status === "paid" ? "تم سداد الدفعة بالكامل" : `تحصيل جزئي ${amount.toLocaleString("ar-EG")}`);
   };
 
   const columns = [
     { key: "id", label: "الخطة" },
     { key: "partyName", label: "الطرف" },
-    { key: "invoiceId", label: "الفاتورة", render: (v: string) => v || "—" },
+    { key: "invoiceId", label: "الفاتورة", render: (v: string, row: PaymentPlan) => row.openAccount ? "حساب مفتوح" : v || "—" },
     { key: "totalAmount", label: "الإجمالي", render: (v: number) => v.toLocaleString("ar-EG") },
     {
       key: "paid",
@@ -163,7 +180,7 @@ export default function PaymentPlansPage() {
     <div className="space-y-6">
       <PageHeader
         title="دفعات مالية"
-        subtitle="خطط دفع مرتبطة بالفواتير — السداد يُرحَّل للقيود ويحدّث المدفوع على الفاتورة"
+        subtitle="حساب مفتوح أو فاتورة — دفعات متفق عليها بتواريخ استحقاق وتحصيل كلي/جزئي"
         actionLabel="خطة جديدة"
         onAction={() => setOpen(true)}
         onPrint={() => printTable({ title: "دفعات مالية", columns, data: plans })}
@@ -194,8 +211,17 @@ export default function PaymentPlansPage() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="col-span-2 flex items-center gap-2 rounded-md border p-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.openAccount}
+                onChange={(e) => setForm({ ...form, openAccount: e.target.checked, invoiceId: e.target.checked ? "" : form.invoiceId })}
+              />
+              <span>حساب مفتوح — دفعات متراكمة بدون ربط بفاتورة</span>
+            </div>
+            {!form.openAccount ? (
             <div className="col-span-2">
-              <Label>الفاتورة</Label>
+              <Label>الفاتورة المستحقة</Label>
               <Select
                 value={form.invoiceId || "none"}
                 onValueChange={(v) => {
@@ -211,9 +237,14 @@ export default function PaymentPlansPage() {
                 </SelectContent>
               </Select>
             </div>
+            ) : null}
             <div><Label>الإجمالي</Label><Input type="number" value={form.totalAmount} onChange={(e) => setForm({ ...form, totalAmount: e.target.value })} /></div>
             <div><Label>عدد الدفعات</Label><Input type="number" value={form.count} onChange={(e) => setForm({ ...form, count: e.target.value })} /></div>
             <div><Label>بداية الخطة</Label><Input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></div>
+            <div className="col-span-2">
+              <Label>تواريخ متفق عليها (اختياري — سطر أو فاصلة)</Label>
+              <Input value={form.customDates} onChange={(e) => setForm({ ...form, customDates: e.target.value })} placeholder="2026-09-07, 2026-09-14" />
+            </div>
           </div>
           <DialogFooter><Button onClick={handleSave}>إنشاء</Button></DialogFooter>
         </DialogContent>
@@ -230,7 +261,10 @@ export default function PaymentPlansPage() {
                   {i.status === "paid" ? (
                     <Badge>مدفوعة</Badge>
                   ) : (
-                    <Button size="sm" onClick={() => markPaid(view, i)}>سداد</Button>
+                    <div className="flex items-center gap-2">
+                      <Input className="h-8 w-24" type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} placeholder={String(i.amount - (i.paidAmount || 0))} />
+                      <Button size="sm" onClick={() => markPaid(view, i, payAmount)}>سداد</Button>
+                    </div>
                   )}
                 </div>
               ))}

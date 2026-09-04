@@ -1,12 +1,38 @@
 import type { Account } from "@/lib/accounts";
 import { chartOfAccountsSeed } from "@/lib/chartOfAccounts";
+
 export const SYSTEM_DATA_WIPED_KEY = "erp_system_data_wiped";
-export const SYSTEM_DATA_WIPE_PASSWORD = "P@ss4417";
+export const CLIENT_READY_KEY = "erp_client_ready_v2";
 const ACCOUNTS_KEY = "erp_accounts_v3";
 const ACCOUNTS_SCHEMA_KEY = "erp_accounts_schema";
 const ACCOUNTS_SCHEMA_VERSION = "numeric-v6";
-/** مفاتيح لا تُمسح أبداً عند مسح بيانات التشغيل — شجرة الحسابات فقط */
-const PRESERVED_WIPE_KEYS = new Set([ACCOUNTS_KEY, ACCOUNTS_SCHEMA_KEY]);
+const PAYROLL_SETTINGS_KEY = "erp_payroll_islam_settings_v1";
+const CONTAINER_TYPES_KEY = "erp_container_types_v1";
+
+/** إعدادات وهيكل يبقى بعد المسح — مش بيانات تشغيل */
+const PRESERVED_WIPE_KEYS = new Set([
+  ACCOUNTS_KEY,
+  ACCOUNTS_SCHEMA_KEY,
+  "erp_accounting_schema_version",
+  PAYROLL_SETTINGS_KEY,
+  CONTAINER_TYPES_KEY,
+  "erp_ai_learning_v1",
+  "erp_ai_provider_status_v1",
+  "erp_company_profile_v1",
+  "erp_accounting_governance_v2",
+  "erp_sales_settings_v1",
+  "erp_origin_countries_v2",
+  "erp_origin_countries_v1",
+  "erp_origin_countries_v1_migrated",
+  CLIENT_READY_KEY,
+  SYSTEM_DATA_WIPED_KEY,
+  "erp_demo_data_cleared",
+  "theme",
+]);
+
+export function isPreservedWipeKey(key: string): boolean {
+  return PRESERVED_WIPE_KEYS.has(key);
+}
 
 type BackupPayload = {
   app: "hamad-enterprise-suite";
@@ -15,7 +41,7 @@ type BackupPayload = {
   data: Record<string, string>;
 };
 
-const EMPTY_ARRAY_KEYS = [
+export const EMPTY_ARRAY_KEYS = [
   "erp_journal_entries_v3",
   "erp_accounting_closings_v1",
   "erp_accounting_audit_v1",
@@ -27,6 +53,7 @@ const EMPTY_ARRAY_KEYS = [
   "erp_sales_groups_v2",
   "erp_activity_branches_v1",
   "erp_hr_leave_types_v1",
+  "erp_hr_time_allowance_v1",
   "erp_sales_invoice_rows_v1",
   "erp_pending_sales_v1",
   "erp_sales_returns_rows_v1",
@@ -58,7 +85,6 @@ const EMPTY_ARRAY_KEYS = [
   "erp_attendance_v2",
   "erp_leaves_v1",
   "erp_payroll_v1",
-  "erp_payroll_islam_settings_v1",
   "erp_payroll_commission_v1",
   "erp_payroll_commission_v2",
   "erp_payroll_annual_incentives_v1",
@@ -72,6 +98,22 @@ const EMPTY_ARRAY_KEYS = [
   "erp_hr_shifts_v1",
   "erp_hr_work_locations_v1",
   "erp_hr_staff_accounts_v1",
+  "erp_promissory_notes_v1",
+  "erp_payment_plans_v1",
+  "erp_pos_invoice_rows_v1",
+  "erp_customer_suppliers_v1",
+  "erp_supplier_groups_v1",
+  "erp_sales_stock_holds_v1",
+  "erp_container_plans_v1",
+  "erp_container_shipments_v1",
+  "erp_payroll_demo_bundle_v1",
+  "erp_categories_tree_v2",
+  "erp_product_brands_v2",
+  "erp_warehouse_layouts_v1",
+  "erp_product_locations_v1",
+  "erp_location_history_v1",
+  "erp_slotting_plans_v1",
+  "erp_slotting_rules_v1",
   "erp_maintenance_jobs_v2",
   "erp_legal_cases_v2",
   "erp_suggestions_v1",
@@ -238,22 +280,50 @@ export function importSystemBackupFromText(text: string): BackupPayload {
   return parsed;
 }
 
-export function wipeAllSystemData(password: string) {
-  if (password !== SYSTEM_DATA_WIPE_PASSWORD) {
-    throw new Error("كلمة مرور مسح البيانات غير صحيحة");
-  }
+function persistPayrollSettingsIfMissing() {
+  const raw = localStorage.getItem(PAYROLL_SETTINGS_KEY);
+  if (raw && raw !== "[]" && raw !== "{}" && raw !== "null") return;
+  localStorage.removeItem(PAYROLL_SETTINGS_KEY);
+}
 
+export function wipeAllSystemData() {
   const savedChart = readSavedChart();
+  const savedPayrollSettings = localStorage.getItem(PAYROLL_SETTINGS_KEY);
+  const savedContainerTypes = localStorage.getItem(CONTAINER_TYPES_KEY);
+
   collectErpKeysToWipe().forEach((key) => localStorage.removeItem(key));
 
-  EMPTY_ARRAY_KEYS.forEach((key) => localStorage.setItem(key, "[]"));
+  EMPTY_ARRAY_KEYS.forEach((key) => {
+    if (PRESERVED_WIPE_KEYS.has(key)) return;
+    localStorage.setItem(key, "[]");
+  });
 
-  // شجرة الحسابات تبقى موجودة (هيكل الحسابات فقط) — بدون قيود أو فواتير أو أرصدة افتتاحية.
   localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(chartAfterWipe(savedChart)));
   localStorage.setItem(ACCOUNTS_SCHEMA_KEY, ACCOUNTS_SCHEMA_VERSION);
   localStorage.setItem("erp_accounting_schema_version", ACCOUNTS_SCHEMA_VERSION);
+
+  if (savedPayrollSettings && savedPayrollSettings !== "[]" && savedPayrollSettings !== "{}") {
+    localStorage.setItem(PAYROLL_SETTINGS_KEY, savedPayrollSettings);
+  } else {
+    persistPayrollSettingsIfMissing();
+  }
+  if (savedContainerTypes && savedContainerTypes !== "[]" && savedContainerTypes !== "{}") {
+    localStorage.setItem(CONTAINER_TYPES_KEY, savedContainerTypes);
+  }
+
+  localStorage.removeItem("erp_demo_data_enabled");
   localStorage.setItem("erp_demo_data_cleared", "true");
   localStorage.setItem(SYSTEM_DATA_WIPED_KEY, "true");
+  localStorage.setItem(CLIENT_READY_KEY, "1");
+}
 
-  /* Cloud copy is never wiped — next load restores from cloud */
+/** أول تشغيل بعد التسليم: يفضي بيانات التشغيل مرة واحدة ويترك الشجرة والـ AI ومعادلات المرتبات */
+export function ensureFreshClientData(): boolean {
+  try {
+    if (localStorage.getItem(CLIENT_READY_KEY) === "1") return false;
+    wipeAllSystemData();
+    return true;
+  } catch {
+    return false;
+  }
 }

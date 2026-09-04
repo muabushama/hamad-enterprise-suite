@@ -14,9 +14,11 @@ import {
   DEFAULT_EMPLOYEES,
   type StoredEmployee,
 } from "@/lib/employeesStorage";
+import { useAuth } from "@/hooks/useAuth";
 
 export default function EmployeesPage() {
   const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const [employees, setEmployees] = useState<StoredEmployee[]>(() =>
     loadEmployees(DEFAULT_EMPLOYEES)
   );
@@ -115,6 +117,11 @@ export default function EmployeesPage() {
         <Button variant="outline" size="sm" onClick={() => navigate("/hr/employees/holidays")}>
           الأعياد والإجازات الرسمية
         </Button>
+        {isAdmin && (
+          <Button variant="outline" size="sm" onClick={() => navigate("/admin/accounts")}>
+            حسابات وصلاحيات الدخول
+          </Button>
+        )}
       </div>
       <DataTable
         columns={columns}

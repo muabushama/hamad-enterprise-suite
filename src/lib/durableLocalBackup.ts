@@ -45,8 +45,12 @@ export async function restoreDurableBackup(): Promise<number> {
   db.close();
 
   let restored = 0;
+  const wiped = localStorage.getItem("erp_system_data_wiped") === "true";
   for (const [key, value] of entries) {
     if (!key.startsWith("erp_")) continue;
+    if (wiped && key !== "erp_accounts_v3" && key !== "erp_payroll_islam_settings_v1" && key !== "erp_container_types_v1") {
+      continue;
+    }
     const current = localStorage.getItem(key);
     if (!current || current === "[]" || current === "{}" || current === "null") {
       Storage.prototype.setItem.call(localStorage, key, value);

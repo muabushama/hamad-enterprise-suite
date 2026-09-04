@@ -9,6 +9,16 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { DEFAULT_SHIFTS, loadShifts, saveShifts, nextShiftId } from "@/lib/shiftsStorage";
 
+function formatShiftClock(value: string) {
+  const [hRaw, mRaw] = (value || "").split(":");
+  const h = Number(hRaw);
+  const m = Number(mRaw);
+  if (!Number.isFinite(h)) return "";
+  const suffix = h < 12 ? "صباحاً" : "مساءً";
+  const hour12 = h % 12 || 12;
+  return `${hour12}:${String(Number.isFinite(m) ? m : 0).padStart(2, "0")} ${suffix}`;
+}
+
 export default function ShiftFormPage() {
   const navigate = useNavigate();
   const isNew = !!useMatch({ path: "/hr/employees/shifts/new", end: true });
@@ -104,14 +114,17 @@ export default function ShiftFormPage() {
             <Label>الاسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: الشيفت الصباحي" />
           </div>
+          <p className="text-xs text-muted-foreground">اختر الساعة من القائمة — تظهر بصيغة واضحة (صباحاً / مساءً) تحت الخانة.</p>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>{split ? "بداية الفترة الأولى" : "بداية الدوام"}</Label>
               <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+              <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(startTime)}</p>
             </div>
             <div>
               <Label>{split ? "نهاية الفترة الأولى" : "نهاية الدوام"}</Label>
               <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+              <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(endTime)}</p>
             </div>
           </div>
           <div className="flex items-center justify-between rounded-lg border p-3">
@@ -126,10 +139,12 @@ export default function ShiftFormPage() {
               <div>
                 <Label>بداية الفترة الثانية</Label>
                 <Input type="time" value={startTime2} onChange={(e) => setStartTime2(e.target.value)} />
+                <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(startTime2)}</p>
               </div>
               <div>
                 <Label>نهاية الفترة الثانية</Label>
                 <Input type="time" value={endTime2} onChange={(e) => setEndTime2(e.target.value)} />
+                <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(endTime2)}</p>
               </div>
             </div>
           )}

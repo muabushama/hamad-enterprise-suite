@@ -1,3 +1,5 @@
+import { APP_LOGO_SRC, freshLogoUrl } from "@/lib/branding";
+
 const KEY = "erp_company_profile_v1";
 
 export type CompanyProfile = {
@@ -16,7 +18,7 @@ export const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
   phone: "01012345678",
   email: "info@temna.com",
   address: "القاهرة - مدينة نصر",
-  logoUrl: "/app_logo.png",
+  logoUrl: APP_LOGO_SRC,
 };
 
 export function loadCompanyProfile(): CompanyProfile {
@@ -24,7 +26,7 @@ export function loadCompanyProfile(): CompanyProfile {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULT_COMPANY_PROFILE };
     const p = JSON.parse(raw) as Partial<CompanyProfile>;
-    return { ...DEFAULT_COMPANY_PROFILE, ...p };
+    return { ...DEFAULT_COMPANY_PROFILE, ...p, logoUrl: freshLogoUrl(p.logoUrl) };
   } catch {
     return { ...DEFAULT_COMPANY_PROFILE };
   }

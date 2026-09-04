@@ -3,7 +3,7 @@ import { markSystemDataActive } from "@/lib/systemDataBackup";
 const KEY = "erp_promissory_notes_v1";
 
 export type PromissoryPartyKind = "customer" | "supplier" | "customer_supplier";
-export type PromissoryStatus = "issued" | "accepted" | "collected" | "bounced" | "cancelled";
+export type PromissoryStatus = "issued" | "accepted" | "collected" | "partial" | "bounced" | "cancelled";
 
 export type PromissoryNote = {
   id: string;
@@ -12,15 +12,25 @@ export type PromissoryNote = {
   partyId: string;
   partyName: string;
   amount: number;
+  collectedAmount?: number;
   issueDate: string;
   dueDate: string;
   guarantor?: string;
   invoiceId?: string;
   invoiceKind?: "sales" | "purchase";
+  /** جزء الفاتورة المغطى بالكمبيالة — ليس بالضرورة كامل الفاتورة */
+  invoiceCoverAmount?: number;
+  bankName?: string;
+  bankAccount?: string;
+  collectionChannel?: "office" | "bank";
   status: PromissoryStatus;
   notes?: string;
   collectedAt?: string;
 };
+
+export function noteRemaining(row: PromissoryNote): number {
+  return Math.max(0, (row.amount || 0) - (row.collectedAmount || 0));
+}
 
 export function loadPromissoryNotes(): PromissoryNote[] {
   try {

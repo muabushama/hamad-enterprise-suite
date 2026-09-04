@@ -45,7 +45,7 @@ export function PayrollSettingsPanel({
     <div className="space-y-4">
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm">الإعدادات القانونية</CardTitle>
+          <CardTitle className="text-sm">الإعدادات القانونية — حد التأمين والنسب قابلة للتعديل؛ معادلات الكشف مقفولة</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-3">
           <Field label="الحد الأدنى التأميني" value={s.insuredMin} onChange={(v) => setS({ ...s, insuredMin: n(v) })} disabled={!canEdit} />
@@ -124,6 +124,15 @@ export function PayrollSettingsPanel({
               onChange={(e) => setS({ ...s, applyPerformanceToAnnual: e.target.checked })}
             />
             ضرب المنحة السنوية في معدل الأداء %
+          </label>
+          <label className="flex items-center gap-2 text-xs sm:col-span-3">
+            <input
+              type="checkbox"
+              checked={s.netSalaryInput !== false}
+              disabled={!canEdit}
+              onChange={(e) => setS({ ...s, netSalaryInput: e.target.checked })}
+            />
+            الراتب المدخل صافٍ في اليد — حساب التأمين والضريبة بمعادلة عكسية (عرض منفصل بدون خصمهما من المنصرف)
           </label>
         </CardContent>
       </Card>

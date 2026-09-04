@@ -224,11 +224,11 @@ export default function PayrollPage() {
                 variant="outline"
                 onClick={() => {
                   setPayroll(syncPayrollFromHr(periodKey));
-                  toast.success("تمت مزامنة الغياب والمديونية من الحضور والسلف");
+                  toast.success("تمت مزامنة الحضور والمديونية والحوافز والجزاءات");
                 }}
               >
                 <RefreshCw className="ml-1 h-4 w-4" />
-                مزامنة حضور ومديونية
+                مزامنة حضور ومديونية وحوافز
               </Button>
             ) : null}
             {status === "draft" ? <Button size="sm" onClick={() => changeStatus("review")}>إرسال للمراجعة</Button> : null}

@@ -4,6 +4,7 @@ import {
   computeIslamCommission,
   computeIslamSalary,
   islamAnnualTax,
+  overtimeFromHours,
 } from "@/lib/islamPayrollEngine";
 
 describe("كشف مرتبات نموذج اسلام", () => {
@@ -120,5 +121,32 @@ describe("كشف مرتبات نموذج اسلام", () => {
     const row = computeIslamAnnualBonus(6000, { splitMonths: 6, retention: 0.5 });
     expect(row.monthlyShare).toBe(1000);
     expect(row.twelveMonthPayout).toBe(500);
+  });
+
+  it("يلغي حصة العامل في التأمينات إذا كان الراتب التأميني صفراً", () => {
+    const row = computeIslamSalary({
+      name: "صفر تأميني",
+      insuredSalary: 0,
+      workerSalary: 5000,
+      allowances: 0,
+      workIncentive: 0,
+      monthlyReward: 0,
+      completionReward: 0,
+      extraDailyBonus: 0,
+      namedExtra: 0,
+      withdrawals: 0,
+      debtRepayment: 0,
+      companyInsurance: 0,
+      penaltyDays: 0,
+      absenceDelayDays: 0,
+      otherPenalty1: 0,
+      otherPenalty2: 0,
+    });
+    expect(row.insuranceAmount).toBe(0);
+    expect(row.companyInsurance).toBe(0);
+  });
+
+  it("يحسب الإضافي على 30 يوماً ووردية 11 ساعة", () => {
+    expect(overtimeFromHours(33000, 1, 30, 11)).toBe(100);
   });
 });

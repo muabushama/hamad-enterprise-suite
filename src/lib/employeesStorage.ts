@@ -23,7 +23,7 @@ export const DEFAULT_EMPLOYEES: StoredEmployee[] = [
     joinDate: "2024-01-15",
     contractEndDate: "2026-06-15",
     status: "active",
-    annualLeaveDays: 21,
+    annualLeaveDays: 15,
     loginEmail: "ahmed.sales@hamad.local",
     loginPassword: "1234",
   },
@@ -36,13 +36,13 @@ export const DEFAULT_EMPLOYEES: StoredEmployee[] = [
     salary: "7,500",
     joinDate: "2023-06-01",
     status: "active",
-    annualLeaveDays: 21,
+    annualLeaveDays: 15,
     loginEmail: "mahmoud.store@hamad.local",
     loginPassword: "1234",
   },
-  { id: "EMP-003", name: "خالد أحمد محمد", department: "المشتريات", position: "مسؤول مشتريات", phone: "01212345678", salary: "9,000", joinDate: "2023-03-15", status: "active", annualLeaveDays: 21 },
-  { id: "EMP-004", name: "سارة محمد علي", department: "المحاسبة", position: "محاسبة", phone: "01512345678", salary: "8,500", joinDate: "2024-02-01", status: "active", annualLeaveDays: 21 },
-  { id: "EMP-005", name: "عمر حسين", department: "المخازن", position: "عامل مخزن", phone: "01012345999", salary: "5,000", joinDate: "2025-01-01", status: "active", annualLeaveDays: 21 },
+  { id: "EMP-003", name: "خالد أحمد محمد", department: "المشتريات", position: "مسؤول مشتريات", phone: "01212345678", salary: "9,000", joinDate: "2023-03-15", status: "active", annualLeaveDays: 15 },
+  { id: "EMP-004", name: "سارة محمد علي", department: "المحاسبة", position: "محاسبة", phone: "01512345678", salary: "8,500", joinDate: "2024-02-01", status: "active", annualLeaveDays: 15 },
+  { id: "EMP-005", name: "عمر حسين", department: "المخازن", position: "عامل مخزن", phone: "01012345999", salary: "5,000", joinDate: "2025-01-01", status: "active", annualLeaveDays: 15 },
 ];
 
 export type CustomField = { id: string; label: string; value: string };
@@ -64,6 +64,12 @@ export type StoredEmployee = {
   loginEmail?: string;
   loginPassword?: string;
   annualLeaveDays?: number;
+  /** أيام الشهر لحساب الإضافي — افتراضي 30 */
+  overtimeMonthDays?: number;
+  /** ساعات الوردية لحساب الإضافي — افتراضي 11 */
+  overtimeShiftHours?: number;
+  /** يبدأ الإضافي بعد هذه الساعة من الحضور — افتراضي 12 */
+  overtimeAfterHour?: number;
   maritalStatus?: "married" | "single";
   /** يعول / لا يعول */
   hasDependents?: boolean;

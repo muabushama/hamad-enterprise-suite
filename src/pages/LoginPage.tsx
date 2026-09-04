@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LogIn, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { APP_LOGO_SRC } from "@/lib/branding";
 export default function LoginPage() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
@@ -38,9 +39,9 @@ export default function LoginPage() {
       <Card className="w-full max-w-md">
         <CardHeader className="text-center space-y-2">
           <img
-            src="/app_logo.png"
+            src={APP_LOGO_SRC}
             alt="شعار النظام"
-            className="mx-auto w-16 h-16 rounded-2xl object-cover mb-2 border shadow-sm"
+            className="mx-auto h-24 w-24 object-contain mb-2"
           />
           <CardTitle className="text-2xl">أبناء محمد التمنه</CardTitle>
           <CardDescription>نظام الإدارة المتكامل - تسجيل الدخول</CardDescription>
@@ -82,14 +83,12 @@ export default function LoginPage() {
               </span>
               <span className="block mt-2">
                 <strong>حسابات الموظفين:</strong> يحددها المدير من{" "}
-                <strong>الموارد البشرية ← الموظفين</strong> ضمن{" "}
-                <strong>«حساب الدخول — بوابة الموظف»</strong> ثم يستخدم الموظف نفس البريد وكلمة المرور
-                هنا.
+                <strong>الإدارة والنظام ← حسابات وصلاحيات الموظفين</strong> (أو من بطاقة الموظف)، ثم
+                يستخدم الموظف نفس البريد وكلمة المرور هنا.
               </span>
               <span className="block mt-2">
-                <strong>موظفو HR والصلاحيات:</strong> ينشئهم المدير فقط من{" "}
-                <strong>الإدارة والنظام ← الإعدادات</strong> مع تحديد البريد وكلمة المرور والصلاحيات،
-                ثم يدخلون بنفس البيانات.
+                <strong>الموظفون الإداريون والصلاحيات:</strong> ينشئهم المدير من نفس الصفحة مع تحديد
+                الوحدات المسموحة (مبيعات، مخزن، HR، مالية…)، ثم يدخلون بنفس البيانات.
               </span>
             </p>
           </form>

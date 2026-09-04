@@ -1,3 +1,5 @@
+import { defaultHrPermissions, normalizePermissions, type PermissionMap } from "@/lib/permissions";
+
 const KEY = "erp_hr_staff_accounts_v1";
 
 export type HrStaffRecord = {
@@ -5,25 +7,44 @@ export type HrStaffRecord = {
   name: string;
   loginEmail: string;
   loginPassword: string;
+  permissions?: PermissionMap;
 };
 
-/** بدون حسابات افتراضية — المدير يضيف موظفي HR من الإعدادات */
+/** بدون حسابات افتراضية — المدير يضيف الموظفين من صفحة الحسابات */
 export const DEFAULT_HR_STAFF: HrStaffRecord[] = [];
+
+function hydrate(row: HrStaffRecord): HrStaffRecord {
+  return {
+    ...row,
+    permissions: normalizePermissions(row.permissions),
+  };
+}
 
 export function loadHrStaff(): HrStaffRecord[] {
   try {
     const raw = localStorage.getItem(KEY);
-    /** أول تشغيل: لا مفتاح بعد → نعرض حساباً تجريبياً واحداً */
     if (raw === null) return [...DEFAULT_HR_STAFF];
     const p = JSON.parse(raw) as HrStaffRecord[];
     if (!Array.isArray(p)) return [...DEFAULT_HR_STAFF];
-    /** إن حفظ المدير قائمة فارغة صراحةً نُرجع فارغة */
-    return p;
+    return p.map(hydrate);
   } catch {
     return [...DEFAULT_HR_STAFF];
   }
 }
 
 export function saveHrStaff(rows: HrStaffRecord[]) {
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  localStorage.setItem(
+    KEY,
+    JSON.stringify(
+      rows.map((row) => ({
+        ...row,
+        permissions: normalizePermissions(row.permissions),
+      }))
+    )
+  );
+}
+
+export function staffPermissionsOf(row: HrStaffRecord | undefined | null): PermissionMap {
+  if (!row) return defaultHrPermissions();
+  return normalizePermissions(row.permissions);
 }

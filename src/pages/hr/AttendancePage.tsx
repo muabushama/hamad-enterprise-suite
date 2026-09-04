@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { parseISO, isSameWeek, isSameMonth } from "date-fns";
+import { parseISO, isSameWeek, isSameMonth, isSameDay } from "date-fns";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
@@ -11,10 +11,10 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import {
-  delayMinutes,
-  netWorkMinutes,
-  overtimeMinutes,
+  dayTimeMetrics,
   formatDurationMinutes,
+  formatHoursDecimal,
+  DEFAULT_OT_AFTER_HOUR,
 } from "@/lib/attendanceUtils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
@@ -25,20 +25,21 @@ import {
   type StoredAttendanceRow,
 } from "@/lib/attendanceStorage";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
+import {
+  MONTHLY_EMERGENCY_HOURS,
+  saveTimeAllowanceOverride,
+  summarizeTimeAllowance,
+  leaveHoursInPeriod,
+} from "@/lib/hrTimeAllowance";
+import { loadLeaves } from "@/lib/leavesStorage";
 import {
   loadWorkLocations,
   DEFAULT_WORK_LOCATIONS,
 } from "@/lib/workLocationsStorage";
-import { validatePunchAtLocation } from "@/lib/attendanceGeo";
+import { validatePunchAtLocation, distanceMeters } from "@/lib/attendanceGeo";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { PerformanceAdjustmentsPanel } from "@/components/hr/PerformanceAdjustmentsPanel";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
 export default function AttendancePage() {
   const navigate = useNavigate();
@@ -53,11 +54,15 @@ export default function AttendancePage() {
     hrStaffName,
   } = useAuth();
   const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
+  const shifts = useMemo(() => loadShifts(DEFAULT_SHIFTS), []);
   const [attendance, setAttendance] = useState<StoredAttendanceRow[]>(() =>
     loadAttendance(DEFAULT_ATTENDANCE)
   );
-  const [weekRef, setWeekRef] = useState("2026-03-28");
-  const [monthRef, setMonthRef] = useState("2026-03");
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [weekRef, setWeekRef] = useState(todayIso);
+  const [monthRef, setMonthRef] = useState(todayIso.slice(0, 7));
+  const [allowanceDraft, setAllowanceDraft] = useState<Record<string, string>>({});
+  const [allowanceTick, setAllowanceTick] = useState(0);
   const [deleteAttendanceId, setDeleteAttendanceId] = useState<string | null>(null);
   const canManageAll = (isAdmin || isHrStaff) && !isEmployeePortal;
 
@@ -74,37 +79,53 @@ export default function AttendancePage() {
     return attendance.filter((a) => a.employeeId === employeeId);
   }, [attendance, isEmployeePortal, employeeId]);
 
+  const resolveShift = (eid: string, row?: StoredAttendanceRow) => {
+    const emp = employees.find((e) => e.id === eid);
+    return shifts.find((s) => s.id === (row?.shiftId || emp?.shiftId));
+  };
+
+  const metricsFor = (r: StoredAttendanceRow) => {
+    const emp = employees.find((e) => e.id === r.employeeId);
+    const otAfter = emp?.overtimeAfterHour || DEFAULT_OT_AFTER_HOUR;
+    const out = r.checkOut && r.checkOut !== "-" ? r.checkOut : r.checkIn;
+    return dayTimeMetrics(r.checkIn, out, resolveShift(r.employeeId, r), otAfter);
+  };
+
   const summaryRows = useMemo(() => {
     const ids = [...new Set(visibleAttendance.map((a) => a.employeeId))].filter(Boolean);
+    const leaves = loadLeaves();
     return ids.map((eid) => {
+      const emp = employees.find((e) => e.id === eid);
       const rows = visibleAttendance.filter((a) => a.employeeId === eid);
       const name = rows[0]?.name ?? eid;
+      const inToday = rows.filter((r) => isSameDay(parseISO(r.date), parseISO(todayIso)));
       const inWeek = rows.filter((r) =>
         isSameWeek(parseISO(r.date), weekDate, { weekStartsOn: 6 })
       );
       const inMonth = rows.filter((r) => isSameMonth(parseISO(r.date), monthDate));
 
-      let weekNet = 0,
-        monthNet = 0,
-        weekDelay = 0,
-        monthDelay = 0,
-        weekOt = 0,
-        monthOt = 0;
+      const acc = { net: 0, delay: 0, early: 0, ot: 0, combined: 0 };
+      const sumRows = (list: StoredAttendanceRow[]) => {
+        const t = { ...acc };
+        for (const r of list) {
+          if (r.checkIn && r.checkIn !== "-") {
+            const m = metricsFor(r);
+            t.net += m.netMin;
+            t.delay += m.delayMin;
+            t.early += m.earlyMin;
+            t.ot += r.checkOut && r.checkOut !== "-" ? m.otMin : 0;
+            t.combined += m.combinedShortMin;
+          }
+        }
+        return t;
+      };
 
-      for (const r of inWeek) {
-        if (r.status === "active" && r.checkIn !== "-" && r.checkOut !== "-") {
-          weekNet += netWorkMinutes(r.checkIn, r.checkOut);
-          weekDelay += delayMinutes(r.checkIn);
-          weekOt += overtimeMinutes(r.checkIn, r.checkOut);
-        }
-      }
-      for (const r of inMonth) {
-        if (r.status === "active" && r.checkIn !== "-" && r.checkOut !== "-") {
-          monthNet += netWorkMinutes(r.checkIn, r.checkOut);
-          monthDelay += delayMinutes(r.checkIn);
-          monthOt += overtimeMinutes(r.checkIn, r.checkOut);
-        }
-      }
+      const todayT = sumRows(inToday);
+      const weekT = sumRows(inWeek);
+      const monthT = sumRows(inMonth);
+      const usedHours =
+        monthT.combined / 60 + leaveHoursInPeriod(leaves, eid, monthRef);
+      const pool = summarizeTimeAllowance(eid, monthRef, usedHours);
 
       const dept = rows[0]?.department ?? "";
       const monthDays = inMonth.length;
@@ -118,20 +139,31 @@ export default function AttendancePage() {
         .filter(Boolean)
         .slice(0, 2)
         .join("؛ ");
+      const shift = resolveShift(eid);
       return {
+        employeeId: eid,
         name,
         department: dept,
+        shiftName: shift?.name || rows.find((r) => r.shiftName)?.shiftName || "—",
+        shiftHours: emp?.overtimeShiftHours || 11,
         attendPct: `${attendPct}%`,
         notes: notes || "—",
-        weekNet: formatDurationMinutes(weekNet),
-        monthNet: formatDurationMinutes(monthNet),
-        weekDelay: formatDurationMinutes(weekDelay),
-        monthDelay: formatDurationMinutes(monthDelay),
-        weekOt: formatDurationMinutes(weekOt),
-        monthOt: formatDurationMinutes(monthOt),
+        todayNet: formatDurationMinutes(todayT.net),
+        todayDelay: formatDurationMinutes(todayT.delay),
+        todayEarly: formatDurationMinutes(todayT.early),
+        todayCombined: formatDurationMinutes(todayT.combined),
+        weekNet: formatDurationMinutes(weekT.net),
+        monthNet: formatDurationMinutes(monthT.net),
+        weekDelay: formatDurationMinutes(weekT.delay),
+        monthDelay: formatDurationMinutes(monthT.delay),
+        weekEarly: formatDurationMinutes(weekT.early),
+        monthEarly: formatDurationMinutes(monthT.early),
+        weekOt: formatDurationMinutes(weekT.ot),
+        monthOt: formatDurationMinutes(monthT.ot),
+        pool,
       };
     });
-  }, [visibleAttendance, weekDate, monthDate]);
+  }, [visibleAttendance, weekDate, monthDate, monthRef, todayIso, employees, shifts, allowanceTick]);
 
   const selfUserId = employeeId || (isAuthenticated && !isAdmin ? `USR:${displayEmail || "user"}` : "");
   const selfUserName =
@@ -290,6 +322,42 @@ export default function AttendancePage() {
     toast.success("تم تسجيل الانصراف");
   };
 
+  const autoLeftRef = useRef(false);
+  useEffect(() => {
+    autoLeftRef.current = false;
+    if (isAdmin || !myToday?.checkIn || myToday.checkIn === "-" || (myToday.checkOut && myToday.checkOut !== "-")) return;
+    if (!navigator.geolocation) return;
+    const workLoc = resolveWorkLocation(selfUserId, myToday.workLocationId);
+    if (!workLoc?.lat || !workLoc.lng) return;
+    const site = { lat: Number(workLoc.lat), lng: Number(workLoc.lng) };
+    const radius = Math.min(100, Math.max(50, workLoc.radiusMeters ?? 100));
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (autoLeftRef.current) return;
+        const dist = distanceMeters(pos.coords.latitude, pos.coords.longitude, site.lat, site.lng);
+        if (dist <= radius) return;
+        autoLeftRef.current = true;
+        const loc = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+        setAttendance((prev) =>
+          prev.map((r) =>
+            r.id === myToday.id
+              ? {
+                  ...r,
+                  checkOut: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
+                  checkOutLocation: `${loc} (مغادرة تلقائية ~${Math.round(dist)}م)`,
+                  status: "active",
+                }
+              : r
+          )
+        );
+        toast.info(`تم إنهاء الشيفت تلقائياً لخروجك أكثر من ${radius}م من «${workLoc.name}»`);
+      },
+      () => undefined,
+      { enableHighAccuracy: true, maximumAge: 10000 },
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [isAdmin, myToday?.id, myToday?.checkIn, myToday?.checkOut, selfUserId]);
+
   const summaryTint = [
     "bg-primary/5 border-primary/25",
     "bg-info/5 border-info/25",
@@ -312,7 +380,7 @@ export default function AttendancePage() {
     <div className="space-y-6">
       <PageHeader
         title="الحضور والانصراف"
-        subtitle="ملخص وقت العمل والتأخير والساعات الزائدة لكل موظف أسبوعياً وشهرياً"
+        subtitle="المغادرة التلقائية عند 100م — جاهز لربط جهاز بصمة عبر API"
         actionLabel={canManageAll ? "إضافة سجل حضور" : undefined}
         onAction={canManageAll ? () => navigate("/hr/attendance/record/new") : undefined}
         onPrint={() =>
@@ -388,8 +456,9 @@ export default function AttendancePage() {
         <CardHeader className="pb-2">
           <CardTitle className="text-base">ملخص حسب الموظف (كروت)</CardTitle>
           <p className="text-xs text-muted-foreground">
-            صافي العمل بعد خصم ساعة راحة عند يوم يزيد عن 6 ساعات؛ التأخير بعد 08:05؛
-            الزيادة عن 8 ساعات صافية.
+            وقت اليوم يبدأ من الصفر كل يوم ثم يُرحَّل إلى وقت الأسبوع. الإجازة يوم كامل منفصل.
+            التأخير والانصراف المبكر جزء من اليوم ويُخصمان من رصيد {MONTHLY_EMERGENCY_HOURS} ساعات طارئة شهرياً.
+            الإضافي بعد الساعة {DEFAULT_OT_AFTER_HOUR} على وردية 11 ساعة.
           </p>
           <div className="flex flex-wrap gap-4 pt-2">
             <div className="space-y-1">
@@ -422,6 +491,7 @@ export default function AttendancePage() {
                 <CardHeader className="pb-2">
                   <CardTitle className="text-lg">{row.name}</CardTitle>
                   <p className="text-xs text-muted-foreground">{row.department || "—"}</p>
+                  <p className="text-xs text-muted-foreground">الشيفت: {row.shiftName} — {row.shiftHours} ساعة</p>
                   <p className="text-sm font-medium text-primary mt-1">
                     نسبة الحضور خلال الفترة: {row.attendPct}
                   </p>
@@ -429,6 +499,13 @@ export default function AttendancePage() {
                 </CardHeader>
                 <CardContent className="space-y-2 text-sm">
                   <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-md bg-primary/10 p-2 col-span-2">
+                      <p className="text-xs text-muted-foreground">وقت اليوم</p>
+                      <p className="font-bold">{row.todayNet}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        تأخير {row.todayDelay} — انصراف مبكر {row.todayEarly}
+                      </p>
+                    </div>
                     <div className="rounded-md bg-muted/40 p-2">
                       <p className="text-xs text-muted-foreground">وقت الأسبوع</p>
                       <p className="font-bold">{row.weekNet}</p>
@@ -438,12 +515,12 @@ export default function AttendancePage() {
                       <p className="font-bold">{row.monthNet}</p>
                     </div>
                     <div className="rounded-md bg-warning/10 p-2">
-                      <p className="text-xs text-muted-foreground">تأخير أسبوع</p>
-                      <p className="font-bold">{row.weekDelay}</p>
+                      <p className="text-xs text-muted-foreground">تأخير + انصراف مبكر (أسبوع)</p>
+                      <p className="font-bold">{row.weekDelay} / {row.weekEarly}</p>
                     </div>
                     <div className="rounded-md bg-warning/10 p-2">
-                      <p className="text-xs text-muted-foreground">تأخير شهر</p>
-                      <p className="font-bold">{row.monthDelay}</p>
+                      <p className="text-xs text-muted-foreground">تأخير + انصراف مبكر (شهر)</p>
+                      <p className="font-bold">{row.monthDelay} / {row.monthEarly}</p>
                     </div>
                     <div className="rounded-md bg-primary/10 p-2">
                       <p className="text-xs text-muted-foreground">زيادة أسبوع</p>
@@ -452,6 +529,47 @@ export default function AttendancePage() {
                     <div className="rounded-md bg-primary/10 p-2">
                       <p className="text-xs text-muted-foreground">زيادة شهر</p>
                       <p className="font-bold">{row.monthOt}</p>
+                    </div>
+                    <div className="rounded-md bg-info/10 p-2 col-span-2">
+                      <p className="text-xs text-muted-foreground">
+                        رصيد {MONTHLY_EMERGENCY_HOURS} ساعات طارئة ({monthRef})
+                      </p>
+                      <p className="font-bold">
+                        متبقي {formatHoursDecimal(row.pool.remainingHours)} — مستخدم {formatHoursDecimal(row.pool.usedHours)}
+                        {row.pool.excessHours > 0
+                          ? ` — زائد يُخصم ${formatHoursDecimal(row.pool.excessHours)}`
+                          : ""}
+                      </p>
+                      {canManageAll && (
+                        <div className="flex items-center gap-2 mt-2">
+                          <Input
+                            className="h-10 w-40 min-w-[10rem]"
+                            type="text"
+                            inputMode="decimal"
+                            value={allowanceDraft[row.employeeId] ?? String(row.pool.extraHours || "")}
+                            onChange={(e) =>
+                              setAllowanceDraft((d) => ({ ...d, [row.employeeId]: e.target.value }))
+                            }
+                          />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const extra = Number(allowanceDraft[row.employeeId] || "0") || 0;
+                              saveTimeAllowanceOverride({
+                                employeeId: row.employeeId,
+                                periodKey: monthRef,
+                                extraHours: extra,
+                              });
+                              setAllowanceTick((n) => n + 1);
+                              toast.success("تم تعديل رصيد الساعات الطارئة");
+                              setAllowanceDraft((d) => ({ ...d, [row.employeeId]: String(extra) }));
+                            }}
+                          >
+                            حفظ الساعات
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </CardContent>
@@ -490,7 +608,7 @@ export default function AttendancePage() {
                   <p className="text-xs text-muted-foreground">{row.department}</p>
                   <div className="grid grid-cols-3 gap-2 text-sm">
                     <div className="rounded-md bg-muted/40 p-2">
-                      <p className="text-xs text-muted-foreground">التاريخ</p>
+                      <p className="text-xs text-muted-foreground">التقويم</p>
                       <p>{row.date}</p>
                     </div>
                     <div className="rounded-md bg-muted/40 p-2">
@@ -502,6 +620,24 @@ export default function AttendancePage() {
                       <p className="font-mono">{row.checkOut}</p>
                     </div>
                   </div>
+                  {(() => {
+                    const m = row.checkIn && row.checkIn !== "-" ? metricsFor(row) : null;
+                    if (!m) return null;
+                    const leaveDay = row.status === "inactive";
+                    return (
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <div className="rounded-md bg-muted/30 p-2">
+                          ساعات اليوم: {formatHoursDecimal(m.hours)} — جزء الوردية:{" "}
+                          {(m.portion * 100).toFixed(0)}%
+                        </div>
+                        <div className="rounded-md bg-muted/30 p-2">
+                          {leaveDay
+                            ? "إجازة (يوم كامل)"
+                            : `تأخير ${formatDurationMinutes(m.delayMin)} — انصراف مبكر ${formatDurationMinutes(m.earlyMin)}`}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <p className="text-[11px] text-muted-foreground">
                     مكان الحضور: {row.workLocationName || "—"} — الشيفت: {row.shiftName || "—"}
                     {row.holidayDouble ? " — أجر مضاعف (عطلة)" : ""}

@@ -50,6 +50,8 @@ export type PayrollCalcSettings = {
   annualRetention: number;
   applyPerformanceToAnnual: boolean;
   delayHoursPerDay: number;
+  /** الراتب المدخل صافٍ في اليد — يُحسب التأمين والضريبة عكسياً للعرض */
+  netSalaryInput: boolean;
 };
 
 export const DEFAULT_PAYROLL_CALC_SETTINGS: PayrollCalcSettings = {
@@ -64,7 +66,8 @@ export const DEFAULT_PAYROLL_CALC_SETTINGS: PayrollCalcSettings = {
   annualSplitMonths: ISLAM_ANNUAL_SPLIT_MONTHS,
   annualRetention: ISLAM_ANNUAL_RETENTION,
   applyPerformanceToAnnual: false,
-  delayHoursPerDay: 8,
+  delayHoursPerDay: 11,
+  netSalaryInput: false,
 };
 
 export function n(s?: string | number | null): number {
@@ -146,6 +149,31 @@ export function islamAnnualTax(annualTaxable: number, brackets: TaxBracket[] = D
   return 0;
 }
 
+/** معادلة عكسية: الصافي في اليد → حصة التأمين وضريبة كسب العمل للعرض المنفصل */
+export function reverseStatutoryFromNet(
+  netPay: number,
+  insuredSalary: number,
+  settings: PayrollCalcSettings,
+): { impliedGross: number; insuranceAmount: number; monthlyTax: number } {
+  const net = clampNonNegative(netPay);
+  const siBase = clampNonNegative(insuredSalary);
+  const insuranceAmount = siBase <= 0 ? 0 : Math.round(siBase * settings.employeeSiRate * 100) / 100;
+  const monthlyExemption = settings.personalExemptionAnnual / 12;
+  let impliedGross = net + insuranceAmount;
+  for (let i = 0; i < 12; i++) {
+    const monthlyTaxable = impliedGross - monthlyExemption - insuranceAmount;
+    const monthlyTax = islamAnnualTax(monthlyTaxable * 12, settings.taxBrackets) / 12;
+    const next = net + insuranceAmount + monthlyTax;
+    if (Math.abs(next - impliedGross) < 0.01) {
+      return { impliedGross: next, insuranceAmount, monthlyTax };
+    }
+    impliedGross = next;
+  }
+  const monthlyTaxable = impliedGross - monthlyExemption - insuranceAmount;
+  const monthlyTax = islamAnnualTax(monthlyTaxable * 12, settings.taxBrackets) / 12;
+  return { impliedGross, insuranceAmount, monthlyTax };
+}
+
 export function resolveWorkDays(settings?: Partial<PayrollCalcSettings>, actualDays?: number): number {
   const mode = settings?.workDaysMode || "fixed26";
   if (mode === "fixed30") return 30;
@@ -185,19 +213,35 @@ export function computeIslamSalary(input: IslamSalaryInput, actualWorkDays?: num
   const netPaid = grossDue - totalDeducted;
   const monthlyExemption = merged.personalExemptionAnnual / 12;
   const siBase = clampNonNegative(input.insuredSalary) + siExtra;
-  const insuranceAmount =
-    input.insuranceAmount && input.insuranceAmount > 0
-      ? input.insuranceAmount
-      : Math.round(siBase * merged.employeeSiRate * 100) / 100;
+  let insuranceAmount = 0;
+  if (siBase <= 0) {
+    insuranceAmount = 0;
+  } else if (input.insuranceAmount && input.insuranceAmount > 0) {
+    insuranceAmount = input.insuranceAmount;
+  } else {
+    insuranceAmount = Math.round(siBase * merged.employeeSiRate * 100) / 100;
+  }
   const companyInsurance =
-    input.companyInsurance && input.companyInsurance > 0
-      ? input.companyInsurance
-      : Math.round(siBase * merged.companySiRate * 100) / 100;
+    siBase <= 0
+      ? 0
+      : input.companyInsurance && input.companyInsurance > 0
+        ? input.companyInsurance
+        : Math.round(siBase * merged.companySiRate * 100) / 100;
   const martyrsWage = (grossDue * merged.martyrsPer10000) / 10_000;
-  const monthlyTaxable = grossDue - monthlyExemption - insuranceAmount - taxExempt;
-  const annualTaxable = monthlyTaxable * 12;
-  const annualTax = islamAnnualTax(annualTaxable, merged.taxBrackets);
-  const monthlyTax = annualTax / 12;
+  let monthlyTaxable = grossDue - monthlyExemption - insuranceAmount - taxExempt;
+  let annualTaxable = monthlyTaxable * 12;
+  let annualTax = islamAnnualTax(annualTaxable, merged.taxBrackets);
+  let monthlyTax = annualTax / 12;
+  if (merged.netSalaryInput) {
+    const rev = reverseStatutoryFromNet(clampNonNegative(input.workerSalary), siBase, merged);
+    if (!(input.insuranceAmount && input.insuranceAmount > 0) || siBase <= 0) {
+      insuranceAmount = rev.insuranceAmount;
+    }
+    monthlyTax = rev.monthlyTax;
+    annualTax = monthlyTax * 12;
+    monthlyTaxable = rev.impliedGross - monthlyExemption - insuranceAmount - taxExempt;
+    annualTaxable = monthlyTaxable * 12;
+  }
   return {
     ...input,
     totalExtra,
@@ -239,11 +283,14 @@ export function computeIslamAnnualBonus(
   return { bonusAmount: effective, monthlyShare, twelveMonthPayout };
 }
 
+export const OT_MONTH_DAYS = 30;
+export const OT_SHIFT_HOURS = 11;
+
 export function overtimeFromHours(
   monthlyGross: number,
   hours: number,
-  workDays = ISLAM_WORK_DAYS,
-  hoursPerDay = 8,
+  workDays = OT_MONTH_DAYS,
+  hoursPerDay = OT_SHIFT_HOURS,
 ) {
   const daily = workDays > 0 ? monthlyGross / workDays : 0;
   const hourly = hoursPerDay > 0 ? daily / hoursPerDay : 0;

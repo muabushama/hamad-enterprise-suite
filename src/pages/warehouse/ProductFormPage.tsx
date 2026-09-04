@@ -298,23 +298,26 @@ export default function ProductFormPage() {
   useEffect(() => {
     const rows = loadCatalog(DEFAULT_CATALOG);
     if (isNew) {
-      setP({
-        id: nextCatalogId(rows),
-        nameAr: "",
-        supplierCodes: [],
-        barcodes: [],
-        unitPiece: "قطعة",
-        piecesPerUnit: 1,
-        preferredUnit: "قطعة",
-        saleMode: "final",
-        showInSales: true,
-        assemblyLines: [],
-        comboLines: [],
-        productType: "single",
-        branchIds: [],
-        branchStocks: [],
+      setP((prev) => {
+        if (prev && !productId) return prev;
+        return {
+          id: nextCatalogId(rows),
+          nameAr: "",
+          supplierCodes: [],
+          barcodes: [],
+          unitPiece: "قطعة",
+          piecesPerUnit: 1,
+          preferredUnit: "قطعة",
+          saleMode: "final",
+          showInSales: true,
+          assemblyLines: [],
+          comboLines: [],
+          productType: "single",
+          branchIds: [],
+          branchStocks: [],
+        };
       });
-      setPrevBranchStocks([]);
+      setPrevBranchStocks((prev) => (prev.length ? prev : []));
       setReady(true);
       return;
     }

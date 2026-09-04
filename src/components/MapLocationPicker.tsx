@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { MapPin } from "lucide-react";
+import { MapPin, Crosshair } from "lucide-react";
+import { toast } from "sonner";
 import { buildMapsUrl, parseLatLng, toGoogleMapsUrl } from "@/lib/mapsLocation";
 
 type Props = {
@@ -60,6 +61,28 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
     };
   }, [open, value]);
 
+  const useCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      toast.error("المتصفح لا يدعم تحديد الموقع");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setPicked({ lat, lng });
+        onChange(buildMapsUrl(lat, lng));
+        if (mapRef.current) {
+          mapRef.current.setView([lat, lng], 17);
+          markerRef.current?.setLatLng([lat, lng]);
+        }
+        toast.success("تم جلب موقعك الحالي وحفظ الرابط");
+      },
+      () => toast.error("تعذر قراءة الموقع — اسمح بالـ GPS"),
+      { enableHighAccuracy: true, timeout: 12000 },
+    );
+  };
+
   const searchPlace = async () => {
     const q = query.trim();
     if (!q) return;
@@ -87,6 +110,10 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
         <Button type="button" variant="outline" className="shrink-0 gap-1" onClick={() => setOpen(true)}>
           <MapPin className="h-4 w-4" />
           فتح الخرائط
+        </Button>
+        <Button type="button" variant="secondary" className="shrink-0 gap-1" onClick={useCurrentLocation}>
+          <Crosshair className="h-4 w-4" />
+          موقعي الحالي
         </Button>
         {value && (
           <Button
@@ -120,6 +147,9 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
             />
             <Button type="button" onClick={() => void searchPlace()}>
               بحث
+            </Button>
+            <Button type="button" variant="secondary" onClick={useCurrentLocation}>
+              موقعي الحالي
             </Button>
           </div>
           <div ref={mapEl} className="h-[420px] w-full overflow-hidden rounded-md border" />

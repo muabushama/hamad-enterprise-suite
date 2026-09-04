@@ -21,6 +21,8 @@ export type PaymentPlan = {
   partyName: string;
   invoiceId?: string;
   invoiceKind?: "sales" | "purchase";
+  /** حساب مفتوح متراكم بدون ربط بفاتورة */
+  openAccount?: boolean;
   totalAmount: number;
   startDate: string;
   notes?: string;

@@ -162,7 +162,7 @@ export function IslamSalarySheet({
               <Th>الاسم</Th>
               <Th>الوظيفة</Th>
               <Th hint="يُعدَّل عند تغير الحد الأدنى التأميني">الراتب الأساسي التأميني</Th>
-              <Th>الراتب الأساسي للعامل</Th>
+              <Th hint="الراتب الصافي في اليد — التأمين والضريبة يُحسبان عكسياً للعرض">الراتب الأساسي للعامل (صافي)</Th>
               <Th hint="حسب القيمة المراد الوصول لها للمرتب">بدلات</Th>
               <Th hint="حسب القيمة المراد الوصول لها للمرتب">حافز عمل</Th>
               <Th hint="حسب القيمة المراد الوصول لها للمرتب">مكافأة شهرية</Th>
@@ -273,12 +273,16 @@ export function IslamSalarySheet({
                   <Cell readOnly value={row.monthlyPersonalExemption || "0"} />
                 </Td>
                 <Td>
-                  <Cell
-                    value={row.insuranceAmount || row.employeeSiShare || ""}
-                    onChange={(v) => patch(row, "insuranceAmount", v)}
-                    readOnly={!canEdit}
-                    title="فارغ = التأميني × 11%"
-                  />
+                  {n(row.insuredSalary) <= 0 ? (
+                    <Cell readOnly value="—" title="التأميني صفر — حصة العامل ملغاة" />
+                  ) : (
+                    <Cell
+                      value={row.insuranceAmount || row.employeeSiShare || ""}
+                      onChange={(v) => patch(row, "insuranceAmount", v)}
+                      readOnly={!canEdit}
+                      title="فارغ = التأميني × 11% — أو معادلة عكسية من الصافي"
+                    />
+                  )}
                 </Td>
                 <Td computed>
                   <Cell readOnly value={row.monthlyTaxableBase || "0"} />
@@ -355,14 +359,14 @@ export function IslamSalarySheet({
 function OvertimeHelper() {
   const [monthly, setMonthly] = useState("12000");
   const m = n(monthly);
-  const daily = m / 26;
-  const per12 = daily / 12;
-  const perMinute = per12 / 60;
+  const daily = m / 30;
+  const hourly = daily / 11;
+  const perMinute = hourly / 60;
   const value120 = perMinute * 120;
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-sm">محول الوقت الإضافي (من النموذج)</CardTitle>
+        <CardTitle className="text-sm">محول الوقت الإضافي (30 يوماً × وردية 11 ساعة — الإضافي بعد الساعة 12)</CardTitle>
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-5">
         <div>
@@ -370,12 +374,12 @@ function OvertimeHelper() {
           <Input value={monthly} onChange={(e) => setMonthly(e.target.value)} />
         </div>
         <div>
-          <Label className="text-xs">يومي ÷ 26</Label>
+          <Label className="text-xs">يومي ÷ 30</Label>
           <Input readOnly className="bg-amber-50" value={fmtMoney(daily)} />
         </div>
         <div>
-          <Label className="text-xs">÷ 12</Label>
-          <Input readOnly className="bg-amber-50" value={fmtMoney(per12)} />
+          <Label className="text-xs">ساعة ÷ 11</Label>
+          <Input readOnly className="bg-amber-50" value={fmtMoney(hourly)} />
         </div>
         <div>
           <Label className="text-xs">÷ 60 (دقيقة)</Label>

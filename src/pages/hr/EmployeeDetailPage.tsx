@@ -75,7 +75,8 @@ export default function EmployeeDetailPage() {
     { label: "الراتب", value: `${emp.salary} ج.م` },
     { label: "تاريخ التعيين", value: emp.joinDate },
     { label: "العمر عند العمل", value: emp.ageAtWork || "—" },
-    { label: "أيام الإجازة السنوية", value: String(emp.annualLeaveDays ?? 21) },
+    { label: "أيام الإجازة السنوية", value: String(emp.annualLeaveDays ?? 15) },
+    { label: "حساب الإضافي", value: `${emp.overtimeMonthDays ?? 30} يوم / وردية ${emp.overtimeShiftHours ?? 11}س / بعد الساعة ${emp.overtimeAfterHour ?? 12}` },
     { label: "بريد الدخول", value: emp.loginEmail ? <span dir="ltr" className="font-mono text-sm">{emp.loginEmail}</span> : "—" },
     {
       label: "الحالة الاجتماعية",

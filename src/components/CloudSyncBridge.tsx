@@ -1,22 +1,27 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 
-/** يعيد قراءة الصفحة النشطة بعد وصول نسخة سحابية حتى تتحدث كل الحسابات والجداول. */
-export function CloudSyncBridge({ children }: { children: ReactNode }) {
-  const [revision, setRevision] = useState(0);
+function isEditingField(el: Element | null) {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  return Boolean(el.closest("input, textarea, select, [contenteditable='true']"));
+}
 
+/**
+ * بعد وصول نسخة سحابية: نحدّث القوائم بدون إعادة تركيب الفورم،
+ * عشان الكتابة في الحقول ما تتنضفّش ولا التركيز يضيع.
+ */
+export function CloudSyncBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
     const refresh = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setRevision((value) => value + 1), 75);
+      if (isEditingField(document.activeElement)) return;
+      window.dispatchEvent(new Event("erp-catalog-updated"));
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => {
-      if (timer) clearTimeout(timer);
-      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    };
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
   }, []);
 
-  return <div key={revision} className="contents">{children}</div>;
+  return <div className="contents">{children}</div>;
 }
