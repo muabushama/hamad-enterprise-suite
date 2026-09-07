@@ -65,7 +65,14 @@ export default function PayrollPage() {
 
   useEffect(() => {
     reload(periodKey);
-    const refresh = () => reload(periodKey);
+    const refresh = () => {
+      const el = document.activeElement;
+      if (el instanceof HTMLElement) {
+        const tag = el.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return;
+      }
+      reload(periodKey);
+    };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
   }, [location.pathname, periodKey]);

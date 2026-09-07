@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { fmtMoney, n } from "@/lib/islamPayrollEngine";
 import {
@@ -11,6 +11,10 @@ import { CommissionPayslip, SalaryPayslips } from "@/components/hr/IslamPayslips
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+
+function isNumericDraft(s: string) {
+  return s === "" || /^-?[\d٠-٩۰-۹]*[.,٫]?\d*$/.test(s.trim());
+}
 
 function Cell({
   value,
@@ -27,21 +31,37 @@ function Cell({
   wide?: boolean;
   title?: string;
 }) {
+  const [draft, setDraft] = useState(value ?? "");
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(value ?? "");
+  }, [value]);
+
   return (
     <input
       title={title}
       readOnly={readOnly}
-      value={value}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+        setDraft(value ?? "");
+      }}
       onChange={(e) => {
         const next = e.target.value;
-        if (!text && n(next) < 0) return;
+        if (!text && !isNumericDraft(next)) return;
+        setDraft(next);
         onChange?.(next);
       }}
+      onBlur={() => {
+        focusedRef.current = false;
+        onChange?.(draft);
+      }}
       className={cn(
-        "h-7 rounded border border-transparent bg-transparent px-1 text-[11px] outline-none",
-        wide ? "min-w-[7rem] w-full" : "min-w-[4.25rem] w-full",
+        "h-7 w-full bg-transparent px-1 text-[11px] outline-none",
+        wide ? "min-w-[7rem]" : "min-w-[4.25rem]",
         text ? "text-right" : "text-left tabular-nums",
-        readOnly ? "bg-amber-50/80 font-semibold" : "hover:border-border focus:border-primary focus:bg-background",
+        readOnly ? "bg-amber-50/80 font-semibold" : "focus:bg-background",
       )}
     />
   );
@@ -63,7 +83,7 @@ function Th({ children, hint, computed }: { children: ReactNode; hint?: string; 
     <th
       title={hint}
       className={cn(
-        "sticky top-0 z-10 whitespace-nowrap border-b px-1 py-2 text-right text-[10px] font-bold leading-tight",
+        "sticky top-0 z-10 whitespace-nowrap border border-slate-300 px-1 py-2 text-right text-[10px] font-bold leading-tight",
         computed ? "bg-amber-100" : "bg-slate-100",
       )}
     >
@@ -76,7 +96,7 @@ function Td({ children, computed, orange }: { children: ReactNode; computed?: bo
   return (
     <td
       className={cn(
-        "border-b px-0.5 py-0.5",
+        "border border-slate-300 px-0.5 py-0.5",
         computed && "bg-amber-50/70",
         orange && "bg-orange-50/80",
       )}
@@ -155,7 +175,7 @@ export function IslamSalarySheet({
   return (
     <div className="space-y-4">
       <div className="overflow-auto rounded-xl border bg-card" style={{ maxHeight: "70vh" }}>
-        <table className="w-max min-w-full border-collapse">
+        <table className="w-max min-w-full border-collapse border border-slate-300">
           <thead>
             <tr>
               <Th hint="الكود">الكود</Th>
@@ -207,25 +227,25 @@ export function IslamSalarySheet({
                   <Cell text wide value={row.jobTitle || ""} onChange={(v) => patch(row, "jobTitle", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.insuredSalary || "0"} onChange={(v) => patch(row, "insuredSalary", v)} readOnly={!canEdit} />
+                  <Cell value={row.insuredSalary ?? ""} onChange={(v) => patch(row, "insuredSalary", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.baseSalary} onChange={(v) => patch(row, "baseSalary", v)} readOnly={!canEdit} />
+                  <Cell value={row.baseSalary ?? ""} onChange={(v) => patch(row, "baseSalary", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.allowance1 || "0"} onChange={(v) => patch(row, "allowance1", v)} readOnly={!canEdit} />
+                  <Cell value={row.allowance1 ?? ""} onChange={(v) => patch(row, "allowance1", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.incentiveFixed || "0"} onChange={(v) => patch(row, "incentiveFixed", v)} readOnly={!canEdit} />
+                  <Cell value={row.incentiveFixed ?? ""} onChange={(v) => patch(row, "incentiveFixed", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.bonuses || "0"} onChange={(v) => patch(row, "bonuses", v)} readOnly={!canEdit} />
+                  <Cell value={row.bonuses ?? ""} onChange={(v) => patch(row, "bonuses", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.grants || "0"} onChange={(v) => patch(row, "grants", v)} readOnly={!canEdit} />
+                  <Cell value={row.grants ?? ""} onChange={(v) => patch(row, "grants", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.overtimePay || "0"} onChange={(v) => patch(row, "overtimePay", v)} readOnly={!canEdit} />
+                  <Cell value={row.overtimePay ?? ""} onChange={(v) => patch(row, "overtimePay", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
                   <Cell readOnly value={row.totalExtra || "0"} />
@@ -234,34 +254,34 @@ export function IslamSalarySheet({
                   <Cell readOnly value={row.totalSalaryAllowances || "0"} />
                 </Td>
                 <Td>
-                  <Cell value={row.workRelated || "0"} onChange={(v) => patch(row, "workRelated", v)} readOnly={!canEdit} />
+                  <Cell value={row.workRelated ?? ""} onChange={(v) => patch(row, "workRelated", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.withdrawals || "0"} onChange={(v) => patch(row, "withdrawals", v)} readOnly={!canEdit} />
+                  <Cell value={row.withdrawals ?? ""} onChange={(v) => patch(row, "withdrawals", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.debtRepayment || "0"} onChange={(v) => patch(row, "debtRepayment", v)} readOnly={!canEdit} />
+                  <Cell value={row.debtRepayment ?? ""} onChange={(v) => patch(row, "debtRepayment", v)} readOnly={!canEdit} />
                 </Td>
                 <Td orange>
-                  <Cell value={row.companyInsurance || "0"} onChange={(v) => patch(row, "companyInsurance", v)} readOnly={!canEdit} />
+                  <Cell value={row.companyInsurance ?? ""} onChange={(v) => patch(row, "companyInsurance", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
                   <Cell readOnly value={row.martyrsWage || "0"} />
                 </Td>
                 <Td>
-                  <Cell value={row.penaltyDays || "0"} onChange={(v) => patch(row, "penaltyDays", v)} readOnly={!canEdit} />
+                  <Cell value={row.penaltyDays ?? ""} onChange={(v) => patch(row, "penaltyDays", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.absenceDelayDays || "0"} onChange={(v) => patch(row, "absenceDelayDays", v)} readOnly={!canEdit} />
+                  <Cell value={row.absenceDelayDays ?? ""} onChange={(v) => patch(row, "absenceDelayDays", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
                   <Cell readOnly value={row.totalPenaltyAbsence || "0"} />
                 </Td>
                 <Td>
-                  <Cell value={row.branchPenalty1 || "0"} onChange={(v) => patch(row, "branchPenalty1", v)} readOnly={!canEdit} />
+                  <Cell value={row.branchPenalty1 ?? ""} onChange={(v) => patch(row, "branchPenalty1", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <Cell value={row.branchPenalty2 || "0"} onChange={(v) => patch(row, "branchPenalty2", v)} readOnly={!canEdit} />
+                  <Cell value={row.branchPenalty2 ?? ""} onChange={(v) => patch(row, "branchPenalty2", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
                   <Cell readOnly value={row.totalDeductedPlusExtra || "0"} />
@@ -277,7 +297,7 @@ export function IslamSalarySheet({
                     <Cell readOnly value="—" title="التأميني صفر — حصة العامل ملغاة" />
                   ) : (
                     <Cell
-                      value={row.insuranceAmount || row.employeeSiShare || ""}
+                      value={row.insuranceAmount ?? row.employeeSiShare ?? ""}
                       onChange={(v) => patch(row, "insuranceAmount", v)}
                       readOnly={!canEdit}
                       title="فارغ = التأميني × 11% — أو معادلة عكسية من الصافي"
