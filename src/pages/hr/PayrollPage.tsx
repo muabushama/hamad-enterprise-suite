@@ -34,6 +34,7 @@ import {
 import { fmtMoney, n, parsePeriodKey, periodKeyOf } from "@/lib/islamPayrollEngine";
 import { createPayrollJournal } from "@/lib/journalEntries";
 import { IslamSalarySheet } from "@/components/hr/IslamPayrollSheets";
+import { applyLinkedEmployeeFields } from "@/lib/payrollEmployeeSync";
 import { EmployeeStatement, SalaryPayslips } from "@/components/hr/IslamPayslips";
 import { PayrollCustomItemsPanel, PayrollDebtsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
@@ -291,6 +292,7 @@ export default function PayrollPage() {
                 return;
               }
               setPayroll((prev) => prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r)));
+              applyLinkedEmployeeFields(id, patch);
             }}
           />
           {selected ? (

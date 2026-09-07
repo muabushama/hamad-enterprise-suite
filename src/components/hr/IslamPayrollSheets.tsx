@@ -7,6 +7,13 @@ import {
 } from "@/lib/payrollStorage";
 import { recomputeAnnual, recomputeCommission, type AnnualBonusPool, type AnnualIncentiveRow, type CommissionStoredRow } from "@/lib/payrollIslamStorage";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
+import { Link } from "react-router-dom";
+import {
+  loadSalaryColumnLabels,
+  saveSalaryColumnLabel,
+  salaryColumnLabel,
+  SALARY_COLUMN_HINTS,
+} from "@/lib/payrollColumnLabels";
 import { CommissionPayslip, SalaryPayslips } from "@/components/hr/IslamPayslips";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -67,14 +74,53 @@ function Cell({
   );
 }
 
-function NameCell({ id, name }: { id: string; name: string }) {
+function NameCell({
+  id,
+  name,
+  canEdit,
+  onChange,
+}: {
+  id: string;
+  name: string;
+  canEdit?: boolean;
+  onChange?: (v: string) => void;
+}) {
   return (
     <span className="flex min-w-[8rem] items-center gap-1 px-1 text-xs font-semibold">
-      {name}
+      {canEdit ? <Cell text wide value={name} onChange={onChange} /> : name}
       {isPayrollDemoId(id) ? (
         <span className="rounded bg-amber-200 px-1 py-px text-[9px] font-bold text-amber-950">تجريبي</span>
-      ) : null}
+      ) : (
+        <Link
+          to={`/hr/employees/${id}`}
+          className="text-[10px] text-primary underline-offset-2 hover:underline"
+          onClick={(e) => e.stopPropagation()}
+        >
+          الملف
+        </Link>
+      )}
     </span>
+  );
+}
+
+function HeaderCell({
+  colKey,
+  computed,
+  canEdit,
+  labels,
+  onLabel,
+}: {
+  colKey: string;
+  computed?: boolean;
+  canEdit: boolean;
+  labels: Record<string, string>;
+  onLabel: (key: string, value: string) => void;
+}) {
+  const label = salaryColumnLabel(colKey, labels);
+  return (
+    <Th hint={SALARY_COLUMN_HINTS[colKey]} computed={computed}>
+      {canEdit ? <Cell text value={label} onChange={(v) => onLabel(colKey, v)} /> : label}
+    </Th>
   );
 }
 
@@ -124,6 +170,8 @@ export function IslamSalarySheet({
   year: number;
 }) {
   const selected = rows.find((r) => r.id === selectedId) || rows[0];
+  const [labels, setLabels] = useState(loadSalaryColumnLabels);
+  const onLabel = (key: string, value: string) => setLabels(saveSalaryColumnLabel(key, value));
   const totals = useMemo(() => {
     const keys: Array<keyof PayrollStoredRow> = [
       "insuredSalary",
@@ -178,36 +226,36 @@ export function IslamSalarySheet({
         <table className="w-max min-w-full border-collapse border border-slate-300">
           <thead>
             <tr>
-              <Th hint="الكود">الكود</Th>
-              <Th>الاسم</Th>
-              <Th>الوظيفة</Th>
-              <Th hint="يُعدَّل عند تغير الحد الأدنى التأميني">الراتب الأساسي التأميني</Th>
-              <Th hint="الراتب الصافي في اليد — التأمين والضريبة يُحسبان عكسياً للعرض">الراتب الأساسي للعامل (صافي)</Th>
-              <Th hint="حسب القيمة المراد الوصول لها للمرتب">بدلات</Th>
-              <Th hint="حسب القيمة المراد الوصول لها للمرتب">حافز عمل</Th>
-              <Th hint="حسب القيمة المراد الوصول لها للمرتب">مكافأة شهرية</Th>
-              <Th hint="حسب القيمة المراد الوصول لها للمرتب">مكافأة إتمام أعمال</Th>
-              <Th hint="تُضاف كقيمة وليس عدد ساعات">حافز أجر يومي زائد</Th>
-              <Th computed hint="F+G+H+I+J">إجمالي الإضافي</Th>
-              <Th computed hint="E+K — الراتب المستحق (الضريبة لا تُخصم هنا)">الراتب المستحق</Th>
-              <Th hint="بالقيمة — يُزاد للصافي (يُطرح في المستقطع)">إضافي باسم العامل</Th>
-              <Th hint="المسحوبات الشهرية إن وجدت">مسحوبات</Th>
-              <Th hint="قسط سداد سلفة/مديونية">سداد مديونية</Th>
-              <Th hint="لا تُخصم من راتب الموظف">تأمينات</Th>
-              <Th computed hint="إجمالي المستحق × 5 / 10000">أسر الشهداء</Th>
-              <Th hint="أيام جزاء على أساس 26 يوم">عدد الجزاءات</Th>
-              <Th hint="أيام غياب وتأخير — الشهر 26 يوماً">عدد أيام الغياب والتأخيرات</Th>
-              <Th computed hint="(L/26)×R + (L/26)×S">إجمالي قيمة الجزاء والغياب</Th>
-              <Th hint="بالقيمة">جزاء آخر 1</Th>
-              <Th hint="بالقيمة">جزاء آخر 2</Th>
-              <Th computed hint="N+O+T+U+V−M">إجمالي المستقطع + الإضافي</Th>
-              <Th computed hint="L−W القيمة المنصرفة من الخزينة">الصافي المنصرف</Th>
-              <Th computed hint="20000÷12">الإعفاء الشخصي الشهري</Th>
-              <Th hint="إن فُرغ = التأميني × 11%">مبلغ التأمين</Th>
-              <Th computed hint="L−Y−Z">وعاء الفترة</Th>
-              <Th computed hint="الوعاء × 12">وعاء سنوي</Th>
-              <Th computed>الضريبة السنوية</Th>
-              <Th computed hint="السنوية ÷ 12">ضريبة كسب العمل الشهرية</Th>
+              <HeaderCell colKey="code" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="name" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="jobTitle" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="insuredSalary" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="baseSalary" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="allowance1" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="incentiveFixed" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="bonuses" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="grants" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="overtimePay" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="totalExtra" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="totalSalaryAllowances" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="workRelated" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="withdrawals" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="debtRepayment" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="companyInsurance" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="martyrsWage" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="penaltyDays" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="absenceDelayDays" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="totalPenaltyAbsence" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="branchPenalty1" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="branchPenalty2" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="totalDeductedPlusExtra" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="net" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="monthlyPersonalExemption" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="insuranceAmount" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="monthlyTaxableBase" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="annualTaxableBase" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="annualTax" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="monthlyIncomeTax" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
             </tr>
           </thead>
           <tbody>
@@ -221,7 +269,12 @@ export function IslamSalarySheet({
                   <Cell text value={row.code || ""} onChange={(v) => patch(row, "code", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
-                  <NameCell id={row.id} name={row.name} />
+                  <NameCell
+                    id={row.id}
+                    name={row.name}
+                    canEdit={canEdit}
+                    onChange={(v) => patch(row, "name", v)}
+                  />
                 </Td>
                 <Td>
                   <Cell text wide value={row.jobTitle || ""} onChange={(v) => patch(row, "jobTitle", v)} readOnly={!canEdit} />

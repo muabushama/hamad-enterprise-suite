@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,9 @@ import {
   getDepartmentPath,
 } from "@/lib/departmentsStorage";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { EmployeePayrollSheetCard } from "@/components/hr/EmployeePayrollSheetCard";
+import { useAuth } from "@/hooks/useAuth";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
 import { loadWarehouses } from "@/lib/warehouses";
@@ -25,11 +28,20 @@ import {
 export default function EmployeeDetailPage() {
   const { employeeId } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
+  const { isAdmin, isHrStaff, isEmployeePortal } = useAuth();
+  const canEditPayroll = (isAdmin || isHrStaff) && !isEmployeePortal;
 
+  const [empTick, setEmpTick] = useState(0);
   const emp = useMemo(() => {
     const list = loadEmployees(DEFAULT_EMPLOYEES);
     return list.find((e) => e.id === employeeId) ?? null;
-  }, [employeeId]);
+  }, [employeeId, empTick]);
+
+  useEffect(() => {
+    const refresh = () => setEmpTick((n) => n + 1);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+  }, []);
 
   const deptPath = useMemo(() => {
     if (!emp?.departmentId) return emp?.department ?? "—";
@@ -148,7 +160,7 @@ export default function EmployeeDetailPage() {
   ].filter((r) => !!r.value);
 
   return (
-    <div className="space-y-6 max-w-3xl mx-auto pb-10">
+    <div className="space-y-6 max-w-5xl mx-auto pb-10">
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" size="sm" asChild>
           <Link to="/hr/employees">
@@ -184,6 +196,12 @@ export default function EmployeeDetailPage() {
           </div>
         </CardContent>
       </Card>
+
+      <EmployeePayrollSheetCard
+        employeeId={emp.id}
+        canEdit={canEditPayroll}
+        onLinkedChange={() => setEmpTick((n) => n + 1)}
+      />
 
       {extra.length > 0 && (
         <Card>

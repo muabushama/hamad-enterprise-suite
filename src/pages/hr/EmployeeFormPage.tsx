@@ -30,6 +30,7 @@ import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsSt
 import { loadWarehouses } from "@/lib/warehouses";
 import { loadHrStaff } from "@/lib/hrStaffStorage";
 import { useAuth } from "@/hooks/useAuth";
+import { applyEmployeeToCurrentPayroll } from "@/lib/payrollEmployeeSync";
 
 function fmId() {
   return `fm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -477,6 +478,7 @@ export default function EmployeeFormPage() {
         ...buildExtraFields(),
       };
       saveEmployees([row, ...list]);
+      applyEmployeeToCurrentPayroll(row);
       toast.success("تم إضافة الموظف");
     } else if (editId) {
       const prev = list.find((e) => e.id === editId);
@@ -508,6 +510,7 @@ export default function EmployeeFormPage() {
         ...buildExtraFields(),
       };
       saveEmployees(list.map((e) => (e.id === editId ? row : e)));
+      applyEmployeeToCurrentPayroll(row);
       toast.success("تم تعديل بيانات الموظف");
     }
     navigate("/hr/employees");
