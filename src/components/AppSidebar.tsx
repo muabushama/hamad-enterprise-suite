@@ -4,7 +4,7 @@ import {
   MessageSquare, ChevronDown, TrendingUp, TrendingDown, Boxes,
   ClipboardList, DollarSign, UserCheck, Calendar, Calculator, Settings, LayoutList, MapPinned, MapPin,
   QrCode, Layers, Scale, Shield, History, Receipt, Banknote, Mic, Plus, Globe, Tags, Network, Clock, Home,
-  Container, Sparkles, Hand, Camera, Bot, Cpu
+  Container, Sparkles, Hand, Camera, Bot, Cpu, Gauge
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -150,6 +150,7 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "السياسات والعطل", url: "/hr/employees/holidays", icon: Calendar },
       { title: "المرتبات والموظفين", url: "/hr/payroll", icon: DollarSign },
       { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
+      { title: "مؤشر الأداء KPIs", url: "/hr/kpis", icon: Gauge },
     ],
   },
   {
@@ -196,6 +197,7 @@ export const employeePortalMenuGroups: NavMenuGroup[] = [
       { title: "الإجازات", url: "/hr/leaves", icon: UserCheck },
       { title: "راتبي", url: "/hr/payroll", icon: DollarSign },
       { title: "مهامي", url: "/hr/tasks", icon: ClipboardList },
+      { title: "مؤشر أدائي", url: "/hr/kpis", icon: Gauge },
       { title: "الرسائل", url: "/messages", icon: MessageSquare },
       { title: "البحث الصوتي", url: "/tools/voice-search", icon: Mic },
     ],
@@ -224,6 +226,7 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
       { title: "السياسات والعطل", url: "/hr/employees/holidays", icon: Calendar },
       { title: "المرتبات والموظفين", url: "/hr/payroll", icon: DollarSign },
       { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
+      { title: "مؤشر الأداء KPIs", url: "/hr/kpis", icon: Gauge },
     ],
   },
   {

@@ -77,6 +77,8 @@ import HolidaysPolicyPage from "./pages/hr/HolidaysPolicyPage";
 import HolidayPeriodFormPage from "./pages/hr/HolidayPeriodFormPage";
 import DepartmentFormPage from "./pages/hr/DepartmentFormPage";
 import TaskFormPage from "./pages/hr/TaskFormPage";
+import KpisPage from "./pages/hr/KpisPage";
+import KpiEmployeeDetailPage from "./pages/hr/KpiEmployeeDetailPage";
 import SupportTicketsPage from "./pages/support/SupportTicketsPage";
 import SuggestionsPage from "./pages/support/SuggestionsPage";
 import ContractsPage from "./pages/legal/ContractsPage";
@@ -133,6 +135,7 @@ const EMPLOYEE_PORTAL_PATHS = [
   "/hr/leaves",
   "/hr/payroll",
   "/hr/tasks",
+  "/hr/kpis",
   "/messages",
   "/tools/voice-search",
 ];
@@ -322,6 +325,8 @@ function ProtectedRoutes() {
         <Route path="/hr/tasks/new" element={<TaskFormPage />} />
         <Route path="/hr/tasks/:taskId/edit" element={<TaskFormPage />} />
         <Route path="/hr/tasks" element={<TasksPage />} />
+        <Route path="/hr/kpis/:employeeId" element={<KpiEmployeeDetailPage />} />
+        <Route path="/hr/kpis" element={<KpisPage />} />
         {/* Support & Maintenance */}
         <Route path="/support/tickets" element={<SupportTicketsPage />} />
         <Route path="/support/suggestions" element={<SuggestionsPage />} />

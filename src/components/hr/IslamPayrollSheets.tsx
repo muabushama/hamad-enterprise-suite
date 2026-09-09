@@ -15,6 +15,7 @@ import {
   SALARY_COLUMN_HINTS,
 } from "@/lib/payrollColumnLabels";
 import { CommissionPayslip, SalaryPayslips } from "@/components/hr/IslamPayslips";
+import { OvertimeHelper } from "@/components/hr/OvertimeHelper";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -426,44 +427,6 @@ export function IslamSalarySheet({
       <OvertimeHelper />
       {selected ? <SalaryPayslips row={recomputeNet(selected)} monthLabel={monthLabel} year={year} /> : null}
     </div>
-  );
-}
-
-function OvertimeHelper() {
-  const [monthly, setMonthly] = useState("12000");
-  const m = n(monthly);
-  const daily = m / 30;
-  const hourly = daily / 11;
-  const perMinute = hourly / 60;
-  const value120 = perMinute * 120;
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">محول الوقت الإضافي (30 يوماً × وردية 11 ساعة — الإضافي بعد الساعة 12)</CardTitle>
-      </CardHeader>
-      <CardContent className="grid gap-3 sm:grid-cols-5">
-        <div>
-          <Label className="text-xs">مرتب شهري مرجعي</Label>
-          <Input value={monthly} onChange={(e) => setMonthly(e.target.value)} />
-        </div>
-        <div>
-          <Label className="text-xs">يومي ÷ 30</Label>
-          <Input readOnly className="bg-amber-50" value={fmtMoney(daily)} />
-        </div>
-        <div>
-          <Label className="text-xs">ساعة ÷ 11</Label>
-          <Input readOnly className="bg-amber-50" value={fmtMoney(hourly)} />
-        </div>
-        <div>
-          <Label className="text-xs">÷ 60 (دقيقة)</Label>
-          <Input readOnly className="bg-amber-50" value={fmtMoney(perMinute, 4)} />
-        </div>
-        <div>
-          <Label className="text-xs">× 120 دقيقة</Label>
-          <Input readOnly className="bg-amber-50 font-semibold" value={fmtMoney(value120)} />
-        </div>
-      </CardContent>
-    </Card>
   );
 }
 
