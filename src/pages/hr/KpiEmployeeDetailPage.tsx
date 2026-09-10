@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { ArrowRight, Star, UserCog } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,7 +23,7 @@ const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "ما
 
 export default function KpiEmployeeDetailPage() {
   const { employeeId } = useParams<{ employeeId: string }>();
-  const { isAdmin, isHrStaff, isEmployeePortal, employeeName, hrStaffName, displayEmail } = useAuth();
+  const { isAdmin, isHrStaff, isEmployeePortal, employeeId: sessionEmployeeId, employeeName, hrStaffName, displayEmail } = useAuth();
   const canManage = (isAdmin || isHrStaff) && !isEmployeePortal;
   const reviewerName = employeeName || hrStaffName || displayEmail || "مدير";
 
@@ -61,6 +61,10 @@ export default function KpiEmployeeDetailPage() {
     () => (employeeId ? findKpiReview(employeeId, periodKey) : undefined),
     [employeeId, periodKey, tick],
   );
+
+  if (isEmployeePortal && sessionEmployeeId && employeeId !== sessionEmployeeId) {
+    return <Navigate to="/hr/kpis" replace />;
+  }
 
   if (!employee || !result) {
     return (
@@ -104,12 +108,14 @@ export default function KpiEmployeeDetailPage() {
             رجوع للمؤشرات
           </Link>
         </Button>
-        <Button variant="outline" size="sm" asChild>
-          <Link to={`/hr/employees/${employee.id}`}>
-            <UserCog className="h-4 w-4 ml-1" />
-            ملف الموظف
-          </Link>
-        </Button>
+        {!isEmployeePortal && (
+          <Button variant="outline" size="sm" asChild>
+            <Link to={`/hr/employees/${employee.id}`}>
+              <UserCog className="h-4 w-4 ml-1" />
+              ملف الموظف
+            </Link>
+          </Button>
+        )}
         {canManage && (
           <Button size="sm" onClick={() => setReviewOpen(true)}>
             <Star className="h-4 w-4 ml-1" />

@@ -6,6 +6,7 @@ import { summarizeByEmployee } from "@/lib/performanceAdjustmentsStorage";
 import { currentPeriodKey, loadPayroll } from "@/lib/payrollStorage";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
 import { findKpiReview, manualScoreOf } from "@/lib/hrKpiStorage";
+import { n as parseNum } from "@/lib/islamPayrollEngine";
 import {
   KPI_AXIS_KEYS,
   kpiGrade,
@@ -188,10 +189,10 @@ export function computeEmployeeKpi(
   const stats = taskStatsForPeriod(employee.id, periodKey);
   const perf = summarizeByEmployee(periodKey).find((p) => p.employeeId === employee.id);
   const payrollRow = loadPayroll(periodKey).find((r) => r.id === employee.id);
-  const baseSalary = Number(String(employee.salary || "0").replace(/,/g, "")) || 0;
-  const penalties = (perf?.penalties || 0) + Number(String(payrollRow?.penalties || "0").replace(/,/g, "") || 0);
+  const baseSalary = parseNum(employee.salary);
+  const penalties = (perf?.penalties || 0) + parseNum(payrollRow?.penalties);
   const incentives = (perf?.incentives || 0) + (perf?.bonuses || 0) + (perf?.grants || 0);
-  const penaltyDays = Number(String(payrollRow?.penaltyDays || "0").replace(/,/g, "")) || 0;
+  const penaltyDays = parseNum(payrollRow?.penaltyDays);
 
   const axes: Record<KpiAxisKey, KpiAxisResult> = {
     attendance: attendanceAxis(summary, periodKey, s),
