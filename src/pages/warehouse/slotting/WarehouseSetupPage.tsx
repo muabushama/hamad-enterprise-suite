@@ -16,6 +16,7 @@ import {
   type WarehouseLayout,
 } from "@/lib/slotting/layoutStorage";
 import { WarehouseViewer3D } from "@/components/slotting/WarehouseViewer3D";
+import { buildFloorLayout, planFloors, planSummary } from "@/lib/slotting/mokhzan1Plan";
 
 function toMm(value: number, unit: WarehouseLayout["unit"]): number {
   if (unit === "m") return Math.round(value * 1000);
@@ -37,6 +38,44 @@ export default function WarehouseSetupPage() {
   const [levels, setLevels] = useState("4");
   const [binsPerLevel, setBinsPerLevel] = useState("4");
   const [layout, setLayout] = useState<WarehouseLayout | null>(existing || null);
+  const [planFloorIndex, setPlanFloorIndex] = useState<number | null>(null);
+  const [planLevels, setPlanLevels] = useState("3");
+  const [planDepth, setPlanDepth] = useState("60");
+  const [planAisle, setPlanAisle] = useState("90");
+
+  const planOptions = () => ({
+    levels: Math.max(1, Number(planLevels) || 3),
+    rackDepthMm: Math.max(200, (Number(planDepth) || 60) * 10),
+    aisleMm: Math.max(600, (Number(planAisle) || 90) * 10),
+  });
+
+  const importFloor = (index: number) => {
+    const wh = warehouses.find((w) => w.id === warehouseId);
+    if (!wh) {
+      toast.error("اختر مخزناً أولاً");
+      return;
+    }
+    const floor = planFloors().find((f) => f.index === index);
+    if (!floor) return;
+    const next = buildFloorLayout(wh.id, floor, planOptions());
+    upsertLayout(next);
+    setLayout(next);
+    setPlanFloorIndex(index);
+    toast.success(`تم استيراد الدور ${floor.name} — ${next.racks.length} رف`);
+  };
+
+  const importAllFloors = () => {
+    const wh = warehouses.find((w) => w.id === warehouseId);
+    if (!wh) {
+      toast.error("اختر مخزناً أولاً");
+      return;
+    }
+    const built = planFloors().map((f) => buildFloorLayout(wh.id, f, planOptions()));
+    built.forEach((l) => upsertLayout(l));
+    setLayout(built[0]);
+    setPlanFloorIndex(0);
+    toast.success(`تم استيراد ${built.length} أدوار — ${built.reduce((s, l) => s + l.racks.length, 0)} رف`);
+  };
 
   const create = () => {
     const wh = warehouses.find((w) => w.id === warehouseId);
@@ -133,9 +172,55 @@ export default function WarehouseSetupPage() {
           </CardContent>
         </Card>
         <Card>
+          <CardHeader>
+            <CardTitle>مخزن 1 — من الرسم الهندسي</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              الأدوار الثلاثة بأبعادها الحقيقية من المخطط المعماري. الجدران والمنور والسلالم مستوردة كما هي،
+              والتسكين يتم داخل الغرف القابلة للتخزين فقط.
+            </p>
+            <div className="grid gap-2">
+              {planSummary().map((s) => (
+                <button
+                  key={s.index}
+                  type="button"
+                  onClick={() => importFloor(s.index)}
+                  className={`rounded-lg border px-3 py-2 text-right transition hover:border-primary/50 ${
+                    planFloorIndex === s.index ? "border-primary bg-primary/5" : ""
+                  }`}
+                >
+                  <p className="text-sm font-bold">الدور {s.floor}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {s.widthM} × {s.depthM} م · مساحة {s.areaM2} م² · قابل للتخزين {s.usableM2} م² ·{" "}
+                    {s.storableRooms} من {s.rooms} غرف
+                  </p>
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <Label className="text-xs">مستويات الرف</Label>
+                <Input type="number" min={1} value={planLevels} onChange={(e) => setPlanLevels(e.target.value)} />
+              </div>
+              <div>
+                <Label className="text-xs">عمق الرف (سم)</Label>
+                <Input type="number" min={20} value={planDepth} onChange={(e) => setPlanDepth(e.target.value)} />
+              </div>
+              <div>
+                <Label className="text-xs">عرض الممر (سم)</Label>
+                <Input type="number" min={60} value={planAisle} onChange={(e) => setPlanAisle(e.target.value)} />
+              </div>
+            </div>
+            <Button variant="outline" onClick={() => importAllFloors()}>
+              استيراد الأدوار الثلاثة للذكاء الاصطناعي
+            </Button>
+          </CardContent>
+        </Card>
+        <Card className="lg:col-span-2">
           <CardHeader><CardTitle>معاينة</CardTitle></CardHeader>
           <CardContent>
-            {layout ? <WarehouseViewer3D layout={layout} showLabels className="h-[420px] rounded-lg border bg-[#eef2f6]" /> : <p className="text-sm text-muted-foreground">أنشئ المخطط لعرضه.</p>}
+            {layout ? <WarehouseViewer3D layout={layout} showLabels className="h-[460px] rounded-lg border bg-[#eef2f6]" /> : <p className="text-sm text-muted-foreground">أنشئ المخطط أو استورد دوراً من الرسم الهندسي لعرضه.</p>}
           </CardContent>
         </Card>
       </div>

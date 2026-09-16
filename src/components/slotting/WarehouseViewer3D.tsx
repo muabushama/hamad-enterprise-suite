@@ -226,6 +226,8 @@ export function WarehouseViewer3D({
   className,
 }: Props) {
   const occ = useMemo(() => occupiedBinIds(placements, locations), [placements, locations]);
+  // لو التخطيط جاي من رسم هندسي فالجدران الحقيقية تغني عن جدران المحيط الافتراضية
+  const hasRealWalls = useMemo(() => layout.obstacles.some((o) => o.kind === "wall"), [layout.obstacles]);
   const controls = useRef<any>(null);
   const target: [number, number, number] = [layout.lengthMm / MM / 2, 0.4, layout.widthMm / MM / 2];
 
@@ -239,20 +241,43 @@ export function WarehouseViewer3D({
             <ambientLight intensity={0.85} />
             <directionalLight position={[10, 16, 8]} intensity={1.15} castShadow shadow-mapSize={[1024, 1024]} />
             <hemisphereLight args={["#ffffff", "#94a3b8", 0.35]} />
-            <Floor layout={layout} hideWalls={hideWalls} />
-            {layout.obstacles.map((ob) => (
-              <mesh
-                key={ob.id}
-                position={[
-                  (ob.x + ob.lengthMm / 2) / MM,
-                  (ob.z + ob.heightMm / 2) / MM,
-                  (ob.y + ob.widthMm / 2) / MM,
-                ]}
-              >
-                <boxGeometry args={[ob.lengthMm / MM, ob.heightMm / MM, ob.widthMm / MM]} />
-                <meshStandardMaterial color="#ef4444" transparent opacity={0.4} wireframe={!!wireframe} />
-              </mesh>
-            ))}
+            <Floor layout={layout} hideWalls={hideWalls || hasRealWalls} />
+            {layout.obstacles.map((ob) => {
+              const isWall = ob.kind === "wall";
+              const isForbidden = ob.kind === "forbidden";
+              // الجدران المستخرجة من الرسم تُرسم بكامل الارتفاع، والمناطق الممنوعة كطبقة أرضية
+              const h = isForbidden ? 0.05 : ob.heightMm / MM;
+              const y = isForbidden ? 0.03 : (ob.z + ob.heightMm / 2) / MM;
+              return (
+                <group key={ob.id}>
+                  <mesh
+                    position={[(ob.x + ob.lengthMm / 2) / MM, y, (ob.y + ob.widthMm / 2) / MM]}
+                    castShadow={isWall}
+                    receiveShadow={isWall}
+                  >
+                    <boxGeometry args={[ob.lengthMm / MM, h, ob.widthMm / MM]} />
+                    <meshStandardMaterial
+                      color={isWall ? "#d8dee7" : isForbidden ? "#f97316" : "#ef4444"}
+                      transparent={!isWall}
+                      opacity={isWall ? 1 : 0.35}
+                      roughness={0.85}
+                      wireframe={!!wireframe}
+                    />
+                  </mesh>
+                  {isForbidden && showLabels && ob.label && (
+                    <Html
+                      position={[(ob.x + ob.lengthMm / 2) / MM, 0.3, (ob.y + ob.widthMm / 2) / MM]}
+                      center
+                      style={{ pointerEvents: "none" }}
+                    >
+                      <span className="whitespace-nowrap rounded bg-orange-100/95 px-1.5 py-0.5 text-[9px] font-bold text-orange-900">
+                        {ob.label}
+                      </span>
+                    </Html>
+                  )}
+                </group>
+              );
+            })}
             {layout.racks.map((rack) => (
               <MetalRack
                 key={rack.id}
