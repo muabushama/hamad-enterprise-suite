@@ -6,7 +6,102 @@ interface PrintOptions {
   companyName?: string;
 }
 
+export type ExcelSource = PrintOptions;
+
+const excelSources: ExcelSource[] = [];
+const excelListeners = new Set<() => void>();
+
+function notifyExcelSource() {
+  excelListeners.forEach((fn) => fn());
+}
+
+/** يسجّل جدول الصفحة الحالية لتصدير الإكسل من رأس الصفحة */
+export function pushExcelSource(source: ExcelSource) {
+  excelSources.push(source);
+  notifyExcelSource();
+}
+
+export function popExcelSource(source: ExcelSource) {
+  const i = excelSources.lastIndexOf(source);
+  if (i >= 0) excelSources.splice(i, 1);
+  notifyExcelSource();
+}
+
+export function getExcelSource(): ExcelSource | null {
+  return excelSources[excelSources.length - 1] ?? null;
+}
+
+export function subscribeExcelSource(fn: () => void) {
+  excelListeners.add(fn);
+  return () => {
+    excelListeners.delete(fn);
+  };
+}
+
+export function exportRegisteredExcel(): boolean {
+  const source = getExcelSource();
+  if (!source) return false;
+  exportTableToExcel(source);
+  return true;
+}
+
+let excelOnce = false;
+
+/** استدعِه قبل onPrint عشان printTable يصدّر إكسل بدل الطباعة */
+export function beginExcelExport() {
+  excelOnce = true;
+  window.setTimeout(() => {
+    excelOnce = false;
+  }, 0);
+}
+
+function cellText(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return JSON.stringify(value);
+}
+
+export function exportTableToExcel({ title, subtitle, columns, data, companyName = "أبناء محمد التمنه" }: PrintOptions) {
+  const filteredCols = columns.filter((c) => c.key !== "actions");
+  const header = filteredCols.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("");
+  const rows = data
+    .map((row) => {
+      const cells = filteredCols.map((c) => `<td>${escapeHtml(cellText(row[c.key]))}</td>`).join("");
+      return `<tr>${cells}</tr>`;
+    })
+    .join("");
+  const html = `\uFEFF<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="UTF-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>${escapeHtml(title.slice(0, 31))}</x:Name><x:WorksheetOptions><x:DisplayRightToLeft/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head>
+<body dir="rtl">
+<p><b>${escapeHtml(companyName)}</b> — ${escapeHtml(title)}${subtitle ? " — " + escapeHtml(subtitle) : ""}</p>
+<table border="1">${header ? `<thead><tr>${header}</tr></thead>` : ""}<tbody>${rows}</tbody></table>
+</body></html>`;
+  const blob = new Blob([html], { type: "application/vnd.ms-excel;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${title.replace(/[\\/:*?"<>|]+/g, "-")}.xls`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 export function printTable({ title, subtitle, columns, data, companyName = "أبناء محمد التمنه" }: PrintOptions) {
+  if (excelOnce) {
+    excelOnce = false;
+    exportTableToExcel({ title, subtitle, columns, data, companyName });
+    return;
+  }
   const pw = window.open("", "_blank");
   if (!pw) return;
 

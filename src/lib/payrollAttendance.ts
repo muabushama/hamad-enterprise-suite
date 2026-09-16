@@ -1,4 +1,4 @@
-import { dayTimeMetrics, DEFAULT_OT_AFTER_HOUR, DEFAULT_SHIFT_HOURS } from "@/lib/attendanceUtils";
+import { DEFAULT_OT_AFTER_HOUR, DEFAULT_SHIFT_HOURS } from "@/lib/attendanceUtils";
 import { loadAttendance } from "@/lib/attendanceStorage";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
 import { leaveHoursInPeriod, summarizeTimeAllowance } from "@/lib/hrTimeAllowance";
@@ -6,7 +6,8 @@ import { loadLeaves } from "@/lib/leavesStorage";
 import { loadPayrollIslamSettings } from "@/lib/payrollIslamStorage";
 import { getDemoAttendance } from "@/lib/payrollDemoData";
 import { DEFAULT_SHIFTS, loadShifts } from "@/lib/shiftsStorage";
-import { overtimeFromHours } from "@/lib/islamPayrollEngine";
+import { overtimeFromHours, n as parseNum } from "@/lib/islamPayrollEngine";
+import { aggregateDayMetrics, groupAttendanceByDate, hasCheckIn, openSessionOf } from "@/lib/attendanceSessions";
 
 export type AttendancePayrollSummary = {
   employeeId: string;
@@ -22,6 +23,8 @@ export type AttendancePayrollSummary = {
   timeUsedHours: number;
   timeExcessHours: number;
   timeExcessValue: number;
+  /** ساعات الأذونات/الراحة المعتمدة في الفترة */
+  permissionHours: number;
 };
 
 export function attendanceSummaryForPeriod(employeeId: string, periodKey: string): AttendancePayrollSummary {
@@ -40,17 +43,17 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
   let delayMinutes = 0;
   let earlyMinutes = 0;
   let overtimeMinutes = 0;
-  for (const r of records) {
-    const missing = !r.checkIn || r.checkIn === "-" || r.status === "inactive";
-    if (missing) {
-      absenceDays += 1;
+  for (const dayRows of groupAttendanceByDate(records).values()) {
+    const punches = dayRows.filter(hasCheckIn);
+    if (!punches.length) {
+      if (dayRows.some((r) => r.status === "inactive")) absenceDays += 1;
       continue;
     }
     presentDays += 1;
-    const dayShift = shifts.find((s) => s.id === r.shiftId) || shift;
-    const m = dayTimeMetrics(r.checkIn, r.checkOut && r.checkOut !== "-" ? r.checkOut : r.checkIn, dayShift, otAfter);
+    const dayShift = shifts.find((s) => s.id === punches[0].shiftId) || shift;
+    const m = aggregateDayMetrics(punches, dayShift, otAfter);
     delayMinutes += m.delayMin;
-    if (r.checkOut && r.checkOut !== "-") {
+    if (!openSessionOf(punches)) {
       earlyMinutes += m.earlyMin;
       overtimeMinutes += m.otMin;
     }
@@ -72,7 +75,10 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
     const start = from > monthStart ? from : monthStart;
     const end = to < monthEnd ? to : monthEnd;
     if (end >= start) {
-      unpaidLeaveDays += Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+      // نعدّ أيام العمل فقط — الجمعة عطلة ولا تُخصم كغياب.
+      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+        if (d.getDay() !== 5) unpaidLeaveDays += 1;
+      }
     }
   }
   const delayHours = delayMinutes / 60;
@@ -83,7 +89,7 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
   const pool = summarizeTimeAllowance(employeeId, periodKey, timeUsedHours);
   const delayDays = pool.excessHours / hoursPerDay;
   const absenceDelayDays = absenceDays + unpaidLeaveDays + delayDays;
-  const salary = Number(String(emp?.salary || "0").replace(/,/g, "")) || 0;
+  const salary = parseNum(emp?.salary);
   const monthDays = emp?.overtimeMonthDays && emp.overtimeMonthDays > 0 ? emp.overtimeMonthDays : 30;
   const timeExcessValue = overtimeFromHours(salary, pool.excessHours, monthDays, hoursPerDay);
   let actualWorkDays = presentDays;
@@ -108,6 +114,7 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
     timeUsedHours,
     timeExcessHours: pool.excessHours,
     timeExcessValue,
+    permissionHours: leaveShortHours,
   };
 }
 

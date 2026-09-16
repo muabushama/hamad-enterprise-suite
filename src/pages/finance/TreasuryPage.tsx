@@ -11,7 +11,18 @@ import { DollarSign, TrendingUp, TrendingDown, ArrowUpLeft, ArrowDownLeft, Edit,
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
-import { createPaymentJournal, createReceiptJournal, getAccountCurrentBalanceRaw } from "@/lib/journalEntries";
+import {
+  createPaymentJournal,
+  createReceiptJournal,
+  findPostedJournal,
+  getAccountCurrentBalanceRaw,
+  updatePostedJournal,
+  voidPostedJournalByReference,
+} from "@/lib/journalEntries";
+import type { JournalEntry } from "@/lib/journalEntries";
+import { loadAccountingGovernance } from "@/lib/accountingGovernance";
+
+type JournalRefType = JournalEntry["referenceType"];
 import { usePersistentRows } from "@/hooks/usePersistentRows";
 
 type TreasuryRow = {
@@ -104,12 +115,66 @@ export default function TreasuryPage() {
     },
   ];
 
+  /** يعيد بناء سطور قيد الخزينة بعد تعديل النوع أو المبلغ أو وسيلة الدفع. */
+  const repostTreasuryJournal = (
+    row: TreasuryRow,
+    next: { type: "وارد" | "صادر"; description: string; amount: number; payVia: "cash" | "bank" },
+  ) => {
+    const oldType: JournalRefType = row.type === "وارد" ? "receipt" : "payment";
+    const newType: JournalRefType = next.type === "وارد" ? "receipt" : "payment";
+    const existing = findPostedJournal(row.id, oldType);
+
+    // تغيّر اتجاه العملية يستلزم قيداً جديداً بنوع مرجع مختلف
+    if (!existing || oldType !== newType) {
+      if (existing) voidPostedJournalByReference(row.id, oldType);
+      if (newType === "receipt") createReceiptJournal(row.id, next.description, next.amount, next.payVia);
+      else createPaymentJournal(row.id, next.description, next.amount, next.payVia);
+      return;
+    }
+
+    const map = loadAccountingGovernance().operationMap;
+    const treasuryCode = next.payVia === "cash" ? map.cash : map.bank;
+    const treasuryLine = existing.lines.find((l) => l.accountCode === treasuryCode) ?? existing.lines[0];
+    const counterLine = existing.lines.find((l) => l !== treasuryLine) ?? existing.lines[1];
+    if (!treasuryLine || !counterLine) throw new Error("القيد المرتبط غير مكتمل");
+
+    const debitTreasury = newType === "receipt";
+    updatePostedJournal(existing.id, {
+      description: `${debitTreasury ? "سند قبض" : "سند صرف"} - ${next.description}`,
+      lines: [
+        {
+          ...treasuryLine,
+          accountCode: treasuryCode,
+          debit: debitTreasury ? next.amount : 0,
+          credit: debitTreasury ? 0 : next.amount,
+        },
+        {
+          ...counterLine,
+          debit: debitTreasury ? 0 : next.amount,
+          credit: debitTreasury ? next.amount : 0,
+        },
+      ],
+    });
+  };
+
   const handleSave = () => {
     if (!form.description || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
     const amountNum = Number(form.amount);
     if (!Number.isFinite(amountNum) || amountNum <= 0) { toast.error("المبلغ غير صالح"); return; }
 
     if (editItem) {
+      // رصيد النقدية يُقرأ من القيود، فتعديل الصف وحده كان يترك القيد على المبلغ القديم
+      try {
+        repostTreasuryJournal(editItem, {
+          type: form.type,
+          description: form.description,
+          amount: amountNum,
+          payVia: form.payVia,
+        });
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "تعذر تحديث القيد المحاسبي");
+        return;
+      }
       setTransactions(transactions.map((t) => t.id === editItem.id ? {
         ...t,
         type: form.type,
@@ -118,7 +183,7 @@ export default function TreasuryPage() {
         by: form.by,
         payVia: form.payVia,
       } : t));
-      toast.success("تم تعديل العملية");
+      toast.success("تم تعديل العملية وتحديث القيد المحاسبي");
     } else {
       const newId = `TXN-${String(transactions.length + 1).padStart(3, "0")}`;
       try {
@@ -200,8 +265,10 @@ export default function TreasuryPage() {
         description="هل أنت متأكد من حذف هذا العنصر؟"
         onConfirm={() => {
           if (deleteItem) {
+            // القيد يظل يؤثر في رصيد النقدية ما لم يُلغَ بقيد عكسي
+            voidPostedJournalByReference(deleteItem.id, deleteItem.type === "وارد" ? "receipt" : "payment");
             setTransactions(transactions.filter((item) => item.id !== deleteItem.id));
-            toast.success("تم الحذف بنجاح");
+            toast.success("تم الحذف وإلغاء القيد المحاسبي");
             setDeleteItem(null);
           }
         }}

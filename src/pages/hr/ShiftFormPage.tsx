@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { DEFAULT_SHIFTS, loadShifts, saveShifts, nextShiftId } from "@/lib/shiftsStorage";
@@ -105,11 +105,7 @@ export default function ShiftFormPage() {
         <h1 className="text-2xl font-bold tracking-tight">{isNew ? "شيفت جديد" : "تعديل الشيفت"}</h1>
         <p className="text-sm text-muted-foreground mt-1">يُربط ببطاقة الموظف من نموذج الموظف.</p>
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">بيانات الشيفت</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="بيانات الشيفت">
           <div>
             <Label>الاسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: الشيفت الصباحي" />
@@ -149,8 +145,7 @@ export default function ShiftFormPage() {
             </div>
           )}
           <Button onClick={handleSave}>حفظ</Button>
-        </CardContent>
-      </Card>
+      </FormCard>
     </div>
   );
 }

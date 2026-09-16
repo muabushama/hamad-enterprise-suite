@@ -2,6 +2,12 @@ import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup
 
 const KEY = "erp_attendance_v2";
 
+/** راحة مدفوعة أثناء الشيفت — لا تُخصم من المرتب */
+export type AttendanceBreak = {
+  startedAt: string;
+  endedAt?: string;
+};
+
 export type StoredAttendanceRow = {
   id: number;
   employeeId: string;
@@ -11,6 +17,8 @@ export type StoredAttendanceRow = {
   checkOut: string;
   checkInLocation?: string;
   checkOutLocation?: string;
+  /** فترات الراحة المدفوعة (بدون خصم) */
+  breaks?: AttendanceBreak[];
   status: string;
   date: string;
   /** مكان تسجيل الحضور من القائمة المسجّلة */
@@ -45,6 +53,7 @@ export function loadAttendance(fallback: StoredAttendanceRow[] = DEFAULT_ATTENDA
     return p.map((r) => ({
       ...r,
       employeeId: r.employeeId || "",
+      breaks: Array.isArray(r.breaks) ? r.breaks : undefined,
     }));
   } catch {
     return isSeedDataDisabled() ? [] : fallback;

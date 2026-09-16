@@ -1,17 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 
 function readRows<T>(key: string, seed: T[]): T[] {
+  const raw = localStorage.getItem(key);
+  // مفتاح غير موجود = تثبيت جديد، فتُستخدم بيانات البدء.
+  if (raw === null) return isSeedDataDisabled() ? [] : seed;
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return isSeedDataDisabled() ? [] : seed;
     const parsed = JSON.parse(raw) as T[];
-    return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : seed;
+    if (Array.isArray(parsed)) return parsed;
   } catch {
-    return isSeedDataDisabled() ? [] : seed;
+    /* يسقط للأسفل */
   }
+  // بيانات موجودة لكن تالفة: لا نستبدلها ببيانات البدء حتى لا تُكتب فوقها.
+  console.warn(`[usePersistentRows] بيانات تالفة في ${key} — تم التحميل كقائمة فارغة بدون الكتابة فوقها`);
+  return [];
 }
 
 export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<SetStateAction<T[]>>] {
@@ -23,7 +27,13 @@ export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<Set
     return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
   }, [key, seed]);
 
+  // لا نكتب عند أول تحميل — الكتابة الفورية كانت تدفن بيانات المستخدم تحت بيانات البدء.
+  const hydrated = useRef(false);
   useEffect(() => {
+    if (!hydrated.current) {
+      hydrated.current = true;
+      return;
+    }
     if (rows.length > 0) markSystemDataActive();
     localStorage.setItem(key, JSON.stringify(rows));
   }, [key, rows]);

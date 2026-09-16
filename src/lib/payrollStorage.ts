@@ -111,6 +111,10 @@ export type PayrollStoredRow = {
   annualTaxableBase?: string;
   annualTax?: string;
   monthlyIncomeTax?: string;
+  /** الضريبة المسددة سابقاً عن الفترة */
+  paidTax?: string;
+  /** الفروق = ضريبة الفترة − الضريبة المسددة */
+  taxDifference?: string;
   totalDeductedPlusExtra?: string;
 };
 
@@ -135,7 +139,7 @@ function n(s?: string) {
 }
 
 function rowFromEmployee(e: StoredEmployee, template?: PayrollStoredRow): PayrollStoredRow {
-  const base = Number(String(e.salary).replace(/,/g, "")) || 0;
+  const base = parseNum(e.salary);
   const t = template;
   return {
     id: e.id,
@@ -317,6 +321,8 @@ export function recomputeNet(r: PayrollStoredRow, periodKey?: string): PayrollSt
     incomeTax: fmt(c.monthlyTax),
     employeeSiShare: fmt(c.insuranceAmount),
     monthlyIncomeTax: fmt(c.monthlyTax),
+    paidTax: r.paidTax ?? "0",
+    taxDifference: fmt(c.monthlyTax - n(r.paidTax)),
     annualTax: fmt(c.annualTax),
     monthlyTaxableBase: fmt(c.monthlyTaxable),
     annualTaxableBase: fmt(c.annualTaxable),
@@ -393,12 +399,16 @@ export function loadPayroll(periodKey?: string): PayrollStoredRow[] {
     }
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
     const byId = new Map(stored.map((r) => [r.id, r]));
+    const empIds = new Set(employees.map((e) => e.id));
     const real = employees.map((e) => {
       const prev = byId.get(e.id);
       return recomputeNet(rowFromEmployee(e, prev), key);
     });
+    const imported = stored
+      .filter((r) => !empIds.has(r.id) && !isPayrollDemoId(r.id) && !r.isDemo)
+      .map((r) => recomputeNet({ ...r, periodKey: key }, key));
     const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
-    return [...real, ...demo];
+    return [...real, ...imported, ...demo];
   } catch {
     const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
     const base = isSeedDataDisabled() ? [] : seed.map((r) => recomputeNet(r, key));
@@ -472,7 +482,7 @@ export function ensureMonthlyPayrollAutoDeposit() {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const next = employees.filter((e) => !e.isDemo).map((e) => {
     const prev = byId.get(e.id);
-    const base = Number(String(e.salary).replace(/,/g, "")) || 0;
+    const base = parseNum(e.salary);
     return recomputeNet(
       rowFromEmployee(e, {
         ...prev,

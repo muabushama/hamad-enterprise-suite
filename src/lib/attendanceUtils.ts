@@ -46,16 +46,20 @@ export function shiftHours(shift?: ShiftTimes | null): number {
   return shiftDurationMinutes(shift) / 60;
 }
 
-/** صافي دقائق العمل ليوم واحد */
-export function netWorkMinutes(checkIn: string, checkOut: string): number {
+/** صافي دقائق العمل لفترة حضور/انصراف. الراحة المدفوعة لا تُخصم. */
+export function netWorkMinutes(checkIn: string, checkOut: string, deductLunch = true): number {
   const a = parseTimeToMinutes(checkIn);
   const b = parseTimeToMinutes(checkOut);
   if (a == null || b == null) return 0;
   let out = b;
   if (out <= a) out += 24 * 60;
   let gross = out - a;
-  if (gross > BREAK_AFTER_MIN) gross -= BREAK_MIN;
+  if (deductLunch && gross > BREAK_AFTER_MIN) gross -= BREAK_MIN;
   return Math.max(0, gross);
+}
+
+export function applyDailyLunchBreak(netMin: number): number {
+  return netMin > BREAK_AFTER_MIN ? Math.max(0, netMin - BREAK_MIN) : netMin;
 }
 
 export function delayMinutes(checkIn: string, shiftStart = DEFAULT_SHIFT_START): number {

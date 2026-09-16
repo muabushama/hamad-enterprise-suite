@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { rateLimit, requireApiToken } from "./_auth";
 
 /**
  * شات LLM لنظام ERP.
@@ -141,6 +142,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(405).json({ ok: false, error: "method_not_allowed" });
     return;
   }
+  // كل استدعاء يستهلك رصيد مزوّد الذكاء الاصطناعي على حساب المشروع
+  if (!rateLimit(req, res, 20)) return;
+  if (!requireApiToken(req, res)) return;
 
   const body = (req.body ?? {}) as Body;
   const question = String(body.question ?? "").slice(0, 2000);

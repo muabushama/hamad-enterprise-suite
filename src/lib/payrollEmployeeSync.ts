@@ -7,6 +7,7 @@ import {
   type PayrollStoredRow,
 } from "@/lib/payrollStorage";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
+import { n as parseNum } from "@/lib/islamPayrollEngine";
 
 export function applyLinkedEmployeeFields(employeeId: string, patch: Partial<PayrollStoredRow>) {
   if (!employeeId || isPayrollDemoId(employeeId)) return;
@@ -53,7 +54,7 @@ export function applyEmployeeToCurrentPayroll(emp: StoredEmployee) {
   const key = currentPeriodKey();
   const rows = loadPayroll(key);
   if (!rows.some((r) => r.id === emp.id)) return;
-  const salary = String(emp.salary || "").replace(/,/g, "");
+  const salary = emp.salary ? String(parseNum(emp.salary)) : "";
   savePayroll(
     rows.map((r) =>
       r.id === emp.id

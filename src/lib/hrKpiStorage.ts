@@ -2,7 +2,15 @@ import { markSystemDataActive } from "@/lib/systemDataBackup";
 
 const KEY = "erp_hr_kpi_reviews_v1";
 
-/** درجة كل معيار من 5 */
+export type KpiCutMode = "percent" | "amount";
+
+export type KpiManualCut = {
+  mode: KpiCutMode;
+  value: number;
+  note?: string;
+};
+
+/** تقييم يدوي للفترة — خصم أخطاء العمل وإنجاز المهام */
 export type KpiReview = {
   employeeId: string;
   periodKey: string;
@@ -10,6 +18,8 @@ export type KpiReview = {
   note: string;
   reviewedBy: string;
   reviewedAt: string;
+  workErrors?: KpiManualCut;
+  tasks?: KpiManualCut;
 };
 
 export function loadKpiReviews(): KpiReview[] {
@@ -43,6 +53,38 @@ export function upsertKpiReview(input: Omit<KpiReview, "reviewedAt">): KpiReview
 
 export function deleteKpiReview(employeeId: string, periodKey: string) {
   saveKpiReviews(loadKpiReviews().filter((r) => !(r.employeeId === employeeId && r.periodKey === periodKey)));
+}
+
+function cutNum(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, ""));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export function normalizeCut(raw?: KpiManualCut | null): KpiManualCut | undefined {
+  if (!raw) return undefined;
+  const value = cutNum(raw.value);
+  if (value <= 0) return undefined;
+  return {
+    mode: raw.mode === "amount" ? "amount" : "percent",
+    value,
+    note: raw.note?.trim() || undefined,
+  };
+}
+
+/** النسبة من إجمالي الـ KPI 100% — المبلغ = (المبلغ ÷ الراتب) × 100 */
+export function percentFromCut(cut: KpiManualCut | undefined, baseSalary: number): number {
+  const n = normalizeCut(cut);
+  if (!n) return 0;
+  if (n.mode === "percent") return n.value;
+  if (!(baseSalary > 0)) return 0;
+  return (n.value / baseSalary) * 100;
+}
+
+/** الخصم من الإجمالي، بحد أقصى وزن البند */
+export function deductionFromCut(cut: KpiManualCut | undefined, baseSalary: number, weight: number): number {
+  const cap = Math.max(0, weight);
+  const raw = percentFromCut(cut, baseSalary);
+  return Math.max(0, Math.min(cap, raw));
 }
 
 /** متوسط درجات المعايير محوّلاً إلى 100 — أو undefined لو لا يوجد تقييم */

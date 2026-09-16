@@ -133,6 +133,15 @@ export function loadSalesInvoiceRows(): SalesInvoiceRow[] {
   }
 }
 
+export function nextSalesInvoiceId(rows: SalesInvoiceRow[] = loadSalesInvoiceRows()): string {
+  let max = 0;
+  for (const row of rows) {
+    const m = /^INV-(\d+)$/i.exec(row.id);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return `INV-${String(max + 1).padStart(3, "0")}`;
+}
+
 export function saveSalesInvoiceRows(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
   localStorage.setItem(ROWS_KEY, JSON.stringify(rows));

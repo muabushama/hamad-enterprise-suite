@@ -241,12 +241,16 @@ export default function AllProductsPage() {
         }
         onConfirm={() => {
           if (!deleteItem) return;
-          const ok = deleteCatalogProduct(deleteItem.id);
-          if (ok) {
-            toast.success(`تم حذف «${deleteItem.nameAr}»`);
-            setTick((t) => t + 1);
-          } else {
-            toast.error("تعذر حذف المنتج");
+          try {
+            const ok = deleteCatalogProduct(deleteItem.id);
+            if (ok) {
+              toast.success(`تم حذف «${deleteItem.nameAr}»`);
+              setTick((t) => t + 1);
+            } else {
+              toast.error("تعذر حذف المنتج");
+            }
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "تعذر حذف المنتج");
           }
           setDeleteItem(null);
         }}

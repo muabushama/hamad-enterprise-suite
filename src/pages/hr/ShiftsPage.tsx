@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import { DEFAULT_SHIFTS, loadShifts, saveShifts, type WorkShift } from "@/lib/shiftsStorage";
 
 export default function ShiftsPage() {
@@ -27,6 +28,17 @@ export default function ShiftsPage() {
         subtitle="تعريف أوقات الدوام؛ يُختار الشيفت لكل موظف من نموذج الموظف."
         actionLabel="شيفت جديد"
         onAction={() => navigate("/hr/employees/shifts/new")}
+        onPrint={() =>
+          printTable({
+            title: "الشيفتات",
+            columns: [
+              { key: "name", label: "الاسم" },
+              { key: "startTime", label: "من" },
+              { key: "endTime", label: "إلى" },
+            ],
+            data: rows,
+          })
+        }
       />
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" asChild>

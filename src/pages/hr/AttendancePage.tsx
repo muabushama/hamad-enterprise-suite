@@ -1,22 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { parseISO, isSameWeek, isSameMonth, isSameDay } from "date-fns";
+import { parseISO } from "date-fns";
 import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
-import { UserCheck, Clock, AlertTriangle, Edit, Trash2 } from "lucide-react";
+import { UserCheck, Clock, AlertTriangle, Edit, Trash2, MapPin, CalendarDays, Coffee } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
-import {
-  dayTimeMetrics,
-  formatDurationMinutes,
-  formatHoursDecimal,
-  DEFAULT_OT_AFTER_HOUR,
-} from "@/lib/attendanceUtils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDurationMinutes, formatHoursDecimal } from "@/lib/attendanceUtils";
 import { useAuth } from "@/hooks/useAuth";
 import {
   loadAttendance,
@@ -24,22 +18,38 @@ import {
   DEFAULT_ATTENDANCE,
   type StoredAttendanceRow,
 } from "@/lib/attendanceStorage";
-import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { loadEmployees, DEFAULT_EMPLOYEES, employeeWorkLocationIds } from "@/lib/employeesStorage";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import {
   MONTHLY_EMERGENCY_HOURS,
   saveTimeAllowanceOverride,
-  summarizeTimeAllowance,
-  leaveHoursInPeriod,
 } from "@/lib/hrTimeAllowance";
-import { loadLeaves } from "@/lib/leavesStorage";
 import {
   loadWorkLocations,
   DEFAULT_WORK_LOCATIONS,
 } from "@/lib/workLocationsStorage";
-import { validatePunchAtLocation, distanceMeters } from "@/lib/attendanceGeo";
+import { validatePunchAtAnyLocation, distanceMeters } from "@/lib/attendanceGeo";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { PerformanceAdjustmentsPanel } from "@/components/hr/PerformanceAdjustmentsPanel";
+import { EmployeeAttendanceCard } from "@/components/hr/EmployeeAttendanceCard";
+import { TodayPunchPanel } from "@/components/hr/TodayPunchPanel";
+import {
+  attendanceMetricsFor,
+  buildAttendanceSummaries,
+  todayAttendanceCounts,
+} from "@/lib/attendanceBoard";
+import { endOpenBreak, isOnBreak, startBreak, breakDurationMs, formatElapsedMs } from "@/lib/attendanceBreaks";
+import {
+  hasCheckIn,
+  hasCheckOut,
+  nextAttendanceId,
+  openSessionOf,
+  sessionsOnDate,
+  toPunchSessionViews,
+} from "@/lib/attendanceSessions";
+
+/** مدة الخروج المتواصل قبل إنهاء الوردية تلقائياً — تمتص انحراف الـ GPS المؤقت. */
+const AUTO_CHECKOUT_GRACE_MS = 3 * 60 * 1000;
 
 export default function AttendancePage() {
   const navigate = useNavigate();
@@ -62,8 +72,9 @@ export default function AttendancePage() {
   const [weekRef, setWeekRef] = useState(todayIso);
   const [monthRef, setMonthRef] = useState(todayIso.slice(0, 7));
   const [allowanceDraft, setAllowanceDraft] = useState<Record<string, string>>({});
+  const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
   const [allowanceTick, setAllowanceTick] = useState(0);
-  const [deleteAttendanceId, setDeleteAttendanceId] = useState<string | null>(null);
+  const [deleteAttendanceId, setDeleteAttendanceId] = useState<number | null>(null);
   const canManageAll = (isAdmin || isHrStaff) && !isEmployeePortal;
 
   useEffect(() => {
@@ -79,91 +90,24 @@ export default function AttendancePage() {
     return attendance.filter((a) => a.employeeId === employeeId);
   }, [attendance, isEmployeePortal, employeeId]);
 
-  const resolveShift = (eid: string, row?: StoredAttendanceRow) => {
-    const emp = employees.find((e) => e.id === eid);
-    return shifts.find((s) => s.id === (row?.shiftId || emp?.shiftId));
-  };
-
-  const metricsFor = (r: StoredAttendanceRow) => {
-    const emp = employees.find((e) => e.id === r.employeeId);
-    const otAfter = emp?.overtimeAfterHour || DEFAULT_OT_AFTER_HOUR;
-    const out = r.checkOut && r.checkOut !== "-" ? r.checkOut : r.checkIn;
-    return dayTimeMetrics(r.checkIn, out, resolveShift(r.employeeId, r), otAfter);
-  };
-
-  const summaryRows = useMemo(() => {
-    const ids = [...new Set(visibleAttendance.map((a) => a.employeeId))].filter(Boolean);
-    const leaves = loadLeaves();
-    return ids.map((eid) => {
-      const emp = employees.find((e) => e.id === eid);
-      const rows = visibleAttendance.filter((a) => a.employeeId === eid);
-      const name = rows[0]?.name ?? eid;
-      const inToday = rows.filter((r) => isSameDay(parseISO(r.date), parseISO(todayIso)));
-      const inWeek = rows.filter((r) =>
-        isSameWeek(parseISO(r.date), weekDate, { weekStartsOn: 6 })
-      );
-      const inMonth = rows.filter((r) => isSameMonth(parseISO(r.date), monthDate));
-
-      const acc = { net: 0, delay: 0, early: 0, ot: 0, combined: 0 };
-      const sumRows = (list: StoredAttendanceRow[]) => {
-        const t = { ...acc };
-        for (const r of list) {
-          if (r.checkIn && r.checkIn !== "-") {
-            const m = metricsFor(r);
-            t.net += m.netMin;
-            t.delay += m.delayMin;
-            t.early += m.earlyMin;
-            t.ot += r.checkOut && r.checkOut !== "-" ? m.otMin : 0;
-            t.combined += m.combinedShortMin;
-          }
-        }
-        return t;
-      };
-
-      const todayT = sumRows(inToday);
-      const weekT = sumRows(inWeek);
-      const monthT = sumRows(inMonth);
-      const usedHours =
-        monthT.combined / 60 + leaveHoursInPeriod(leaves, eid, monthRef);
-      const pool = summarizeTimeAllowance(eid, monthRef, usedHours);
-
-      const dept = rows[0]?.department ?? "";
-      const monthDays = inMonth.length;
-      const presentMonth = inMonth.filter(
-        (r) => r.status === "active" && r.checkIn !== "-" && r.checkOut !== "-"
-      ).length;
-      const attendPct =
-        monthDays > 0 ? Math.round((presentMonth / monthDays) * 100) : 0;
-      const notes = rows
-        .map((r) => r.notes?.trim())
-        .filter(Boolean)
-        .slice(0, 2)
-        .join("؛ ");
-      const shift = resolveShift(eid);
-      return {
-        employeeId: eid,
-        name,
-        department: dept,
-        shiftName: shift?.name || rows.find((r) => r.shiftName)?.shiftName || "—",
-        shiftHours: emp?.overtimeShiftHours || 11,
-        attendPct: `${attendPct}%`,
-        notes: notes || "—",
-        todayNet: formatDurationMinutes(todayT.net),
-        todayDelay: formatDurationMinutes(todayT.delay),
-        todayEarly: formatDurationMinutes(todayT.early),
-        todayCombined: formatDurationMinutes(todayT.combined),
-        weekNet: formatDurationMinutes(weekT.net),
-        monthNet: formatDurationMinutes(monthT.net),
-        weekDelay: formatDurationMinutes(weekT.delay),
-        monthDelay: formatDurationMinutes(monthT.delay),
-        weekEarly: formatDurationMinutes(weekT.early),
-        monthEarly: formatDurationMinutes(monthT.early),
-        weekOt: formatDurationMinutes(weekT.ot),
-        monthOt: formatDurationMinutes(monthT.ot),
-        pool,
-      };
-    });
-  }, [visibleAttendance, weekDate, monthDate, monthRef, todayIso, employees, shifts, allowanceTick]);
+  const summaryRows = useMemo(
+    () =>
+      buildAttendanceSummaries({
+        employees,
+        shifts,
+        attendance: visibleAttendance,
+        weekDate,
+        monthDate,
+        monthRef,
+        todayIso,
+        employeeIds: isEmployeePortal && employeeId ? [employeeId] : undefined,
+      }),
+    [visibleAttendance, weekDate, monthDate, monthRef, todayIso, employees, shifts, allowanceTick, isEmployeePortal, employeeId],
+  );
+  const todayCounts = todayAttendanceCounts(summaryRows);
+  const presentPct = todayCounts.workforce ? Math.round((todayCounts.presentCount / todayCounts.workforce) * 100) : 0;
+  const latePct = todayCounts.workforce ? Math.round((todayCounts.lateCount / todayCounts.workforce) * 100) : 0;
+  const absentPct = todayCounts.workforce ? Math.round((todayCounts.absentCount / todayCounts.workforce) * 100) : 0;
 
   const selfUserId = employeeId || (isAuthenticated && !isAdmin ? `USR:${displayEmail || "user"}` : "");
   const selfUserName =
@@ -172,9 +116,9 @@ export default function AttendancePage() {
     displayEmail ||
     "مستخدم النظام";
   const today = new Date().toISOString().split("T")[0];
-  const myToday = attendance.find(
-    (r) => r.employeeId === selfUserId && r.date === today
-  );
+  const myTodaySessions = sessionsOnDate(attendance, selfUserId, today);
+  const myToday = openSessionOf(myTodaySessions) ?? myTodaySessions[myTodaySessions.length - 1];
+  const myOpen = openSessionOf(myTodaySessions);
   const getLocation = () =>
     new Promise<string>((resolve) => {
       if (isAdmin) {
@@ -203,53 +147,62 @@ export default function AttendancePage() {
       hour12: false,
     });
 
-  const resolveWorkLocation = (empId: string, existingLocId?: string) => {
+  const resolveEmployeeLocations = (empId: string, existingLocId?: string) => {
     const locs = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
-    if (existingLocId) {
-      const found = locs.find((l) => l.id === existingLocId);
-      if (found) return found;
-    }
     const emp = employees.find((e) => e.id === empId);
+    const assigned = employeeWorkLocationIds(emp)
+      .map((id) => locs.find((l) => l.id === id))
+      .filter((l): l is NonNullable<typeof l> => !!l);
+    if (existingLocId) {
+      const current = locs.find((l) => l.id === existingLocId);
+      if (current && !assigned.some((l) => l.id === current.id)) assigned.unshift(current);
+    }
+    if (assigned.length) return assigned;
     const pref = emp?.defaultAttendanceLocationId || emp?.primaryWorkLocationId;
-    return locs.find((l) => l.id === pref) ?? locs[0];
+    const one = locs.find((l) => l.id === pref);
+    return one ? [one] : locs.slice(0, 1);
   };
 
   const handleSelfCheckIn = async () => {
     if (!selfUserId) return;
-    if (myToday?.checkIn && myToday.checkIn !== "-") {
-      toast.info("تم تسجيل الحضور مسبقاً اليوم");
+    if (myOpen) {
+      toast.info("سجّل الانصراف للحركة الحالية قبل حضور جديد");
       return;
     }
     const emp = employees.find((e) => e.id === selfUserId);
-    const workLoc = resolveWorkLocation(selfUserId, myToday?.workLocationId);
-    if (workLoc?.singlePunch) {
-      const already = attendance.some(
-        (r) =>
-          r.employeeId === selfUserId &&
-          r.workLocationId === workLoc.id &&
-          r.checkIn &&
-          r.checkIn !== "-"
-      );
-      if (already) {
-        toast.error(`مكان «${workLoc.name}» يسمح بالبصم مرة واحدة فقط لهذا العامل`);
-        return;
-      }
-    }
+    const workLocs = resolveEmployeeLocations(selfUserId);
     const checkIn = nowTime();
     const loc = await getLocation();
-    const geo = validatePunchAtLocation(loc, workLoc, { skipGeo: isAdmin });
+    const geo = validatePunchAtAnyLocation(loc, workLocs, { skipGeo: isAdmin });
+    if (geo.ok) {
+      const matched = workLocs.find((l) => l.id === geo.workLocationId);
+      if (matched?.singlePunch) {
+        const already = attendance.some(
+          (r) =>
+            r.employeeId === selfUserId &&
+            r.workLocationId === matched.id &&
+            hasCheckIn(r)
+        );
+        if (already) {
+          toast.error(`مكان «${matched.name}» يسمح بالبصم مرة واحدة فقط لهذا العامل`);
+          return;
+        }
+      }
+    }
     if (!geo.ok) {
       toast.error(geo.error);
       return;
     }
-    if (myToday) {
+    const placeholder = myTodaySessions.find((r) => !hasCheckIn(r));
+    if (placeholder) {
       setAttendance((prev) =>
         prev.map((r) =>
-          r.id === myToday.id
+          r.id === placeholder.id
             ? {
                 ...r,
                 checkIn,
                 checkInLocation: geo.locationStr,
+                checkOut: "-",
                 status: "pending",
                 workLocationId: geo.workLocationId,
                 workLocationName: geo.workLocationName,
@@ -258,12 +211,9 @@ export default function AttendancePage() {
         )
       );
     } else {
-      const nextId = attendance.length
-        ? Math.max(...attendance.map((a) => a.id)) + 1
-        : 1;
       setAttendance((prev) => [
         {
-          id: nextId,
+          id: nextAttendanceId(prev),
           employeeId: selfUserId,
           name: emp?.name ?? selfUserName ?? selfUserId,
           department: emp?.department ?? "",
@@ -278,36 +228,33 @@ export default function AttendancePage() {
         ...prev,
       ]);
     }
-    toast.success("تم تسجيل الحضور");
+    toast.success(myTodaySessions.some(hasCheckIn) ? "تم تسجيل حضور جديد" : "تم تسجيل الحضور");
   };
 
   const handleSelfCheckOut = async () => {
     if (!selfUserId) return;
-    if (!myToday || !myToday.checkIn || myToday.checkIn === "-") {
-      toast.error("يجب تسجيل الحضور أولاً");
+    if (!myOpen) {
+      toast.error("سجّل الحضور أولاً");
       return;
     }
-    if (myToday.checkOut && myToday.checkOut !== "-") {
-      toast.info("تم تسجيل الانصراف مسبقاً اليوم");
-      return;
-    }
-    const workLoc = resolveWorkLocation(selfUserId, myToday.workLocationId);
-    if (workLoc?.singlePunch) {
+    const workLocs = resolveEmployeeLocations(selfUserId, myOpen.workLocationId);
+    const sessionLoc = workLocs.find((l) => l.id === myOpen.workLocationId) ?? workLocs[0];
+    if (sessionLoc?.singlePunch) {
       toast.error(
-        `مكان «${workLoc.name}» بصمة لمرة واحدة — لا يُسجَّل انصراف منفصل (الحضور يكفي)`
+        `مكان «${sessionLoc.name}» بصمة لمرة واحدة — لا يُسجَّل انصراف منفصل (الحضور يكفي)`
       );
       return;
     }
     const checkOut = nowTime();
     const loc = await getLocation();
-    const geo = validatePunchAtLocation(loc, workLoc, { skipGeo: isAdmin });
+    const geo = validatePunchAtAnyLocation(loc, workLocs, { skipGeo: isAdmin });
     if (!geo.ok) {
       toast.error(geo.error);
       return;
     }
     setAttendance((prev) =>
       prev.map((r) =>
-        r.id === myToday.id
+        r.id === myOpen.id
           ? {
               ...r,
               checkOut,
@@ -315,72 +262,121 @@ export default function AttendancePage() {
               status: "active",
               workLocationId: geo.workLocationId ?? r.workLocationId,
               workLocationName: geo.workLocationName ?? r.workLocationName,
+              breaks: endOpenBreak(r.breaks),
             }
           : r
       )
     );
-    toast.success("تم تسجيل الانصراف");
+    toast.success("تم تسجيل الانصراف — تقدر تسجّل حضور تاني في نفس اليوم");
+  };
+
+  const handleToggleBreak = () => {
+    if (!myOpen) {
+      toast.error("سجّل الحضور أولاً عشان تبدأ الراحة");
+      return;
+    }
+    const currentlyOn = isOnBreak(myOpen.breaks);
+    setAttendance((prev) =>
+      prev.map((r) =>
+        r.id === myOpen.id
+          ? { ...r, breaks: currentlyOn ? endOpenBreak(r.breaks) : startBreak(r.breaks) }
+          : r,
+      ),
+    );
+    toast.success(currentlyOn ? "تم إنهاء الراحة" : "بدأت الراحة — بدون خصم من المرتب");
   };
 
   const autoLeftRef = useRef(false);
+  const outsideSinceRef = useRef<number | null>(null);
   useEffect(() => {
     autoLeftRef.current = false;
-    if (isAdmin || !myToday?.checkIn || myToday.checkIn === "-" || (myToday.checkOut && myToday.checkOut !== "-")) return;
+    outsideSinceRef.current = null;
+    if (isAdmin || !myOpen) return;
     if (!navigator.geolocation) return;
-    const workLoc = resolveWorkLocation(selfUserId, myToday.workLocationId);
-    if (!workLoc?.lat || !workLoc.lng) return;
-    const site = { lat: Number(workLoc.lat), lng: Number(workLoc.lng) };
-    const radius = Math.min(100, Math.max(50, workLoc.radiusMeters ?? 100));
+    const sites = resolveEmployeeLocations(selfUserId, myOpen.workLocationId)
+      .map((l) => {
+        const lat = Number(l.lat);
+        const lng = Number(l.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        return { name: l.name, lat, lng, radius: Math.min(100, Math.max(50, l.radiusMeters ?? 100)) };
+      })
+      .filter((s): s is NonNullable<typeof s> => !!s);
+    if (!sites.length) return;
+    const maxRadius = Math.max(...sites.map((s) => s.radius));
+    const openId = myOpen.id;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         if (autoLeftRef.current) return;
-        const dist = distanceMeters(pos.coords.latitude, pos.coords.longitude, site.lat, site.lng);
-        if (dist <= radius) return;
-        autoLeftRef.current = true;
-        const loc = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
-        setAttendance((prev) =>
-          prev.map((r) =>
-            r.id === myToday.id
+
+        // قراءة GPS واحدة تنحرف عشرات الأمتار داخل المباني، وكانت تُنهي وردية
+        // موظف موجود فعلاً. نتجاهل القراءات غير الدقيقة ونشترط خروجاً مستمراً.
+        const accuracy = pos.coords.accuracy ?? 0;
+        if (accuracy > maxRadius) return;
+
+        const nearest = sites
+          .map((s) => ({ ...s, dist: distanceMeters(pos.coords.latitude, pos.coords.longitude, s.lat, s.lng) }))
+          .sort((a, b) => a.dist - b.dist)[0];
+        if (nearest && nearest.dist <= nearest.radius + accuracy) {
+          outsideSinceRef.current = null;
+          return;
+        }
+        const now = Date.now();
+        if (outsideSinceRef.current === null) {
+          outsideSinceRef.current = now;
+          return;
+        }
+        if (now - outsideSinceRef.current < AUTO_CHECKOUT_GRACE_MS) return;
+
+        let left = false;
+        setAttendance((prev) => {
+          const row = prev.find((r) => r.id === openId);
+          if (!row || isOnBreak(row.breaks) || hasCheckOut(row)) return prev;
+          autoLeftRef.current = true;
+          left = true;
+          const loc = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+          return prev.map((r) =>
+            r.id === openId
               ? {
                   ...r,
                   checkOut: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
-                  checkOutLocation: `${loc} (مغادرة تلقائية ~${Math.round(dist)}م)`,
+                  checkOutLocation: `${loc} (مغادرة تلقائية ~${Math.round(nearest?.dist ?? 0)}م)`,
                   status: "active",
+                  breaks: endOpenBreak(r.breaks),
                 }
-              : r
-          )
-        );
-        toast.info(`تم إنهاء الشيفت تلقائياً لخروجك أكثر من ${radius}م من «${workLoc.name}»`);
+              : r,
+          );
+        });
+        if (left) {
+          toast.info(`تم إنهاء الحركة تلقائياً لخروجك من كل أماكن العمل المعتمدة`);
+        }
       },
       () => undefined,
       { enableHighAccuracy: true, maximumAge: 10000 },
     );
+
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [isAdmin, myToday?.id, myToday?.checkIn, myToday?.checkOut, selfUserId]);
+  }, [isAdmin, myOpen?.id, selfUserId]);
 
-  const summaryTint = [
-    "bg-primary/5 border-primary/25",
-    "bg-info/5 border-info/25",
-    "bg-success/5 border-success/25",
-    "bg-warning/5 border-warning/25",
-    "bg-purple-500/5 border-purple-500/25",
-    "bg-cyan-500/5 border-cyan-500/25",
-  ];
-
-  const recordsTint = [
-    "bg-primary/5 border-primary/20",
-    "bg-info/5 border-info/20",
-    "bg-success/5 border-success/20",
-    "bg-warning/5 border-warning/20",
-    "bg-rose-500/5 border-rose-500/20",
-    "bg-violet-500/5 border-violet-500/20",
-  ];
+  const saveEmployeeHours = (employeeId: string, extraHours: number, notes: string) => {
+    saveTimeAllowanceOverride({
+      employeeId,
+      periodKey: monthRef,
+      extraHours,
+    });
+    setAttendance((prev) =>
+      prev.map((r) =>
+        r.employeeId === employeeId && r.date === todayIso ? { ...r, notes } : r,
+      ),
+    );
+    setAllowanceTick((n) => n + 1);
+    toast.success("تم حفظ الساعات والملاحظة");
+  };
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="الحضور والانصراف"
-        subtitle="المغادرة التلقائية عند 100م — جاهز لربط جهاز بصمة عبر API"
+        subtitle="حضور وانصراف أكتر من مرة في نفس اليوم — التايمر لكل حركة — المغادرة التلقائية عند 100م"
         actionLabel={canManageAll ? "إضافة سجل حضور" : undefined}
         onAction={canManageAll ? () => navigate("/hr/attendance/record/new") : undefined}
         onPrint={() =>
@@ -412,265 +408,227 @@ export default function AttendancePage() {
         </div>
       )}
       {!isAdmin && isAuthenticated && (
-        <Card>
-          <CardContent className="pt-6 flex flex-wrap gap-3">
-            <Button onClick={handleSelfCheckIn}>تسجيل حضور الآن</Button>
-            <Button
-              variant="outline"
-              onClick={handleSelfCheckOut}
-            >
-              تسجيل انصراف الآن
-            </Button>
-            <p className="text-xs text-muted-foreground self-center">
-              تسجيل اليوم: {today} — حضور: {myToday?.checkIn ?? "-"} — انصراف:{" "}
-              {myToday?.checkOut ?? "-"}
-            </p>
-            <p className="text-xs text-muted-foreground self-center">
-              الموقع (حضور): {myToday?.checkInLocation || "-"} — الموقع (انصراف): {myToday?.checkOutLocation || "-"}
-            </p>
-          </CardContent>
-        </Card>
+        <div className="rounded-3xl border bg-sky-50 p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-bold text-sky-900">تسجيل اليوم</p>
+              <p className="text-xs text-muted-foreground">
+                {today} — مسموح حضور وانصراف أكتر من مرة
+                {myTodaySessions.filter(hasCheckIn).length
+                  ? ` · ${myTodaySessions.filter(hasCheckIn).length} حركة`
+                  : ""}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button className="bg-blue-700 hover:bg-blue-800" onClick={handleSelfCheckIn} disabled={Boolean(myOpen)}>
+                تسجيل حضور الآن
+              </Button>
+              <Button
+                className={
+                  isOnBreak(myOpen?.breaks)
+                    ? "bg-amber-600 hover:bg-amber-700"
+                    : "bg-amber-500 hover:bg-amber-600"
+                }
+                onClick={handleToggleBreak}
+                disabled={!myOpen}
+              >
+                <Coffee className="h-4 w-4" />
+                {isOnBreak(myOpen?.breaks) ? "إنهاء الراحة" : "راحة"}
+              </Button>
+              <Button variant="outline" onClick={handleSelfCheckOut} disabled={!myOpen}>
+                تسجيل انصراف الآن
+              </Button>
+            </div>
+          </div>
+          <TodayPunchPanel
+            checkIn={myOpen?.checkIn || (hasCheckIn(myToday) ? myToday!.checkIn : "")}
+            checkOut={myOpen ? "" : hasCheckOut(myToday) ? myToday!.checkOut : ""}
+            location={myOpen?.workLocationName || myOpen?.checkInLocation || myToday?.workLocationName || myToday?.checkInLocation || ""}
+            checkOutLocation={myOpen?.checkOutLocation || myToday?.checkOutLocation}
+            breaks={myOpen?.breaks ?? myToday?.breaks}
+            sessions={toPunchSessionViews(myTodaySessions)}
+            canToggleBreak
+            onToggleBreak={handleToggleBreak}
+          />
+        </div>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="حاضرون اليوم"
-          value={String(visibleAttendance.filter((a) => a.status === "active").length)}
+          value={String(todayCounts.presentCount)}
+          change={`${presentPct}% من القوة`}
+          changeType={presentPct >= 80 ? "positive" : "neutral"}
           icon={UserCheck}
-          iconColor="bg-success/10 text-success"
+          iconColor="bg-emerald-50 text-emerald-700"
+          onClick={() => navigate("/hr/attendance/today?status=present")}
+        />
+        <StatCard
+          title="في راحة الآن"
+          value={String(todayCounts.onBreakCount)}
+          change="بدون خصم من المرتب"
+          changeType="neutral"
+          icon={Coffee}
+          iconColor="bg-amber-50 text-amber-700"
+          onClick={() => navigate("/hr/attendance/today?status=break")}
         />
         <StatCard
           title="متأخرون / غير مكتمل"
-          value={String(visibleAttendance.filter((a) => a.status === "pending").length)}
+          value={String(todayCounts.lateCount)}
+          change={`${latePct}%`}
+          changeType={todayCounts.lateCount > 0 ? "negative" : "neutral"}
           icon={Clock}
-          iconColor="bg-warning/10 text-warning"
+          iconColor="bg-amber-50 text-amber-700"
+          onClick={() => navigate("/hr/attendance/today?status=late")}
         />
         <StatCard
           title="غائبون"
-          value={String(visibleAttendance.filter((a) => a.status === "inactive").length)}
+          value={String(todayCounts.absentCount)}
+          change={`${absentPct}%`}
+          changeType={todayCounts.absentCount > 0 ? "negative" : "neutral"}
           icon={AlertTriangle}
-          iconColor="bg-destructive/10 text-destructive"
+          iconColor="bg-rose-50 text-rose-700"
+          onClick={() => navigate("/hr/attendance/today?status=absent")}
         />
       </div>
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">ملخص حسب الموظف (كروت)</CardTitle>
-          <p className="text-xs text-muted-foreground">
-            وقت اليوم يبدأ من الصفر كل يوم ثم يُرحَّل إلى وقت الأسبوع. الإجازة يوم كامل منفصل.
-            التأخير والانصراف المبكر جزء من اليوم ويُخصمان من رصيد {MONTHLY_EMERGENCY_HOURS} ساعات طارئة شهرياً.
-            الإضافي بعد الساعة {DEFAULT_OT_AFTER_HOUR} على وردية 11 ساعة.
-          </p>
-          <div className="flex flex-wrap gap-4 pt-2">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-base font-bold">كروت الموظفين</h2>
+            <p className="text-xs text-muted-foreground">
+              كل خانة بنسبة مئوية من ساعات الشيفت. التأخير يُخصم من رصيد {MONTHLY_EMERGENCY_HOURS} ساعات طارئة شهرياً.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-4">
             <div className="space-y-1">
               <Label className="text-xs">أسبوع يتضمن التاريخ</Label>
-              <Input
-                type="date"
-                value={weekRef}
-                onChange={(e) => setWeekRef(e.target.value)}
-                className="w-auto"
-              />
+              <Input type="date" value={weekRef} onChange={(e) => setWeekRef(e.target.value)} className="w-auto" />
             </div>
             <div className="space-y-1">
               <Label className="text-xs">الشهر</Label>
-              <Input
-                type="month"
-                value={monthRef}
-                onChange={(e) => setMonthRef(e.target.value)}
-                className="w-auto"
-              />
+              <Input type="month" value={monthRef} onChange={(e) => setMonthRef(e.target.value)} className="w-auto" />
             </div>
           </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {summaryRows.map((row, idx) => (
-              <Card
-                key={`${row.name}-${row.department}`}
-                className={`border-2 ${summaryTint[idx % summaryTint.length]}`}
-              >
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-lg">{row.name}</CardTitle>
-                  <p className="text-xs text-muted-foreground">{row.department || "—"}</p>
-                  <p className="text-xs text-muted-foreground">الشيفت: {row.shiftName} — {row.shiftHours} ساعة</p>
-                  <p className="text-sm font-medium text-primary mt-1">
-                    نسبة الحضور خلال الفترة: {row.attendPct}
-                  </p>
-                  <p className="text-xs text-muted-foreground">ملاحظة: {row.notes}</p>
-                </CardHeader>
-                <CardContent className="space-y-2 text-sm">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="rounded-md bg-primary/10 p-2 col-span-2">
-                      <p className="text-xs text-muted-foreground">وقت اليوم</p>
-                      <p className="font-bold">{row.todayNet}</p>
-                      <p className="text-[11px] text-muted-foreground">
-                        تأخير {row.todayDelay} — انصراف مبكر {row.todayEarly}
-                      </p>
-                    </div>
-                    <div className="rounded-md bg-muted/40 p-2">
-                      <p className="text-xs text-muted-foreground">وقت الأسبوع</p>
-                      <p className="font-bold">{row.weekNet}</p>
-                    </div>
-                    <div className="rounded-md bg-muted/40 p-2">
-                      <p className="text-xs text-muted-foreground">وقت الشهر</p>
-                      <p className="font-bold">{row.monthNet}</p>
-                    </div>
-                    <div className="rounded-md bg-warning/10 p-2">
-                      <p className="text-xs text-muted-foreground">تأخير + انصراف مبكر (أسبوع)</p>
-                      <p className="font-bold">{row.weekDelay} / {row.weekEarly}</p>
-                    </div>
-                    <div className="rounded-md bg-warning/10 p-2">
-                      <p className="text-xs text-muted-foreground">تأخير + انصراف مبكر (شهر)</p>
-                      <p className="font-bold">{row.monthDelay} / {row.monthEarly}</p>
-                    </div>
-                    <div className="rounded-md bg-primary/10 p-2">
-                      <p className="text-xs text-muted-foreground">زيادة أسبوع</p>
-                      <p className="font-bold">{row.weekOt}</p>
-                    </div>
-                    <div className="rounded-md bg-primary/10 p-2">
-                      <p className="text-xs text-muted-foreground">زيادة شهر</p>
-                      <p className="font-bold">{row.monthOt}</p>
-                    </div>
-                    <div className="rounded-md bg-info/10 p-2 col-span-2">
-                      <p className="text-xs text-muted-foreground">
-                        رصيد {MONTHLY_EMERGENCY_HOURS} ساعات طارئة ({monthRef})
-                      </p>
-                      <p className="font-bold">
-                        متبقي {formatHoursDecimal(row.pool.remainingHours)} — مستخدم {formatHoursDecimal(row.pool.usedHours)}
-                        {row.pool.excessHours > 0
-                          ? ` — زائد يُخصم ${formatHoursDecimal(row.pool.excessHours)}`
-                          : ""}
-                      </p>
-                      {canManageAll && (
-                        <div className="flex items-center gap-2 mt-2">
-                          <Input
-                            className="h-10 w-40 min-w-[10rem]"
-                            type="text"
-                            inputMode="decimal"
-                            value={allowanceDraft[row.employeeId] ?? String(row.pool.extraHours || "")}
-                            onChange={(e) =>
-                              setAllowanceDraft((d) => ({ ...d, [row.employeeId]: e.target.value }))
-                            }
-                          />
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              const extra = Number(allowanceDraft[row.employeeId] || "0") || 0;
-                              saveTimeAllowanceOverride({
-                                employeeId: row.employeeId,
-                                periodKey: monthRef,
-                                extraHours: extra,
-                              });
-                              setAllowanceTick((n) => n + 1);
-                              toast.success("تم تعديل رصيد الساعات الطارئة");
-                              setAllowanceDraft((d) => ({ ...d, [row.employeeId]: String(extra) }));
-                            }}
-                          >
-                            حفظ الساعات
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+        </div>
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {summaryRows.map((row) => (
+            <EmployeeAttendanceCard
+              key={row.employeeId}
+              row={row}
+              monthRef={monthRef}
+              canManage={canManageAll}
+              extraDraft={allowanceDraft[row.employeeId] ?? String(row.pool.extraHours || "")}
+              noteDraft={noteDraft[row.employeeId] ?? (row.notes !== "—" ? row.notes : "")}
+              onExtraChange={(v) => setAllowanceDraft((d) => ({ ...d, [row.employeeId]: v }))}
+              onNoteChange={(v) => setNoteDraft((d) => ({ ...d, [row.employeeId]: v }))}
+              onSave={() =>
+                saveEmployeeHours(
+                  row.employeeId,
+                  Number(allowanceDraft[row.employeeId] || "0") || 0,
+                  noteDraft[row.employeeId] ?? (row.notes !== "—" ? row.notes : ""),
+                )
+              }
+            />
+          ))}
+        </div>
+      </div>
 
       {canManageAll && <PerformanceAdjustmentsPanel canManage />}
 
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">سجلات الحضور اليومية (كروت)</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {visibleAttendance.map((row, idx) => (
-              <Card
-                key={row.id}
-                className={`border ${recordsTint[idx % recordsTint.length]}`}
-              >
-                <CardContent className="pt-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <p className="font-semibold">{row.name}</p>
-                    <StatusBadge
-                      status={
-                        row.status === "active"
-                          ? "active"
-                          : row.status === "pending"
-                            ? "pending"
-                            : "inactive"
-                      }
-                    />
+      <div className="space-y-3">
+        <h2 className="text-base font-bold">سجلات الحضور اليومية</h2>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {visibleAttendance.map((row) => {
+            const m = row.checkIn && row.checkIn !== "-" ? attendanceMetricsFor(row, employees, shifts) : null;
+            const leaveDay = row.status === "inactive";
+            const portionPct = m ? Math.round(m.portion * 100) : 0;
+            const delayPct = m ? Math.round((m.delayMin / Math.max(1, (m.netMin || 1) + m.delayMin + m.earlyMin)) * 100) : 0;
+            return (
+              <div key={row.id} className="space-y-3 rounded-3xl border bg-white p-4 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold">{row.name}</p>
+                    <p className="text-xs text-muted-foreground">{row.department || "—"}</p>
                   </div>
-                  <p className="text-xs text-muted-foreground">{row.department}</p>
-                  <div className="grid grid-cols-3 gap-2 text-sm">
-                    <div className="rounded-md bg-muted/40 p-2">
-                      <p className="text-xs text-muted-foreground">التقويم</p>
-                      <p>{row.date}</p>
-                    </div>
-                    <div className="rounded-md bg-muted/40 p-2">
-                      <p className="text-xs text-muted-foreground">الحضور</p>
-                      <p className="font-mono">{row.checkIn}</p>
-                    </div>
-                    <div className="rounded-md bg-muted/40 p-2">
-                      <p className="text-xs text-muted-foreground">الانصراف</p>
-                      <p className="font-mono">{row.checkOut}</p>
-                    </div>
-                  </div>
-                  {(() => {
-                    const m = row.checkIn && row.checkIn !== "-" ? metricsFor(row) : null;
-                    if (!m) return null;
-                    const leaveDay = row.status === "inactive";
-                    return (
-                      <div className="grid grid-cols-2 gap-2 text-[11px]">
-                        <div className="rounded-md bg-muted/30 p-2">
-                          ساعات اليوم: {formatHoursDecimal(m.hours)} — جزء الوردية:{" "}
-                          {(m.portion * 100).toFixed(0)}%
-                        </div>
-                        <div className="rounded-md bg-muted/30 p-2">
-                          {leaveDay
-                            ? "إجازة (يوم كامل)"
-                            : `تأخير ${formatDurationMinutes(m.delayMin)} — انصراف مبكر ${formatDurationMinutes(m.earlyMin)}`}
-                        </div>
-                      </div>
-                    );
-                  })()}
-                  <p className="text-[11px] text-muted-foreground">
-                    مكان الحضور: {row.workLocationName || "—"} — الشيفت: {row.shiftName || "—"}
-                    {row.holidayDouble ? " — أجر مضاعف (عطلة)" : ""}
+                  <StatusBadge
+                    status={row.status === "active" ? "active" : row.status === "pending" ? "pending" : "inactive"}
+                  />
+                </div>
+                {isOnBreak(row.breaks) && (
+                  <p className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800">
+                    <Coffee className="h-3.5 w-3.5" />
+                    في راحة الآن — بدون خصم
                   </p>
-                  {row.notes ? (
-                    <p className="text-[11px] text-foreground">ملاحظة: {row.notes}</p>
-                  ) : null}
-                  {canManageAll && (
-                    <div className="flex gap-1 justify-end">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-info"
-                        onClick={() => navigate(`/hr/attendance/record/${row.id}/edit`)}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                        onClick={() => setDeleteAttendanceId(row.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                )}
+                {(row.breaks?.length || 0) > 0 && (
+                  <p className="text-[11px] text-amber-800">
+                    راحة اليوم: {formatElapsedMs(breakDurationMs(row.breaks))} — لا تُخصم من المرتب
+                  </p>
+                )}
+                <div className="grid grid-cols-3 gap-2 text-sm">
+                  <div className="rounded-2xl bg-slate-50 p-2">
+                    <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                      <CalendarDays className="h-3 w-3" />
+                      التاريخ
+                    </p>
+                    <p className="font-semibold">{row.date}</p>
+                  </div>
+                  <div className="rounded-2xl bg-emerald-50 p-2">
+                    <p className="text-[10px] text-muted-foreground">الحضور</p>
+                    <p className="font-mono font-bold" dir="ltr">{row.checkIn}</p>
+                  </div>
+                  <div className="rounded-2xl bg-sky-50 p-2">
+                    <p className="text-[10px] text-muted-foreground">الانصراف</p>
+                    <p className="font-mono font-bold" dir="ltr">{row.checkOut}</p>
+                  </div>
+                </div>
+                {m && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-2xl bg-violet-50 p-2">
+                      ساعات اليوم: {formatHoursDecimal(m.hours)}
+                      <span className="ms-1 rounded-full bg-white px-1.5 py-0.5 font-bold text-violet-700">{portionPct}%</span>
                     </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+                    <div className="rounded-2xl bg-amber-50 p-2">
+                      {leaveDay
+                        ? "إجازة (يوم كامل)"
+                        : `تأخير ${formatDurationMinutes(m.delayMin)} — مبكر ${formatDurationMinutes(m.earlyMin)}`}
+                      {!leaveDay && (
+                        <span className="ms-1 rounded-full bg-white px-1.5 py-0.5 font-bold text-amber-700">{delayPct}%</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <MapPin className="h-3 w-3" />
+                  {row.workLocationName || row.checkInLocation || "—"} — الشيفت: {row.shiftName || "—"}
+                  {row.holidayDouble ? " — أجر مضاعف (عطلة)" : ""}
+                </p>
+                {row.notes ? <p className="text-[11px]">ملاحظة: {row.notes}</p> : null}
+                {canManageAll && (
+                  <div className="flex justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-info"
+                      onClick={() => navigate(`/hr/attendance/record/${row.id}/edit`)}
+                    >
+                      <Edit className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                      onClick={() => setDeleteAttendanceId(row.id)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       <DeleteConfirmDialog
         open={!!deleteAttendanceId}

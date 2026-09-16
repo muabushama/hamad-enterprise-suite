@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buildProfitLossReport, buildPurchasesReport, buildSalesReport } from "@/lib/reportsEngine";
+import { printTable } from "@/lib/printUtils";
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -20,7 +21,26 @@ export default function CommercialReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="تقارير المشتريات والمبيعات والأرباح" subtitle="تقارير تجارية تفصيلية — بدون تعديل شجرة الحسابات" />
+      <PageHeader
+        title="تقارير المشتريات والمبيعات والأرباح"
+        subtitle="تقارير تجارية تفصيلية — بدون تعديل شجرة الحسابات"
+        onPrint={() =>
+          printTable({
+            title: "التقارير التجارية",
+            columns: [
+              { key: "label", label: "البند" },
+              { key: "value", label: "القيمة" },
+            ],
+            data: [
+              { label: "إجمالي المشتريات", value: fmt(purchases.totalPurchases) },
+              { label: "مستحق دفع المشتريات", value: fmt(purchases.payableDue) },
+              { label: "إجمالي المبيعات", value: fmt(sales.totalSales) },
+              { label: "مستحق تحصيل المبيعات", value: fmt(sales.receivableDue) },
+              { label: "صافي الدخل", value: fmt(pl.netIncome) },
+            ],
+          })
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <Card>

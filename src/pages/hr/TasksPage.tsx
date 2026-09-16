@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { StatusBadge } from "@/components/StatusBadge";
+import { printTable } from "@/lib/printUtils";
 import { useAuth } from "@/hooks/useAuth";
 import {
   loadHrTasks,
@@ -276,6 +277,7 @@ export default function TasksPage() {
         }
         actionLabel={canAssign ? "إسناد مهمة" : undefined}
         onAction={canAssign ? () => navigate("/hr/tasks/new") : undefined}
+        onPrint={() => printTable({ title: isEmployeePortal ? "مهامي" : "توزيع مهام العاملين", columns, data: visibleRows })}
       />
 
       {canAssign && (

@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { list, put } from "@vercel/blob";
+import { applyCors, rateLimit, requireApiToken } from "./_auth";
 
 type SyncRow = { storage_key: string; value: string; updated_at_ms: number };
 type SyncState = { keys: Record<string, { value: string; updated_at_ms: number }> };
@@ -220,10 +221,8 @@ async function resolveSyncBackend(): Promise<"supabase" | "blob" | "none"> {
   return "none";
 }
 
-function cors(res: VercelResponse) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+function cors(req: VercelRequest, res: VercelResponse) {
+  applyCors(req, res, "GET,PUT,POST,DELETE,OPTIONS");
 }
 
 function parseRows(body: Record<string, unknown>): SyncRow[] {
@@ -252,8 +251,11 @@ function parseRows(body: Record<string, unknown>): SyncRow[] {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  cors(res);
+  cors(req, res);
   if (req.method === "OPTIONS") return res.status(200).end();
+  // كل بيانات المؤسسة تمر من هنا — كانت مقروءة وقابلة للكتابة بلا أي تحقق
+  if (!rateLimit(req, res, 240)) return;
+  if (!requireApiToken(req, res)) return;
 
   const workspace = String(req.query.workspace || "eltemna-group").replace(/[^a-z0-9-_]/gi, "").slice(0, 80) || "eltemna-group";
 

@@ -4,8 +4,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Eye, Edit, Trash2, Printer } from "lucide-react";
+import { Eye, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { employeeDeleteBlockers } from "@/lib/referenceGuards";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
@@ -14,6 +15,7 @@ import {
   DEFAULT_EMPLOYEES,
   type StoredEmployee,
 } from "@/lib/employeesStorage";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { useAuth } from "@/hooks/useAuth";
 
 export default function EmployeesPage() {
@@ -26,8 +28,19 @@ export default function EmployeesPage() {
   const [deleteItem, setDeleteItem] = useState<StoredEmployee | null>(null);
 
   useEffect(() => {
-    saveEmployees(employees);
-  }, [employees]);
+    const reload = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));
+    const onSync = () => {
+      const el = document.activeElement;
+      if (el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
+      reload();
+    };
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, onSync);
+    window.addEventListener("focus", reload);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, onSync);
+      window.removeEventListener("focus", reload);
+    };
+  }, []);
 
   const columns = [
     { key: "id", label: "كود الموظف" },
@@ -135,11 +148,21 @@ export default function EmployeesPage() {
         title="تأكيد الحذف"
         description="هل أنت متأكد من حذف هذا العنصر؟"
         onConfirm={() => {
-          if (deleteItem) {
-            setEmployees(employees.filter((item) => item.id !== deleteItem.id));
-            toast.success("تم الحذف بنجاح");
+          if (!deleteItem) return;
+          // الحذف يترك سجلات حضور ومرتبات وإجازات ومهام تشير لموظف غير موجود
+          const blockers = employeeDeleteBlockers(deleteItem.id);
+          if (blockers.length > 0) {
+            toast.error(
+              `لا يمكن حذف «${deleteItem.name}» — مرتبط بـ ${blockers.join("، ")}. غيّر حالته إلى «غير نشط» بدلاً من الحذف.`
+            );
             setDeleteItem(null);
+            return;
           }
+          const next = employees.filter((item) => item.id !== deleteItem.id);
+          setEmployees(next);
+          saveEmployees(next);
+          toast.success("تم الحذف بنجاح");
+          setDeleteItem(null);
         }}
       />
     </div>

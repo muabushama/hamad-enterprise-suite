@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { applyCors, requireApiToken } from "./_auth";
 
 const MIGRATION_SQL = `
 CREATE TABLE IF NOT EXISTS public.erp_sync_kv (
@@ -54,13 +55,13 @@ function databaseUrl(): string | null {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  applyCors(req, res, "GET,POST,OPTIONS");
   if (req.method === "OPTIONS") return res.status(200).end();
   if (req.method !== "POST" && req.method !== "GET") {
     return res.status(405).json({ error: "method not allowed" });
   }
+  // نقطة إدارية تنفّذ DDL على قاعدة البيانات — لا يجوز أن تكون مفتوحة
+  if (!requireApiToken(req, res, "ERP_ADMIN_TOKEN")) return;
 
   try {
     if (await supabaseTableReady()) {
@@ -70,7 +71,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const url = databaseUrl();
     if (url) {
       const { Client } = await import("pg");
-      const client = new Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
+      // rejectUnauthorized: false يبطل التحقق من الشهادة ويفتح الباب لاعتراض الاتصال
+      const client = new Client({ connectionString: url, ssl: { rejectUnauthorized: true } });
       await client.connect();
       try {
         await client.query(MIGRATION_SQL);

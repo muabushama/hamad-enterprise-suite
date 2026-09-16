@@ -37,7 +37,11 @@ function readLocal(): LocalStore {
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
     if (!raw) return { conversations: [], messages: [] };
-    return JSON.parse(raw) as LocalStore;
+    const parsed = JSON.parse(raw) as Partial<LocalStore> | null;
+    return {
+      conversations: Array.isArray(parsed?.conversations) ? parsed.conversations : [],
+      messages: Array.isArray(parsed?.messages) ? parsed.messages : [],
+    };
   } catch {
     return { conversations: [], messages: [] };
   }

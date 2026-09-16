@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
@@ -139,11 +139,7 @@ export default function HolidayPeriodFormPage() {
           إذا وُجد عمل للموظف في يوم ضمن الفترة، يُحسب راتب ذلك اليوم مضروباً في المضاعف (مثلاً 2 = يوم بيومين).
         </p>
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">تفاصيل الفترة</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="تفاصيل الفترة">
           <div>
             <Label>الاسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: عيد الفطر ١٤٤٧" />
@@ -217,8 +213,7 @@ export default function HolidayPeriodFormPage() {
             </div>
           )}
           <Button onClick={handleSave}>حفظ</Button>
-        </CardContent>
-      </Card>
+      </FormCard>
     </div>
   );
 }

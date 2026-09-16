@@ -70,6 +70,18 @@ function apiBase(): string {
   return ERP_SYNC_API_URL;
 }
 
+/**
+ * ترويسات نقطة المزامنة. الرمز يُضبط عبر VITE_ERP_API_TOKEN ويجب أن يطابق
+ * ERP_API_TOKEN على الخادم. بدونه ترفض النقطة الطلب بـ 401.
+ */
+function apiHeaders(extra?: Record<string, string>): Record<string, string> {
+  const token = import.meta.env.VITE_ERP_API_TOKEN;
+  return {
+    ...(extra || {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 async function fetchJson(url: string, init?: RequestInit, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -178,6 +190,24 @@ function itemKey(item: unknown, index: number): string {
   return `anon:${index}:${JSON.stringify(item)}`;
 }
 
+const LOGIN_FIELDS = ["loginEmail", "loginPassword", "loginPasswordHash"] as const;
+
+function mergeRecord(localRow: Record<string, unknown>, cloudRow: Record<string, unknown>): Record<string, unknown> {
+  const merged = { ...localRow, ...cloudRow };
+  for (const field of LOGIN_FIELDS) {
+    const left = String(localRow[field] ?? "").trim();
+    const right = String(cloudRow[field] ?? "").trim();
+    if (!right && left) merged[field] = localRow[field];
+  }
+  for (const field of ["imageUrl", "imageUrl2"] as const) {
+    const left = String(localRow[field] || "");
+    const right = String(cloudRow[field] || "");
+    if (right.startsWith("http")) merged[field] = right;
+    else if (left.startsWith("http") && right.startsWith("data:")) merged[field] = left;
+  }
+  return merged;
+}
+
 function mergeValues(local: string | null, cloud: string | null): string | null {
   if (isEmptyValue(cloud)) return local;
   if (isEmptyValue(local)) return cloud;
@@ -191,14 +221,7 @@ function mergeValues(local: string | null, cloud: string | null): string | null 
         const key = itemKey(item, i);
         const prev = map.get(key);
         if (prev && typeof prev === "object" && item && typeof item === "object") {
-          const merged = { ...(prev as Record<string, unknown>), ...(item as Record<string, unknown>) };
-          for (const field of ["imageUrl", "imageUrl2"] as const) {
-            const left = String((prev as Record<string, unknown>)[field] || "");
-            const right = String((item as Record<string, unknown>)[field] || "");
-            if (right.startsWith("http")) merged[field] = right;
-            else if (left.startsWith("http") && right.startsWith("data:")) merged[field] = left;
-          }
-          map.set(key, merged);
+          map.set(key, mergeRecord(prev as Record<string, unknown>, item as Record<string, unknown>));
         } else if (!map.has(key)) {
           map.set(key, item);
         }
@@ -243,7 +266,7 @@ async function pushKeySupabase(key: string, value: string, updatedAtMs = Date.no
 async function pushKeyApi(key: string, value: string, updatedAtMs = Date.now()): Promise<SyncRow | null> {
   const response = await fetch(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ key, value, updated_at_ms: updatedAtMs }),
   });
   const body = await response.json().catch(() => ({}));
@@ -257,7 +280,7 @@ async function pushKeysApi(rows: Array<{ key: string; value: string; updated_at_
   if (!rows.length) return [];
   const response = await fetch(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       keys: rows.map((row) => ({
         storage_key: row.key,
@@ -336,7 +359,7 @@ async function fetchCloudRows(incremental = true): Promise<SyncRow[]> {
   if (backend === "api") {
     const since = incremental ? readLastSeen() : 0;
     const url = `${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}${since > 0 ? `&since=${since}` : ""}`;
-    const response = await fetch(url);
+    const response = await fetch(url, { headers: apiHeaders() });
     if (!response.ok) throw new Error(`pull failed (${response.status})`);
     const body = await response.json();
     const rows = Array.isArray(body?.keys) ? body.keys : [];
@@ -477,15 +500,15 @@ function applyRemoteValue(key: string, value: string, updatedAtMs: number) {
 
   applyingRemote = true;
   try {
-    writeLocalProtected(key, value);
-    touchMeta(key, updatedAtMs);
+    writeLocalProtected(key, mergeValues(localVal, value) ?? value);
+    touchMeta(key, Math.max(updatedAtMs, localTs));
     notifyRemoteChange();
   } finally {
     applyingRemote = false;
   }
 }
 
-function applyRemoteRows(rows: SyncRow[], forceRemote = false): boolean {
+function applyRemoteRows(rows: SyncRow[], _forceRemote = false): boolean {
   if (!rows.length) return false;
 
   let changed = false;
@@ -499,13 +522,16 @@ function applyRemoteRows(rows: SyncRow[], forceRemote = false): boolean {
       const localVal = localStorage.getItem(row.storage_key);
       const remoteValue = row.value ?? "";
       const remoteTs = Number(row.updated_at_ms) || 0;
-      if (!forceRemote && remoteTs < (meta[row.storage_key] || 0)) continue;
+      const localTs = meta[row.storage_key] || 0;
+      // حتى في التوفيق الكامل: لا نمسح بيانات محلية أحدث (حساب دخول موظف جديد مثلاً)
+      if (remoteTs < localTs) continue;
       if (remoteValue === localVal || (remoteValue === "" && localVal === null)) {
-        meta[row.storage_key] = Math.max(remoteTs, meta[row.storage_key] || 0);
+        meta[row.storage_key] = Math.max(remoteTs, localTs);
         continue;
       }
-      writeLocalProtected(row.storage_key, remoteValue);
-      meta[row.storage_key] = remoteTs;
+      const nextValue = mergeValues(localVal, remoteValue) ?? remoteValue;
+      writeLocalProtected(row.storage_key, nextValue);
+      meta[row.storage_key] = Math.max(remoteTs, localTs);
       changed = true;
     }
   } finally {
@@ -783,7 +809,7 @@ async function importOldOriginDataOnce(): Promise<void> {
   if (rows.length) {
     const response = await fetch(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}&mode=import`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ keys: rows }),
     });
     const body = await response.json().catch(() => ({}));

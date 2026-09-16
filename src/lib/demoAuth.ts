@@ -10,8 +10,66 @@ export type DemoSession = {
 };
 
 /** حساب المدير العام (دخول احتياطي عند فشل Supabase، أو بدون خادم). لا يُعرض على شاشة الدخول. */
-export const OWNER_ADMIN_EMAIL = "pixel01tech@gmail.com";
-export const OWNER_ADMIN_PASSWORD = "P@ss4417";
+export const OWNER_ADMIN_EMAIL =
+  import.meta.env.VITE_OWNER_ADMIN_EMAIL || "pixel01tech@gmail.com";
+
+/**
+ * لا تُخزَّن كلمة المرور نصّاً — الحزمة المنشورة عامة ويمكن لأي زائر تنزيلها وقراءتها.
+ * نتحقق من بصمة SHA-256 مملّحة بدلاً من ذلك. لتغيير كلمة المرور اضبط
+ * VITE_OWNER_ADMIN_PASSWORD_HASH ببصمة sha256(`${OWNER_PASSWORD_SALT}:${كلمة المرور}`).
+ */
+const OWNER_PASSWORD_SALT = "eltemna-erp-owner-v1";
+const OWNER_ADMIN_PASSWORD_HASH =
+  import.meta.env.VITE_OWNER_ADMIN_PASSWORD_HASH ||
+  "d79b603d14a8fa432596973dc57baf5a658ff7033e6511793731859cf507ab82";
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** مقارنة بزمن ثابت حتى لا تسرّب المدة أي معلومة عن البصمة. */
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function verifyOwnerPassword(password: string): Promise<boolean> {
+  try {
+    const hash = await sha256Hex(`${OWNER_PASSWORD_SALT}:${password}`);
+    return timingSafeEqual(hash, OWNER_ADMIN_PASSWORD_HASH);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * بصمة كلمة مرور حساب موظف أو موارد بشرية.
+ *
+ * كلمات المرور كانت تُخزَّن نصّاً في localStorage وتُزامَن إلى السحابة، فأي وصول
+ * للتخزين أو لنقطة المزامنة كان يكشف كل حسابات النظام دفعة واحدة.
+ */
+const ACCOUNT_PASSWORD_SALT = "eltemna-erp-account-v1";
+
+export async function hashAccountPassword(password: string): Promise<string> {
+  return sha256Hex(`${ACCOUNT_PASSWORD_SALT}:${password}`);
+}
+
+/** يقبل البصمة، ويقبل النص الصريح للصفوف غير المرحَّلة حتى لا يُحبس أحد خارج النظام. */
+export async function matchesAccountPassword(
+  input: string,
+  row: { loginPasswordHash?: string; loginPassword?: string },
+): Promise<boolean> {
+  if (row.loginPasswordHash) {
+    return timingSafeEqual(await hashAccountPassword(input), row.loginPasswordHash);
+  }
+  return !!row.loginPassword && row.loginPassword === input;
+}
 
 /** اسم قديم للتوافق — نفس بريد المدير */
 export const DEMO_ADMIN_EMAIL = OWNER_ADMIN_EMAIL;
@@ -35,61 +93,63 @@ export interface EmployeeLoginRow {
   id: string;
   loginEmail?: string;
   loginPassword?: string;
+  loginPasswordHash?: string;
   name: string;
 }
 
-export function tryDemoEmployeeLogin(
+export async function tryDemoEmployeeLogin(
   email: string,
   password: string,
   employees: EmployeeLoginRow[]
-): DemoSession | null {
+): Promise<DemoSession | null> {
   const e = email.trim().toLowerCase();
-  const emp = employees.find(
-    (x) =>
-      x.loginEmail?.trim().toLowerCase() === e &&
-      x.loginPassword &&
-      x.loginPassword === password
-  );
-  if (!emp) return null;
-  return {
-    email: emp.loginEmail!,
-    mode: "employee",
-    employeeId: emp.id,
-    employeeName: emp.name,
-  };
-}
-
-export function tryDemoAdminLogin(email: string, password: string): DemoSession | null {
-  if (
-    email.trim().toLowerCase() === OWNER_ADMIN_EMAIL.toLowerCase() &&
-    password === OWNER_ADMIN_PASSWORD
-  ) {
-    return { email: OWNER_ADMIN_EMAIL, mode: "admin" };
+  const candidates = employees.filter((x) => x.loginEmail?.trim().toLowerCase() === e);
+  for (const emp of candidates) {
+    if (await matchesAccountPassword(password, emp)) {
+      return {
+        email: emp.loginEmail!,
+        mode: "employee",
+        employeeId: emp.id,
+        employeeName: emp.name,
+      };
+    }
   }
   return null;
+}
+
+export async function tryDemoAdminLogin(
+  email: string,
+  password: string
+): Promise<DemoSession | null> {
+  if (email.trim().toLowerCase() !== OWNER_ADMIN_EMAIL.toLowerCase()) return null;
+  if (!(await verifyOwnerPassword(password))) return null;
+  return { email: OWNER_ADMIN_EMAIL, mode: "admin" };
 }
 
 export interface HrStaffLoginRow {
   id: string;
   loginEmail: string;
   loginPassword: string;
+  loginPasswordHash?: string;
   name: string;
 }
 
-export function tryDemoHrLogin(
+export async function tryDemoHrLogin(
   email: string,
   password: string,
   hrStaff: HrStaffLoginRow[]
-): DemoSession | null {
+): Promise<DemoSession | null> {
   const e = email.trim().toLowerCase();
-  const row = hrStaff.find(
-    (x) => x.loginEmail.trim().toLowerCase() === e && x.loginPassword === password
-  );
-  if (!row) return null;
-  return {
-    email: row.loginEmail,
-    mode: "hr",
-    hrStaffId: row.id,
-    hrStaffName: row.name,
-  };
+  const candidates = hrStaff.filter((x) => x.loginEmail.trim().toLowerCase() === e);
+  for (const row of candidates) {
+    if (await matchesAccountPassword(password, row)) {
+      return {
+        email: row.loginEmail,
+        mode: "hr",
+        hrStaffId: row.id,
+        hrStaffName: row.name,
+      };
+    }
+  }
+  return null;
 }

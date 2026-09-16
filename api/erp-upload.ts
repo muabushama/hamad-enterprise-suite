@@ -1,16 +1,14 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { put } from "@vercel/blob";
-
-function cors(res: VercelResponse) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-}
+import { applyCors, rateLimit, requireApiToken } from "./_auth";
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  cors(res);
+  applyCors(req, res, "POST,OPTIONS");
   if (req.method === "OPTIONS") return res.status(200).end();
   if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
+  // رفع مفتوح للجميع = تخزين مجاني لأي طرف على حساب المشروع
+  if (!rateLimit(req, res, 30)) return;
+  if (!requireApiToken(req, res)) return;
 
   try {
     const body = typeof req.body === "string" ? JSON.parse(req.body) : req.body || {};

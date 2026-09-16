@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import {
   loadCatalog,
   saveCatalog,
@@ -132,6 +133,18 @@ export default function OpeningStockPage() {
       <PageHeader
         title="بضاعة أول المدة"
         subtitle="سجّل على دفعات: كل حفظ ينشئ فاتورة شراء أول مدة ثم يفرّغ الكميات للدفعة التالية"
+        onPrint={() =>
+          printTable({
+            title: "بضاعة أول المدة",
+            columns: [
+              { key: "sku", label: "الكود" },
+              { key: "name", label: "الصنف" },
+              { key: "openingQty", label: "الكمية" },
+              { key: "openingUnitCost", label: "التكلفة" },
+            ],
+            data: filtered,
+          })
+        }
       />
       <div className="flex flex-wrap items-center gap-2">
         <Input

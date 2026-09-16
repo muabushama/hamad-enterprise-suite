@@ -5,14 +5,18 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { LogIn, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { APP_LOGO_SRC } from "@/lib/branding";
+import { clearRememberedLogin, loadRememberedLogin, saveRememberedLogin } from "@/lib/loginRemember";
 export default function LoginPage() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const remembered = loadRememberedLogin();
+  const [email, setEmail] = useState(remembered?.email || "");
+  const [password, setPassword] = useState(remembered?.password || "");
+  const [rememberMe, setRememberMe] = useState(!!remembered);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -29,6 +33,8 @@ export default function LoginPage() {
         error instanceof Error ? error.message : "بيانات تسجيل الدخول غير صحيحة"
       );
     } else {
+      if (rememberMe) saveRememberedLogin(email, password);
+      else clearRememberedLogin();
       toast.success("تم تسجيل الدخول بنجاح");
       navigate("/");
     }
@@ -72,6 +78,14 @@ export default function LoginPage() {
                 dir="ltr"
               />
             </div>
+            <label className="flex cursor-pointer items-center gap-2">
+              <Checkbox
+                checked={rememberMe}
+                onCheckedChange={(v) => setRememberMe(v === true)}
+                id="remember-me"
+              />
+              <span className="text-sm font-extrabold text-zinc-950">تذكرني على هذا الجهاز</span>
+            </label>
             <Button type="submit" className="w-full" disabled={loading}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <LogIn className="h-4 w-4 ml-2" />}
               تسجيل الدخول

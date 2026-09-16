@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { BarChart3, TrendingUp, TrendingDown, DollarSign, ChevronLeft } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { printTable } from "@/lib/printUtils";
 import {
   getJournalEntries,
   syncMissingJournalsFromDocuments,
@@ -189,8 +190,15 @@ export default function FinancialReportsPage() {
       salesReturnsFallback = 0;
     }
 
-    const customers = customerOpenings + customerAccountOpening + (Math.abs(customerMovement) > 0.001 ? customerMovement : salesFallback - salesReturnsFallback);
-    const suppliers = supplierOpenings + supplierAccountOpening + (Math.abs(supplierMovement) > 0.001 ? supplierMovement : purchaseFallback - purchaseReturnsFallback);
+    // حساب المراقبة (142/321) وأرصدة الأطراف الافتتاحية يمثلان نفس المبلغ.
+    // جمعهما كان يضاعف الرصيد الافتتاحي، فنأخذ حساب المراقبة إن وُجد.
+    const customerOpening =
+      Math.abs(customerAccountOpening) > 0.001 ? customerAccountOpening : customerOpenings;
+    const supplierOpening =
+      Math.abs(supplierAccountOpening) > 0.001 ? supplierAccountOpening : supplierOpenings;
+
+    const customers = customerOpening + (Math.abs(customerMovement) > 0.001 ? customerMovement : salesFallback - salesReturnsFallback);
+    const suppliers = supplierOpening + (Math.abs(supplierMovement) > 0.001 ? supplierMovement : purchaseFallback - purchaseReturnsFallback);
     return { customers, suppliers };
   }, [accounts, journalMap]);
   const customerTotal = partyTotals.customers;
@@ -232,7 +240,26 @@ export default function FinancialReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="التقارير المالية" subtitle="قائمة المركز المالي وقائمة الدخل — تشمل أرصدة أول المدة والقيود المرحّلة" />
+      <PageHeader
+        title="التقارير المالية"
+        subtitle="قائمة المركز المالي وقائمة الدخل — تشمل أرصدة أول المدة والقيود المرحّلة"
+        onPrint={() =>
+          printTable({
+            title: "التقارير المالية",
+            columns: [
+              { key: "section", label: "القسم" },
+              { key: "code", label: "الرمز" },
+              { key: "name", label: "البند" },
+              { key: "value", label: "القيمة" },
+            ],
+            data: [
+              ...assetLines.map((l) => ({ section: "أصول", code: l.code, name: l.name, value: fmt(l.value) })),
+              ...liabilityLines.map((l) => ({ section: "التزامات", code: l.code, name: l.name, value: fmt(l.value) })),
+              ...equityLines.map((l) => ({ section: "حقوق ملكية", code: l.code, name: l.name, value: fmt(l.value) })),
+            ],
+          })
+        }
+      />
       <Button variant="outline" asChild className="w-fit">
         <Link to="/finance/commercial-reports">تقارير المشتريات والمبيعات والربح والخسارة التفصيلية</Link>
       </Button>

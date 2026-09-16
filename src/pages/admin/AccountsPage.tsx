@@ -13,7 +13,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Edit, KeyRound, Plus, Shield, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
-import { OWNER_ADMIN_EMAIL } from "@/lib/demoAuth";
+import { OWNER_ADMIN_EMAIL, hashAccountPassword } from "@/lib/demoAuth";
 import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { loadHrStaff, saveHrStaff, type HrStaffRecord } from "@/lib/hrStaffStorage";
 import {
@@ -142,7 +142,7 @@ export default function AccountsPage() {
     setEmpDialog(true);
   };
 
-  const saveEmpAccount = () => {
+  const saveEmpAccount = async () => {
     if (!empTargetId) {
       toast.error("اختر موظفاً");
       return;
@@ -163,14 +163,22 @@ export default function AccountsPage() {
     }
     const current = employees.find((x) => x.id === empTargetId);
     if (!current) return;
-    const pwd = empPassword.trim() || current.loginPassword;
-    if (!pwd) {
+    const pwd = empPassword.trim();
+    if (!pwd && !current.loginPassword && !current.loginPasswordHash) {
       toast.error("أدخل كلمة المرور للحساب الجديد");
       return;
     }
+    const hash = pwd ? await hashAccountPassword(pwd) : current.loginPasswordHash;
     persistEmployees(
       employees.map((x) =>
-        x.id === empTargetId ? { ...x, loginEmail: email, loginPassword: pwd } : x
+        x.id === empTargetId
+          ? {
+              ...x,
+              loginEmail: email,
+              loginPassword: pwd ? undefined : x.loginPassword,
+              loginPasswordHash: hash,
+            }
+          : x
       )
     );
     toast.success("تم حفظ حساب بوابة الموظف");
@@ -191,7 +199,7 @@ export default function AccountsPage() {
     setStaffDialog(true);
   };
 
-  const saveStaffAccount = () => {
+  const saveStaffAccount = async () => {
     if (!staffForm.name.trim() || !staffForm.loginEmail.trim()) {
       toast.error("أدخل الاسم والبريد");
       return;
@@ -215,6 +223,7 @@ export default function AccountsPage() {
       toast.error("فعّل صلاحية واحدة على الأقل");
       return;
     }
+    const newHash = pwd ? await hashAccountPassword(pwd) : undefined;
     if (staffEdit) {
       persistStaff(
         staff.map((x) =>
@@ -223,7 +232,8 @@ export default function AccountsPage() {
                 ...x,
                 name: staffForm.name.trim(),
                 loginEmail: staffForm.loginEmail.trim(),
-                loginPassword: pwd || x.loginPassword,
+                loginPassword: newHash ? "" : x.loginPassword,
+                loginPasswordHash: newHash ?? x.loginPasswordHash,
                 permissions: staffPerms,
               }
             : x
@@ -236,7 +246,8 @@ export default function AccountsPage() {
           id: `HR-${Date.now()}`,
           name: staffForm.name.trim(),
           loginEmail: staffForm.loginEmail.trim(),
-          loginPassword: pwd,
+          loginPassword: "",
+          loginPasswordHash: newHash,
           permissions: staffPerms,
         },
         ...staff,

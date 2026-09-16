@@ -2,18 +2,21 @@ import { useEffect, useState } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { toast } from "sonner";
-import { OWNER_ADMIN_EMAIL } from "@/lib/demoAuth";
+import { OWNER_ADMIN_EMAIL, hashAccountPassword } from "@/lib/demoAuth";
+import { n as parseNum } from "@/lib/islamPayrollEngine";
 import {
   DEFAULT_EMPLOYEES,
   loadEmployees,
   saveEmployees,
   nextEmployeeId,
+  employeeWorkLocationIds,
   type FamilyMember,
   type StoredEmployee,
   type CustomField,
@@ -61,7 +64,7 @@ type FormState = {
   hasDependents: "" | "yes" | "no";
   familyMembers: FamilyMember[];
   shiftId: string;
-  primaryWorkLocationId: string;
+  workLocationIds: string[];
   defaultAttendanceLocationId: string;
   assignedWarehouseId: string;
   overtimeMonthDays: string;
@@ -107,9 +110,9 @@ type FormState = {
   guardianName: string;
   guardianIdProof: string;
   guardianPhone: string;
+  nationalId: string;
   // بيانات الأسرة
   spouseName: string;
-  nationalId: string;
   childrenCount: string;
   childrenNames: string;
   familyNationalIds: string;
@@ -153,7 +156,7 @@ function newFormDefaults(): FormState {
     hasDependents: "",
     familyMembers: [],
     shiftId: "",
-    primaryWorkLocationId: "",
+    workLocationIds: [],
     defaultAttendanceLocationId: "",
     assignedWarehouseId: "",
     overtimeMonthDays: "30",
@@ -215,7 +218,7 @@ export default function EmployeeFormPage() {
       department: path || row.department,
       position: row.position,
       phone: row.phone,
-      salary: row.salary.replace(/,/g, ""),
+      salary: String(parseNum(row.salary)),
       salaryCode: row.salaryCode ?? "",
       loginEmail: row.loginEmail ?? "",
       loginPassword: "",
@@ -230,8 +233,8 @@ export default function EmployeeFormPage() {
         id: m.id || fmId(),
       })),
       shiftId: row.shiftId ?? "",
-      primaryWorkLocationId: row.primaryWorkLocationId ?? "",
-      defaultAttendanceLocationId: row.defaultAttendanceLocationId ?? "",
+      workLocationIds: employeeWorkLocationIds(row),
+      defaultAttendanceLocationId: row.defaultAttendanceLocationId ?? row.primaryWorkLocationId ?? "",
       assignedWarehouseId: row.assignedWarehouseId ?? "",
       overtimeMonthDays: String(row.overtimeMonthDays ?? 30),
       overtimeShiftHours: String(row.overtimeShiftHours ?? 11),
@@ -381,7 +384,7 @@ export default function EmployeeFormPage() {
       .map((c) => ({ id: c.id, label: c.label.trim(), value: c.value.trim() })),
   });
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.name.trim()) {
       toast.error("الاسم مطلوب للحفظ السريع");
       return;
@@ -398,10 +401,15 @@ export default function EmployeeFormPage() {
       toast.error("رقم التليفون مطلوب للحفظ السريع");
       return;
     }
-    const salaryFormatted = Number(form.salary).toLocaleString("ar-EG");
+    // يُخزَّن الراتب كرقم خام. التنسيق للعرض فقط — تخزينه بصيغة ar-EG يجعله غير قابل للقراءة رقمياً.
+    const salaryFormatted = String(parseNum(form.salary));
     const annual = Math.max(0, Number(form.annualLeaveDays) || 0);
     const loginEmail = form.loginEmail.trim() || undefined;
     const pwdTrim = form.loginPassword.trim();
+    if (loginEmail && !pwdTrim && isNew) {
+      toast.error("أدخل كلمة مرور الدخول مع البريد حتى لا يُحفظ حساب ناقص");
+      return;
+    }
     if (
       loginEmail &&
       loginEmail.toLowerCase() === OWNER_ADMIN_EMAIL.toLowerCase()
@@ -438,6 +446,12 @@ export default function EmployeeFormPage() {
         notes: m.notes?.trim() || undefined,
       }));
 
+    const workLocationIds = [...new Set(form.workLocationIds.filter(Boolean))];
+    const defaultAttendanceLocationId = workLocationIds.includes(form.defaultAttendanceLocationId)
+      ? form.defaultAttendanceLocationId
+      : workLocationIds[0];
+    const primaryWorkLocationId = workLocationIds[0];
+
     const list = loadEmployees(DEFAULT_EMPLOYEES);
     if (emailLower) {
       const empHit = list.some(
@@ -462,15 +476,16 @@ export default function EmployeeFormPage() {
         joinDate: form.joinDate.trim() || new Date().toISOString().split("T")[0],
         status: "active",
         loginEmail,
-        loginPassword: pwdTrim || undefined,
+        loginPasswordHash: pwdTrim ? await hashAccountPassword(pwdTrim) : undefined,
         annualLeaveDays: annual,
         contractEndDate: form.contractEndDate.trim() || undefined,
         maritalStatus,
         hasDependents,
         familyMembers: familyClean.length ? familyClean : undefined,
         shiftId: form.shiftId || undefined,
-        primaryWorkLocationId: form.primaryWorkLocationId || undefined,
-        defaultAttendanceLocationId: form.defaultAttendanceLocationId || undefined,
+        workLocationIds: workLocationIds.length ? workLocationIds : undefined,
+        primaryWorkLocationId: primaryWorkLocationId || undefined,
+        defaultAttendanceLocationId: defaultAttendanceLocationId || undefined,
         assignedWarehouseId: form.assignedWarehouseId || undefined,
         overtimeMonthDays: Number(form.overtimeMonthDays) || 30,
         overtimeShiftHours: Number(form.overtimeShiftHours) || 11,
@@ -494,15 +509,18 @@ export default function EmployeeFormPage() {
         salaryCode: form.salaryCode.trim() || undefined,
         joinDate: form.joinDate.trim() || prev.joinDate,
         loginEmail,
-        loginPassword: pwdTrim || prev.loginPassword,
+        // كلمة مرور فارغة = الإبقاء على الحالية
+        loginPassword: pwdTrim ? undefined : prev.loginPassword,
+        loginPasswordHash: pwdTrim ? await hashAccountPassword(pwdTrim) : prev.loginPasswordHash,
         annualLeaveDays: annual,
         contractEndDate: form.contractEndDate.trim() || undefined,
         maritalStatus,
         hasDependents,
         familyMembers: familyClean.length ? familyClean : undefined,
         shiftId: form.shiftId || undefined,
-        primaryWorkLocationId: form.primaryWorkLocationId || undefined,
-        defaultAttendanceLocationId: form.defaultAttendanceLocationId || undefined,
+        workLocationIds: workLocationIds.length ? workLocationIds : undefined,
+        primaryWorkLocationId: primaryWorkLocationId || undefined,
+        defaultAttendanceLocationId: defaultAttendanceLocationId || undefined,
         assignedWarehouseId: form.assignedWarehouseId || undefined,
         overtimeMonthDays: Number(form.overtimeMonthDays) || 30,
         overtimeShiftHours: Number(form.overtimeShiftHours) || 11,
@@ -571,11 +589,7 @@ export default function EmployeeFormPage() {
         </p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">بيانات العامل — التواصل والبنك</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="بيانات العامل — التواصل والبنك">
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <Label className="text-xs">كود الموظف</Label>
@@ -593,9 +607,20 @@ export default function EmployeeFormPage() {
               </Select>
             </div>
             {txt("shortName", "الاسم المختصر")}
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-2">
               <Label className="text-xs">اسم الموظف *</Label>
               <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </div>
+            <div>
+              <Label className="text-xs">الرقم القومي</Label>
+              <Input
+                dir="ltr"
+                inputMode="numeric"
+                maxLength={14}
+                placeholder="14 رقم"
+                value={form.nationalId}
+                onChange={(e) => setForm({ ...form, nationalId: e.target.value.replace(/\D/g, "").slice(0, 14) })}
+              />
             </div>
             {txt("phone", "رقم التليفون 1 *")}
             {txt("phone2", "رقم التليفون 2")}
@@ -654,26 +679,6 @@ export default function EmployeeFormPage() {
               <Input type="date" value={form.contractEndDate} onChange={(e) => setForm({ ...form, contractEndDate: e.target.value })} />
             </div>
             <div>
-              <Label className="text-xs">مكان العمل</Label>
-              <Select value={form.primaryWorkLocationId || "none"} onValueChange={(v) => setForm({ ...form, primaryWorkLocationId: v === "none" ? "" : v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">—</SelectItem>
-                  {workLocs.map((l) => <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="text-xs">مكان البصمة</Label>
-              <Select value={form.defaultAttendanceLocationId || "none"} onValueChange={(v) => setForm({ ...form, defaultAttendanceLocationId: v === "none" ? "" : v })}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">—</SelectItem>
-                  {workLocs.map((l) => <SelectItem key={`d-${l.id}`} value={l.id}>{l.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
               <Label className="text-xs">أيام الشهر لحساب الإضافي</Label>
               <Input type="number" min={1} value={form.overtimeMonthDays} onChange={(e) => setForm({ ...form, overtimeMonthDays: e.target.value })} />
             </div>
@@ -696,14 +701,74 @@ export default function EmployeeFormPage() {
               </Select>
             </div>
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">بيانات عامة</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="أماكن العمل" defaultOpen>
+          <p className="text-[11px] text-muted-foreground">
+            عيّن للموظف أكثر من مكان عمل — كل مكان له لوكيشن بصمة مستقل. بعد إنشاء الموظف يمكن فتح التعديل وإضافة أماكن جديدة في أي وقت.
+          </p>
+          <div className="space-y-2 rounded-md border border-border p-3">
+            {workLocs.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                لا توجد أماكن عمل.{" "}
+                <Link className="text-primary underline" to="/hr/locations/new">أضف مكان عمل</Link>
+              </p>
+            ) : (
+              workLocs.map((l) => {
+                const checked = form.workLocationIds.includes(l.id);
+                const kind =
+                  l.kind === "warehouse" ? "مخزن" : l.kind === "shop" ? "محل" : l.kind === "office" ? "مكتب" : "أخرى";
+                const geo = l.lat && l.lng ? `${l.lat}, ${l.lng}` : "بدون إحداثيات";
+                return (
+                  <label key={l.id} className="flex items-start gap-2 text-sm cursor-pointer">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={checked}
+                      onCheckedChange={(v) => {
+                        const on = v === true;
+                        const next = on
+                          ? [...form.workLocationIds, l.id]
+                          : form.workLocationIds.filter((id) => id !== l.id);
+                        const nextDefault = next.includes(form.defaultAttendanceLocationId)
+                          ? form.defaultAttendanceLocationId
+                          : (next[0] || "");
+                        setForm({ ...form, workLocationIds: next, defaultAttendanceLocationId: nextDefault });
+                      }}
+                    />
+                    <span>
+                      <span className="font-medium">{l.name}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {kind} — {geo}
+                        {l.radiusMeters ? ` — نطاق ${l.radiusMeters}م` : ""}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })
+            )}
+          </div>
+          {form.workLocationIds.length > 1 && (
+            <div>
+              <Label className="text-xs">مكان البصمة الافتراضي</Label>
+              <Select
+                value={form.defaultAttendanceLocationId || form.workLocationIds[0]}
+                onValueChange={(v) => setForm({ ...form, defaultAttendanceLocationId: v })}
+              >
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {form.workLocationIds.map((id) => {
+                    const loc = workLocs.find((l) => l.id === id);
+                    return (
+                      <SelectItem key={`d-${id}`} value={id}>{loc?.name || id}</SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+      </FormCard>
+
+      <FormCard title="بيانات عامة">
           <div className="grid gap-4 sm:grid-cols-3">
             {txt("birthDate", "تاريخ الميلاد", { type: "date" })}
             <div>
@@ -733,14 +798,9 @@ export default function EmployeeFormPage() {
             {txt("guardianIdProof", "إثبات شخصية الوصي", { dir: "ltr" })}
             {txt("guardianPhone", "رقم تليفون الوصي")}
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
-      <Card className="border-primary/20">
-        <CardHeader>
-          <CardTitle className="text-lg">حساب الدخول — بوابة الموظف</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <FormCard title="حساب الدخول — بوابة الموظف" className="border-primary/20">
           <p className="text-xs text-muted-foreground leading-relaxed">
             إذا عيّنت بريداً وكلمة مرور، يدخل الموظف من شاشة النظام ويرى حضوره وإجازاته وراتبه ومهامه فقط.
             {isAdmin ? (
@@ -779,14 +839,9 @@ export default function EmployeeFormPage() {
               />
             </div>
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">بيانات الأسرة</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="بيانات الأسرة">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <Label>الحالة الاجتماعية</Label>
@@ -834,7 +889,6 @@ export default function EmployeeFormPage() {
 
           <div className="grid gap-4 sm:grid-cols-3">
             {txt("spouseName", "اسم الزوج أو الزوجة")}
-            {txt("nationalId", "الرقم القومي للموظف", { dir: "ltr" })}
             {txt("childrenCount", "عدد الأبناء", { type: "number" })}
             {txt("childrenNames", "أسماء الأبناء")}
             {txt("emergencyName", "اسم شخص للطوارئ")}
@@ -919,14 +973,9 @@ export default function EmployeeFormPage() {
               </div>
             )}
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">5 خانات فارغة (حقول مخصصة)</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <FormCard title="5 خانات فارغة (حقول مخصصة)">
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" onClick={addCustomField}>
               <Plus className="h-4 w-4 ml-1" />
@@ -950,8 +999,7 @@ export default function EmployeeFormPage() {
               </div>
             ))}
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
       <div className="flex flex-wrap gap-2">
         <Button onClick={handleSave}>{isNew ? "حفظ وإضافة" : "حفظ التعديلات"}</Button>

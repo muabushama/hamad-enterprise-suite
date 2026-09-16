@@ -55,8 +55,13 @@ export function sideLocationFields(): { columnName: string; shelfName: string } 
 export interface WarehouseRoom {
   id: string;
   name: string;
+  /** الطابق: أرضي، أول، ثاني... */
+  floor?: string;
   bays: WarehouseBay[];
 }
+
+/** الأدوار الافتراضية لمخزن 3 طوابق */
+export const DEFAULT_FLOORS = ["أرضي", "أول", "ثاني"];
 
 export interface Warehouse {
   id: string;
@@ -75,6 +80,8 @@ export interface Warehouse {
   managerName?: string;
   /** فرع المخزن التابع له هذا المخزن (فرع واحد ← عدة مخازن) */
   branchId?: string;
+  /** عدد الطوابق — الافتراضي 1 (الرسم الهندسي: أرضي + أول + ثاني = 3) */
+  floors?: number;
 }
 
 export function slotCountInBay(bay: WarehouseBay): number {

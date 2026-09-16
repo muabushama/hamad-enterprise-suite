@@ -149,6 +149,11 @@ export function SalaryPayslips({
           <Line label="مسحوبات" value={c.withdrawals} />
           <Line label="مديونية" value={c.debtRepayment} />
           <Line label="الصافي بعد المسحوبات" value={rightAfterWd} bold />
+          <div className="mt-3 border-t pt-2">
+            <p className="mb-1 text-[10px] font-bold text-amber-700">استقطاعات لم تحسب على الراتب (يظهر للعامل)</p>
+            <Line label="ضريبة الفترة" value={c.monthlyTax} />
+            <Line label="مساهمة صندوق أسر الشهداء" value={c.martyrsWage} />
+          </div>
           <p className="mt-2 text-left text-xs text-muted-foreground">
             {monthLabel} {year}
           </p>
@@ -342,7 +347,11 @@ export function EmployeeStatement({
           <p className="mt-2 mb-1 text-xs font-semibold">للحسابات</p>
           <Line label="تأمينات العامل" value={c.insuranceAmount} />
           <Line label="تأمينات الشركة" value={c.companyInsurance} />
-          <Line label="ضريبة كسب العمل" value={c.monthlyTax} />
+          <div className="mt-3 border-t pt-2">
+            <p className="mb-1 text-[10px] font-bold text-amber-700">استقطاعات لم تحسب على الراتب (يظهر للعامل)</p>
+            <Line label="ضريبة الفترة" value={c.monthlyTax} />
+            <Line label="مساهمة صندوق أسر الشهداء" value={c.martyrsWage} />
+          </div>
         </div>
       </div>
       <div className="rounded-lg bg-emerald-50 px-4 py-3 text-emerald-950">

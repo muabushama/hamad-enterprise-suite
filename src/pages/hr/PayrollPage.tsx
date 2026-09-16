@@ -227,17 +227,19 @@ export default function PayrollPage() {
         {!isEmployeePortal ? (
           <div className="mr-auto flex flex-wrap gap-2">
             {canEdit ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setPayroll(syncPayrollFromHr(periodKey));
-                  toast.success("تمت مزامنة الحضور والمديونية والحوافز والجزاءات");
-                }}
-              >
-                <RefreshCw className="ml-1 h-4 w-4" />
-                مزامنة حضور ومديونية وحوافز
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setPayroll(syncPayrollFromHr(periodKey));
+                    toast.success("تمت مزامنة الحضور والمديونية والحوافز والجزاءات");
+                  }}
+                >
+                  <RefreshCw className="ml-1 h-4 w-4" />
+                  مزامنة حضور ومديونية وحوافز
+                </Button>
+              </>
             ) : null}
             {status === "draft" ? <Button size="sm" onClick={() => changeStatus("review")}>إرسال للمراجعة</Button> : null}
             {status === "review" ? (

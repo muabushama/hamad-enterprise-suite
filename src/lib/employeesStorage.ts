@@ -62,7 +62,9 @@ export type StoredEmployee = {
   contractEndDate?: string;
   status: string;
   loginEmail?: string;
+  /** @deprecated نص صريح — يُرحَّل إلى loginPasswordHash تلقائياً */
   loginPassword?: string;
+  loginPasswordHash?: string;
   annualLeaveDays?: number;
   /** أيام الشهر لحساب الإضافي — افتراضي 30 */
   overtimeMonthDays?: number;
@@ -75,6 +77,8 @@ export type StoredEmployee = {
   hasDependents?: boolean;
   familyMembers?: FamilyMember[];
   shiftId?: string;
+  /** أماكن العمل المعتمدة للموظف (كل مكان بلوكيشن/بصمة مستقل) */
+  workLocationIds?: string[];
   primaryWorkLocationId?: string;
   defaultAttendanceLocationId?: string;
   /** مخزن العمل الافتراضي (معرّف WH-xxx) */
@@ -124,9 +128,11 @@ export type StoredEmployee = {
   guardianIdProof?: string;  // إثبات شخصية الوصي
   guardianPhone?: string;    // رقم تليفون الوصي
 
+  // ─── بيانات أساسية ───
+  nationalId?: string;       // الرقم القومي
+
   // ─── بيانات الأسرة ───
   spouseName?: string;       // اسم الزوج/الزوجة
-  nationalId?: string;       // الرقم القومي
   childrenCount?: string;    // عدد الأبناء
   childrenNames?: string;    // أسماء الأبناء
   familyNationalIds?: string;
@@ -142,12 +148,34 @@ export type StoredEmployee = {
   customFields?: CustomField[];
 };
 
+/**
+ * يحوّل الراتب المخزَّن بصيغة عرض ("٨٬٠٠٠") إلى رقم خام.
+ *
+ * التطبيع عند القراءة وليس عند الحفظ فقط، لأن المزامنة السحابية قد تُعيد نسخة
+ * قديمة بصيغة ar-EG من جهاز آخر.
+ */
+function normalizeSalaryField(row: StoredEmployee): StoredEmployee {
+  const raw = String(row.salary ?? "");
+  if (!raw || !/[^\d.]/.test(raw)) return row;
+  const value = Number(
+    raw
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+      .replace(/[٬,]/g, "")
+      .replace(/[٫]/g, ".")
+      .replace(/[^\d.-]/g, "")
+  );
+  if (!Number.isFinite(value) || value <= 0) return row;
+  return { ...row, salary: String(value) };
+}
+
 export function loadEmployees(fallback: StoredEmployee[]): StoredEmployee[] {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as StoredEmployee[];
-    return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : fallback;
+    if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : fallback;
+    return parsed.map(normalizeSalaryField);
   } catch {
     return isSeedDataDisabled() ? [] : fallback;
   }
@@ -156,6 +184,19 @@ export function loadEmployees(fallback: StoredEmployee[]): StoredEmployee[] {
 export function saveEmployees(data: StoredEmployee[]) {
   if (data.length > 0) markSystemDataActive();
   localStorage.setItem(KEY, JSON.stringify(data));
+}
+
+/** أماكن العمل المعتمدة — يدمج القائمة الجديدة مع الحقول القديمة */
+export function employeeWorkLocationIds(
+  emp: Pick<StoredEmployee, "workLocationIds" | "primaryWorkLocationId" | "defaultAttendanceLocationId"> | undefined,
+): string[] {
+  if (!emp) return [];
+  const ids = [
+    ...(emp.workLocationIds ?? []),
+    emp.primaryWorkLocationId,
+    emp.defaultAttendanceLocationId,
+  ].filter((id): id is string => !!id && id.trim().length > 0);
+  return [...new Set(ids)];
 }
 
 export function nextEmployeeId(list: StoredEmployee[]): string {

@@ -50,7 +50,7 @@ import ProductDetailCardPage from "./pages/products/ProductDetailCardPage";
 import ProductCardSelectPage from "./pages/products/ProductCardSelectPage";
 import StocktakePage from "./pages/warehouse/StocktakePage";
 import TreasuryPage from "./pages/finance/TreasuryPage";
-import AccountsPage from "./pages/finance/AccountsPage";
+import FinanceAccountsPage from "./pages/finance/AccountsPage";
 import ExpensesPage from "./pages/finance/ExpensesPage";
 import FinancialReportsPage from "./pages/finance/FinancialReportsPage";
 import JournalEntriesPage from "./pages/finance/JournalEntriesPage";
@@ -60,6 +60,7 @@ import EmployeeFormPage from "./pages/hr/EmployeeFormPage";
 import EmployeeDetailPage from "./pages/hr/EmployeeDetailPage";
 import DepartmentsPage from "./pages/hr/DepartmentsPage";
 import AttendancePage from "./pages/hr/AttendancePage";
+import AttendanceTodayPage from "./pages/hr/AttendanceTodayPage";
 import PayrollPage from "./pages/hr/PayrollPage";
 import PayrollCommissionPage from "./pages/hr/PayrollCommissionPage";
 import PayrollAnnualPage from "./pages/hr/PayrollAnnualPage";
@@ -92,7 +93,7 @@ import JobCardsPage from "./pages/maintenance/JobCardsPage";
 import LegalCasesPage from "./pages/legal/LegalCasesPage";
 import AuditTrailPage from "./pages/admin/AuditTrailPage";
 import SettingsPage from "./pages/admin/SettingsPage";
-import AccountsPage from "./pages/admin/AccountsPage";
+import AdminAccountsPage from "./pages/admin/AccountsPage";
 import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
 import ProductUnitsPage from "./pages/products/ProductUnitsPage";
 import SupplierGroupsPage from "./pages/parties/SupplierGroupsPage";
@@ -285,7 +286,7 @@ function ProtectedRoutes() {
         <Route path="/warehouse/stocktake" element={<Navigate to="/stocktake" replace />} />
         {/* Finance */}
         <Route path="/finance/treasury" element={<TreasuryPage />} />
-        <Route path="/finance/accounts" element={<AccountsPage />} />
+        <Route path="/finance/accounts" element={<FinanceAccountsPage />} />
         <Route path="/finance/expenses" element={<ExpensesPage />} />
         <Route path="/finance/reports" element={<FinancialReportsPage />} />
         <Route path="/finance/commercial-reports" element={<CommercialReportsPage />} />
@@ -309,6 +310,7 @@ function ProtectedRoutes() {
         <Route path="/hr/departments" element={<Navigate to="/hr/employees/departments" replace />} />
         <Route path="/hr/attendance/record/new" element={<AttendanceFormPage />} />
         <Route path="/hr/attendance/record/:recordId/edit" element={<AttendanceFormPage />} />
+        <Route path="/hr/attendance/today" element={<AttendanceTodayPage />} />
         <Route path="/hr/attendance" element={<AttendancePage />} />
         <Route path="/hr/shifts" element={<Navigate to="/hr/employees/shifts" replace />} />
         <Route path="/hr/locations/new" element={<WorkLocationFormPage />} />
@@ -340,7 +342,7 @@ function ProtectedRoutes() {
         <Route path="/legal/cases" element={<LegalCasesPage />} />
         <Route path="/legal/contracts" element={<ContractsPage />} />
         <Route path="/admin/audit" element={<AdminOnlyRoute><AuditTrailPage /></AdminOnlyRoute>} />
-        <Route path="/admin/accounts" element={<AdminOnlyRoute><AccountsPage /></AdminOnlyRoute>} />
+        <Route path="/admin/accounts" element={<AdminOnlyRoute><AdminAccountsPage /></AdminOnlyRoute>} />
         <Route path="/admin/settings" element={<AdminOnlyRoute><SettingsPage /></AdminOnlyRoute>} />
         {/* تحسين تحميل الحاويات */}
         <Route path="/containers" element={<ContainerDashboardPage />} />

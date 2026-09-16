@@ -2,15 +2,23 @@ import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/emp
 import { DEFAULT_DEPARTMENTS, getDepartmentPath, loadDepartments } from "@/lib/departmentsStorage";
 import { attendanceSummaryForPeriod, workingDaysInMonth } from "@/lib/payrollAttendance";
 import { loadHrTasks, taskVisibleToEmployee, type HrTaskRow } from "@/lib/hrTasksStorage";
-import { summarizeByEmployee } from "@/lib/performanceAdjustmentsStorage";
+import { loadPerformanceAdjustments, summarizeByEmployee } from "@/lib/performanceAdjustmentsStorage";
 import { currentPeriodKey, loadPayroll } from "@/lib/payrollStorage";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
-import { findKpiReview, manualScoreOf } from "@/lib/hrKpiStorage";
+import { collectAxisEvents, type KpiEvent } from "@/lib/hrKpiEvents";
+import { deductionFromCut, findKpiReview, percentFromCut, type KpiReview } from "@/lib/hrKpiStorage";
 import { n as parseNum } from "@/lib/islamPayrollEngine";
+
+export type { KpiEvent } from "@/lib/hrKpiEvents";
 import {
+  DEFAULT_KPI_POLICY,
   KPI_AXIS_KEYS,
+  absenceDeductionFromTotal,
+  finalKpiScore,
   kpiGrade,
+  latePermissionDeductionFromTotal,
   loadKpiSettings,
+  otherKpiDeductionsFromPool,
   type KpiAxisKey,
   type KpiGrade,
   type KpiSettings,
@@ -20,10 +28,12 @@ export type KpiAxisResult = {
   key: KpiAxisKey;
   /** الدرجة من 100 — undefined يعني لا توجد بيانات لهذا المحور */
   score?: number;
-  /** الوزن الفعلي بعد إعادة التوزيع */
+  /** الوزن الثابت للمحور */
   weight: number;
   /** تفاصيل الخصومات المطبّقة */
   details: { label: string; value: string; deducted?: number }[];
+  /** أحداث يومية: ماذا حصل ومتى ولماذا الخصم أو الإضافة */
+  events: KpiEvent[];
 };
 
 export type KpiTaskStats = {
@@ -47,10 +57,21 @@ export type EmployeeKpiResult = {
   attendance: ReturnType<typeof attendanceSummaryForPeriod>;
   tasks: KpiTaskStats;
   penalties: number;
-  incentives: number;
   penaltyDays: number;
+  errorCount: number;
   baseSalary: number;
+  /** خصم الغياب من إجمالي الـ KPI 100% */
+  absenceDeduction: number;
+  /** خصم التأخير من إجمالي الـ KPI 100% */
+  latePermissionDeduction: number;
+  /** خصم أخطاء العمل من إجمالي الـ KPI 100% */
+  workErrorDeduction: number;
+  /** خصم إنجاز المهام من إجمالي الـ KPI 100% */
+  taskDeduction: number;
+  permissionHours: number;
+  totalDelayHours: number;
   hasManualReview: boolean;
+  review?: KpiReview;
 };
 
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
@@ -84,98 +105,98 @@ export function taskStatsForPeriod(employeeId: string, periodKey: string): KpiTa
   return { total: rows.length, completed, onTime, late, open: rows.length - completed, overdue };
 }
 
+function bandScore(weight: number, deductionFromTotal: number): number {
+  if (weight <= 0) return 100;
+  return clamp((Math.max(0, weight - Math.min(weight, deductionFromTotal)) / weight) * 100);
+}
+
 function attendanceAxis(
   summary: ReturnType<typeof attendanceSummaryForPeriod>,
   periodKey: string,
   s: KpiSettings,
+  absenceDeduction: number,
 ): KpiAxisResult {
-  const d = s.deductions;
-  const hasData = summary.presentDays + summary.absenceDays + summary.unpaidLeaveDays > 0;
   const workDays = workingDaysInMonth(periodKey) || 26;
-  const absenceCut = summary.absenceDays * d.perAbsenceDay;
-  const delayCut = summary.delayHours * d.perDelayHour;
-  const earlyCut = summary.earlyLeaveHours * d.perEarlyHour;
-  const excessCut = summary.timeExcessHours * d.perExcessHour;
-  const leaveCut = summary.unpaidLeaveDays * d.perUnpaidLeaveDay;
-  const score = clamp(100 - absenceCut - delayCut - earlyCut - excessCut - leaveCut);
+  const allowed = s.policy.absenceFreeDays;
+  const over = Math.max(0, summary.absenceDays - allowed);
   return {
     key: "attendance",
-    score: hasData ? score : undefined,
+    score: round1(bandScore(s.weights.attendance, absenceDeduction)),
     weight: s.weights.attendance,
     details: [
       { label: "أيام الحضور", value: `${round1(summary.presentDays)} من ${workDays}` },
-      { label: "أيام الغياب", value: String(round1(summary.absenceDays)), deducted: absenceCut },
-      { label: "ساعات التأخير", value: String(round1(summary.delayHours)), deducted: delayCut },
-      { label: "ساعات الانصراف المبكر", value: String(round1(summary.earlyLeaveHours)), deducted: earlyCut },
-      { label: "ساعات تجاوز الرصيد", value: String(round1(summary.timeExcessHours)), deducted: excessCut },
-      { label: "إجازات غير مدفوعة", value: String(round1(summary.unpaidLeaveDays)), deducted: leaveCut },
+      { label: "أيام الغياب", value: String(round1(summary.absenceDays)) },
+      { label: "المسموح بدون خصم", value: `${allowed} أيام` },
+      {
+        label: "أيام فوق المسموح",
+        value: String(round1(over)),
+        deducted: absenceDeduction,
+      },
+      {
+        label: "الخصم من إجمالي KPI",
+        value: `${round1(absenceDeduction)}%`,
+        deducted: absenceDeduction,
+      },
+      ...(summary.absenceDays > s.policy.absenceFreeDays + 2
+        ? [{ label: "ملاحظة", value: "أكثر من 7 أيام غياب — قاعدة الخصم الإضافي ستُحدَّد لاحقاً (الخصم مجمّد عند نسبة اليوم السابع)" }]
+        : []),
     ],
+    events: [],
   };
 }
 
-function tasksAxis(stats: KpiTaskStats, s: KpiSettings): KpiAxisResult {
-  const completionWeight = Math.min(100, Math.max(0, s.taskCompletionWeight)) / 100;
-  const onTimeWeight = 1 - completionWeight;
-  const completionRate = stats.total ? stats.completed / stats.total : 0;
-  const onTimeRate = stats.completed ? stats.onTime / stats.completed : 0;
-  const lateCut = stats.late * s.deductions.perLateTask;
-  const base = (completionRate * completionWeight + onTimeRate * onTimeWeight) * 100;
+function punctualityAxis(
+  summary: ReturnType<typeof attendanceSummaryForPeriod>,
+  s: KpiSettings,
+  late: ReturnType<typeof latePermissionDeductionFromTotal>,
+): KpiAxisResult {
   return {
-    key: "tasks",
-    score: stats.total > 0 ? clamp(base - lateCut) : undefined,
-    weight: s.weights.tasks,
+    key: "punctuality",
+    score: round1(bandScore(s.weights.punctuality, late.deduction)),
+    weight: s.weights.punctuality,
     details: [
-      { label: "إجمالي المهام", value: String(stats.total) },
-      { label: "منجزة", value: String(stats.completed) },
-      { label: "في الميعاد", value: String(stats.onTime) },
-      { label: "متأخرة التسليم", value: String(stats.late), deducted: lateCut },
-      { label: "متأخرة عن موعدها ولم تُنجز", value: String(stats.overdue) },
+      { label: "ساعات التأخير", value: String(round1(summary.delayHours)) },
+      { label: "ساعات الأذونات", value: String(round1(summary.permissionHours)) },
+      { label: "الإجمالي", value: String(round1(late.totalDelayHours)) },
+      { label: "المسموح بدون خصم", value: `${s.policy.latePermissionFreeHours} ساعات` },
+      {
+        label: "ساعات زائدة",
+        value: String(round1(late.extraHours)),
+        deducted: late.deduction,
+      },
+      {
+        label: "الخصم من إجمالي KPI",
+        value: `${round1(late.deduction)}%`,
+        deducted: late.deduction,
+      },
     ],
+    events: [],
   };
 }
 
-function disciplineAxis(penalties: number, penaltyDays: number, baseSalary: number, s: KpiSettings): KpiAxisResult {
-  const daysCut = penaltyDays * s.deductions.perPenaltyDay;
-  const percent = baseSalary > 0 ? (penalties / baseSalary) * 100 : 0;
-  const amountCut = percent * s.deductions.perPenaltyPercent;
+function manualCutAxis(
+  key: "workErrors" | "tasks",
+  weight: number,
+  deduction: number,
+  enteredPercent: number,
+  details: KpiAxisResult["details"],
+): KpiAxisResult {
   return {
-    key: "discipline",
-    score: clamp(100 - daysCut - amountCut),
-    weight: s.weights.discipline,
+    key,
+    score: round1(bandScore(weight, deduction)),
+    weight,
     details: [
-      { label: "أيام الجزاء", value: String(round1(penaltyDays)), deducted: daysCut },
-      { label: "قيمة الجزاءات", value: `${Math.round(penalties).toLocaleString("ar-EG")} ج.م`, deducted: amountCut },
-      { label: "نسبتها من الراتب", value: `${round1(percent)}%` },
+      {
+        label: "الخصم اليدوي من إجمالي KPI",
+        value: `${round1(deduction)}%`,
+        deducted: deduction,
+      },
+      ...(enteredPercent > deduction
+        ? [{ label: "النسبة قبل سقف البند", value: `${round1(enteredPercent)}%` }]
+        : []),
+      ...details,
     ],
-  };
-}
-
-function initiativeAxis(incentives: number, baseSalary: number, s: KpiSettings): KpiAxisResult {
-  const target = Math.max(0.1, s.incentiveTargetPercent);
-  const percent = baseSalary > 0 ? (incentives / baseSalary) * 100 : 0;
-  return {
-    key: "initiative",
-    score: baseSalary > 0 ? clamp((percent / target) * 100) : undefined,
-    weight: s.weights.initiative,
-    details: [
-      { label: "الحوافز والمكافآت والمنح", value: `${Math.round(incentives).toLocaleString("ar-EG")} ج.م` },
-      { label: "نسبتها من الراتب", value: `${round1(percent)}%` },
-      { label: "النسبة المستهدفة", value: `${round1(target)}%` },
-    ],
-  };
-}
-
-function manualAxis(employeeId: string, periodKey: string, s: KpiSettings): KpiAxisResult {
-  const review = findKpiReview(employeeId, periodKey);
-  const score = manualScoreOf(review, s.criteria.map((c) => c.id));
-  return {
-    key: "manual",
-    score,
-    weight: s.weights.manual,
-    details: s.criteria.map((c) => ({
-      label: c.label,
-      value: review?.scores?.[c.id] ? `${review.scores[c.id]} / 5` : "—",
-    })),
+    events: [],
   };
 }
 
@@ -184,34 +205,67 @@ export function computeEmployeeKpi(
   periodKey: string,
   settings?: KpiSettings,
 ): EmployeeKpiResult {
-  const s = settings || loadKpiSettings();
+  const loaded = settings || loadKpiSettings();
+  const s: KpiSettings = { ...loaded, policy: { ...DEFAULT_KPI_POLICY, ...loaded.policy } };
   const summary = attendanceSummaryForPeriod(employee.id, periodKey);
   const stats = taskStatsForPeriod(employee.id, periodKey);
   const perf = summarizeByEmployee(periodKey).find((p) => p.employeeId === employee.id);
   const payrollRow = loadPayroll(periodKey).find((r) => r.id === employee.id);
   const baseSalary = parseNum(employee.salary);
   const penalties = (perf?.penalties || 0) + parseNum(payrollRow?.penalties);
-  const incentives = (perf?.incentives || 0) + (perf?.bonuses || 0) + (perf?.grants || 0);
   const penaltyDays = parseNum(payrollRow?.penaltyDays);
+  const errorCount = loadPerformanceAdjustments().filter(
+    (r) => r.employeeId === employee.id && r.month === periodKey && r.type === "penalty",
+  ).length;
+  const absenceDeduction = absenceDeductionFromTotal(summary.absenceDays, s.policy);
+  const late = latePermissionDeductionFromTotal(summary.delayHours, summary.permissionHours, s.policy);
+  const review = findKpiReview(employee.id, periodKey);
+  const errW = s.weights.workErrors;
+  const taskW = s.weights.tasks;
+  const errEntered = percentFromCut(review?.workErrors, baseSalary);
+  const taskEntered = percentFromCut(review?.tasks, baseSalary);
+  const workErrorDeduction = round1(deductionFromCut(review?.workErrors, baseSalary, errW));
+  const taskDeduction = round1(deductionFromCut(review?.tasks, baseSalary, taskW));
 
   const axes: Record<KpiAxisKey, KpiAxisResult> = {
-    attendance: attendanceAxis(summary, periodKey, s),
-    tasks: tasksAxis(stats, s),
-    discipline: disciplineAxis(penalties, penaltyDays, baseSalary, s),
-    initiative: initiativeAxis(incentives, baseSalary, s),
-    manual: manualAxis(employee.id, periodKey, s),
+    attendance: attendanceAxis(summary, periodKey, s, absenceDeduction),
+    punctuality: punctualityAxis(summary, s, late),
+    workErrors: manualCutAxis("workErrors", errW, workErrorDeduction, errEntered, [
+      {
+        label: "طريقة الخصم",
+        value: !review?.workErrors
+          ? "لا خصم يدوي"
+          : review.workErrors.mode === "amount"
+            ? `مبلغ ${Math.round(review.workErrors.value).toLocaleString("ar-EG")} ج.م = ${round1(errEntered)}% من الراتب`
+            : `نسبة ${round1(review.workErrors.value)}%`,
+      },
+      { label: "جزاءات مسجّلة (مرجع)", value: `${Math.round(penalties).toLocaleString("ar-EG")} ج.م · ${errorCount} حركة` },
+      { label: "أيام جزاء في المرتب (مرجع)", value: String(round1(penaltyDays)) },
+    ]),
+    tasks: manualCutAxis("tasks", taskW, taskDeduction, taskEntered, [
+      {
+        label: "طريقة الخصم",
+        value: !review?.tasks
+          ? "لا خصم يدوي"
+          : review.tasks.mode === "amount"
+            ? `مبلغ ${Math.round(review.tasks.value).toLocaleString("ar-EG")} ج.م = ${round1(taskEntered)}% من الراتب`
+            : `نسبة ${round1(review.tasks.value)}%`,
+      },
+      { label: "مهام الفترة (مرجع)", value: `${stats.completed}/${stats.total} منجزة` },
+      { label: "متأخرة / لم تُنجز", value: `${stats.late} / ${stats.overdue}` },
+    ]),
   };
-
-  // إعادة توزيع أوزان المحاور التي لا توجد لها بيانات على باقي المحاور
-  const active = KPI_AXIS_KEYS.filter((k) => typeof axes[k].score === "number" && axes[k].weight > 0);
-  const activeWeight = active.reduce((sum, k) => sum + axes[k].weight, 0);
-  let score = 0;
   for (const k of KPI_AXIS_KEYS) {
-    const effective = active.includes(k) && activeWeight > 0 ? (axes[k].weight / activeWeight) * 100 : 0;
-    axes[k] = { ...axes[k], weight: round1(effective) };
-    if (active.includes(k)) score += (axes[k].score as number) * (effective / 100);
+    axes[k] = { ...axes[k], events: collectAxisEvents(employee.id, periodKey, k, s) };
   }
-  score = round1(clamp(score));
+
+  const errScore = axes.workErrors.score ?? 100;
+  const taskScore = axes.tasks.score ?? 100;
+  const errContribution = (errScore / 100) * errW;
+  const taskContribution = (taskScore / 100) * taskW;
+  const otherPool = Math.max(0, errW + taskW);
+  const otherDeductions = otherKpiDeductionsFromPool(otherPool, errContribution + taskContribution);
+  const score = round1(finalKpiScore(absenceDeduction, late.deduction, otherDeductions));
 
   const departments = loadDepartments(DEFAULT_DEPARTMENTS);
   const department = employee.departmentId
@@ -230,10 +284,17 @@ export function computeEmployeeKpi(
     attendance: summary,
     tasks: stats,
     penalties,
-    incentives,
     penaltyDays,
+    errorCount,
     baseSalary,
-    hasManualReview: typeof axes.manual.score === "number",
+    absenceDeduction: round1(absenceDeduction),
+    latePermissionDeduction: round1(late.deduction),
+    workErrorDeduction,
+    taskDeduction,
+    permissionHours: summary.permissionHours,
+    totalDelayHours: round1(late.totalDelayHours),
+    hasManualReview: !!review,
+    review,
   };
 }
 
@@ -288,6 +349,7 @@ export function computeEmployeeKpiRange(
     axes[k] = {
       ...base.axes[k],
       score: scored.length ? round1(scored.reduce((a, b) => a + b, 0) / scored.length) : undefined,
+      events: results.flatMap((r) => r.axes[k].events || []),
     };
   }
   const score = round1(results.reduce((sum, r) => sum + r.score, 0) / results.length);
@@ -308,8 +370,14 @@ export function computeEmployeeKpiRange(
       overdue: sumBy((r) => r.tasks.overdue),
     },
     penalties: sumBy((r) => r.penalties),
-    incentives: sumBy((r) => r.incentives),
     penaltyDays: sumBy((r) => r.penaltyDays),
+    errorCount: sumBy((r) => r.errorCount),
+    absenceDeduction: round1(results.reduce((sum, r) => sum + r.absenceDeduction, 0) / results.length),
+    latePermissionDeduction: round1(results.reduce((sum, r) => sum + r.latePermissionDeduction, 0) / results.length),
+    workErrorDeduction: round1(results.reduce((sum, r) => sum + r.workErrorDeduction, 0) / results.length),
+    taskDeduction: round1(results.reduce((sum, r) => sum + r.taskDeduction, 0) / results.length),
+    permissionHours: round1(results.reduce((sum, r) => sum + r.permissionHours, 0)),
+    totalDelayHours: round1(results.reduce((sum, r) => sum + r.totalDelayHours, 0)),
     hasManualReview: results.some((r) => r.hasManualReview),
   };
 }
@@ -353,6 +421,19 @@ export function kpiTrend(
     label: monthLabel(k),
     score: computeEmployeeKpi(employee, k, s).score,
   }));
+}
+
+/** خصم باقي البنود = 100 − خصم الغياب − خصم التأخير − الدرجة النهائية */
+export function kpiOtherDeduction(result: EmployeeKpiResult): number {
+  return round1(Math.max(0, 100 - result.absenceDeduction - result.latePermissionDeduction - result.score));
+}
+
+export type KpiTimelineItem = KpiEvent & { axis: KpiAxisKey };
+
+export function employeeKpiTimeline(result: EmployeeKpiResult): KpiTimelineItem[] {
+  return KPI_AXIS_KEYS.flatMap((axis) =>
+    (result.axes[axis].events || []).map((event) => ({ ...event, axis })),
+  ).sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, "ar"));
 }
 
 export type DepartmentKpi = { department: string; average: number; count: number };

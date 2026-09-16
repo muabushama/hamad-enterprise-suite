@@ -244,11 +244,19 @@ function cashBankCodes(): Set<string> {
   return new Set([map.cash, map.bank, "1461", "1462", "1463"].filter(Boolean));
 }
 
-/** يمنع أي قيد يجعل رصيد الخزنة/البنك سالباً */
-function assertCashBankNotNegative(entry: Pick<JournalEntry, "lines" | "status">) {
+/**
+ * يمنع أي قيد يجعل رصيد الخزنة/البنك سالباً.
+ *
+ * `replacingEntryId` يُمرَّر عند تعديل قيد مرحَّل: يجب استبعاد نسخته القديمة من
+ * الرصيد الحالي، وإلا حُسب أثر القيد مرتين ورُفض التعديل بلا سبب.
+ */
+function assertCashBankNotNegative(
+  entry: Pick<JournalEntry, "lines" | "status">,
+  replacingEntryId?: string,
+) {
   if (entry.status !== "posted") return;
   const guarded = cashBankCodes();
-  const rows = load();
+  const rows = load().filter((r) => !replacingEntryId || r.id !== replacingEntryId);
   const accounts = loadAccounts();
   for (const line of entry.lines) {
     if (!guarded.has(line.accountCode)) continue;
@@ -856,7 +864,7 @@ export function updatePostedJournal(
     ...patch,
     lines: nextLines,
   };
-  assertCashBankNotNegative(updated);
+  assertCashBankNotNegative(updated, id);
   const next = rows.map((r) => (r.id === id ? updated : r));
   save(next);
   addAccountingAudit({

@@ -4,6 +4,7 @@ import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import {
   DEFAULT_DEPARTMENTS,
   loadDepartments,
@@ -90,6 +91,19 @@ export default function DepartmentsPage() {
         subtitle="القسم الأساسي والقسم الفرعي — الإضافة والتعديل في صفحة كاملة."
         actionLabel="قسم أساسي جديد"
         onAction={() => navigate("/hr/employees/departments/new")}
+        onPrint={() =>
+          printTable({
+            title: "هيكل الأقسام",
+            columns: [
+              { key: "name", label: "الاسم" },
+              { key: "parent", label: "القسم الأساسي" },
+            ],
+            data: nodes.map((n) => ({
+              name: n.name,
+              parent: nodes.find((p) => p.id === n.parentId)?.name || "—",
+            })),
+          })
+        }
       />
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" asChild>

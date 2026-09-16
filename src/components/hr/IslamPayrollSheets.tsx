@@ -202,6 +202,8 @@ export function IslamSalarySheet({
       "annualTaxableBase",
       "annualTax",
       "monthlyIncomeTax",
+      "paidTax",
+      "taxDifference",
     ];
     const out: Record<string, string> = {};
     for (const k of keys) {
@@ -257,6 +259,8 @@ export function IslamSalarySheet({
               <HeaderCell colKey="annualTaxableBase" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
               <HeaderCell colKey="annualTax" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
               <HeaderCell colKey="monthlyIncomeTax" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="paidTax" canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              <HeaderCell colKey="taxDifference" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
             </tr>
           </thead>
           <tbody>
@@ -370,6 +374,12 @@ export function IslamSalarySheet({
                 <Td computed>
                   <Cell readOnly value={row.monthlyIncomeTax || "0"} />
                 </Td>
+                <Td>
+                  <Cell value={row.paidTax ?? "0"} onChange={(v) => patch(row, "paidTax", v)} readOnly={!canEdit} />
+                </Td>
+                <Td computed>
+                  <Cell readOnly value={row.taxDifference || "0"} />
+                </Td>
               </tr>
             ))}
             <tr className="bg-slate-50 font-bold">
@@ -411,6 +421,8 @@ export function IslamSalarySheet({
                   "annualTaxableBase",
                   "annualTax",
                   "monthlyIncomeTax",
+                  "paidTax",
+                  "taxDifference",
                 ] as const
               ).map((k) => (
                 <Td key={k} computed={true}>

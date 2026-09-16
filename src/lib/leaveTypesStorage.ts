@@ -24,6 +24,7 @@ export const DEFAULT_LEAVE_TYPES: LeaveTypeDef[] = [
   { id: "LT-sick", name: "مرضية", kind: "leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
   { id: "LT-unpaid", name: "بدون راتب", kind: "leave", deductsPay: true, defaultUnits: 1, active: true, employeeVisible: false },
   { id: "LT-work", name: "عمل", kind: "leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-break", name: "راحة", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: true },
   { id: "LT-temp", name: "مغادرة مؤقتة", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: true },
   { id: "LT-early", name: "انصراف مبكر", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
   { id: "LT-mid", name: "انصراف منتصف اليوم", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
@@ -31,6 +32,7 @@ export const DEFAULT_LEAVE_TYPES: LeaveTypeDef[] = [
 ];
 
 const TIME_OFF_NAMES = new Set([
+  "راحة",
   "مغادرة مؤقتة",
   "انصراف مبكر",
   "انصراف منتصف اليوم",
@@ -47,7 +49,7 @@ export function isTimeOffLeaveType(t: LeaveTypeDef): boolean {
 
 function withEmployeeVisible(t: LeaveTypeDef): LeaveTypeDef {
   if (typeof t.employeeVisible === "boolean") return t;
-  return { ...t, employeeVisible: t.name === "إجازة" || t.name === "مغادرة مؤقتة" };
+  return { ...t, employeeVisible: t.name === "إجازة" || t.name === "راحة" || t.name === "مغادرة مؤقتة" };
 }
 
 function mergeCoreTypes(rows: LeaveTypeDef[]): LeaveTypeDef[] {

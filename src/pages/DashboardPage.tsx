@@ -11,6 +11,8 @@ import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/PageHeader";
+import { printTable } from "@/lib/printUtils";
 import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 import { loadPurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
 import { loadInventory } from "@/lib/inventoryStorage";
@@ -140,10 +142,11 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="page-header">لوحة التحكم</h1>
-        <p className="text-muted-foreground text-sm mt-1">نظرة عامة على النظام - أبناء محمد التمنه للاستيراد والتصدير</p>
-      </div>
+      <PageHeader
+        title="لوحة التحكم"
+        subtitle="نظرة عامة على النظام - أبناء محمد التمنه للاستيراد والتصدير"
+        onPrint={() => printTable({ title: "آخر فواتير البيع", columns: invoiceCols, data: dashboardData.recentInvoices })}
+      />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard title="إجمالي المبيعات (الشهر)" value={`${Math.round(dashboardData.salesTotal).toLocaleString("ar-EG")} ج.م`} change="من فواتير البيع الفعلية" changeType="neutral" icon={TrendingUp} iconColor="bg-success/10 text-success" onClick={() => navigate("/sales/invoices")} />

@@ -206,6 +206,29 @@ export default function JournalEntriesPage() {
         subtitle="دفتر اليومية — كل فاتورة بيع/شراء تُسمّع هنا تلقائياً"
         actionLabel="قيد يدوي جديد"
         onAction={() => setAddOpen(true)}
+        onPrint={() =>
+          printTable({
+            title: "القيود المحاسبية",
+            columns: [
+              { key: "id", label: "رقم القيد" },
+              { key: "date", label: "التاريخ" },
+              { key: "description", label: "الوصف" },
+              { key: "reference", label: "المرجع" },
+              { key: "type", label: "النوع" },
+              { key: "debit", label: "المدين" },
+              { key: "credit", label: "الدائن" },
+            ],
+            data: filtered.map((e) => ({
+              id: e.id,
+              date: e.date,
+              description: e.description,
+              reference: e.reference,
+              type: referenceTypeLabels[e.referenceType],
+              debit: formatCurrency(e.lines.reduce((s, l) => s + l.debit, 0)),
+              credit: formatCurrency(e.lines.reduce((s, l) => s + l.credit, 0)),
+            })),
+          })
+        }
       />
       <div className="flex justify-end">
         <Button variant="outline" size="sm" className="gap-2" onClick={syncFromDocs}>

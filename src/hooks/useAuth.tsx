@@ -106,9 +106,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
     const hrList = loadHrStaff();
-    const adminDemo = tryDemoAdminLogin(email, password);
-    const hrDemo = tryDemoHrLogin(email, password, hrList);
-    const empDemo = tryDemoEmployeeLogin(email, password, employees);
+    const adminDemo = await tryDemoAdminLogin(email, password);
+    const hrDemo = await tryDemoHrLogin(email, password, hrList);
+    const empDemo = await tryDemoEmployeeLogin(email, password, employees);
     const demo = adminDemo ?? hrDemo ?? empDemo;
     if (demo) {
       writeDemoSession(demo);

@@ -95,3 +95,53 @@ export function validatePunchAtLocation(
     workLocationName: workLoc.name,
   };
 }
+
+/** يتحقق من البصمة ضمن أي مكان عمل معيّن للموظف (أقرب موقع داخل النطاق) */
+export function validatePunchAtAnyLocation(
+  locationStr: string,
+  workLocs: WorkLocation[],
+  opts?: { skipGeo?: boolean }
+): PunchGeoResult {
+  if (!workLocs.length) return validatePunchAtLocation(locationStr, undefined, opts);
+  if (opts?.skipGeo || locationStr === "admin-skip") {
+    return validatePunchAtLocation(locationStr, workLocs[0], opts);
+  }
+
+  const withCoords = workLocs.filter(
+    (l) => Number.isFinite(Number(l.lat)) && Number.isFinite(Number(l.lng))
+  );
+  if (!withCoords.length) {
+    return validatePunchAtLocation(locationStr, workLocs[0], opts);
+  }
+
+  const user = parseLatLng(locationStr);
+  if (!user) {
+    return validatePunchAtLocation(locationStr, workLocs[0], opts);
+  }
+
+  let inside: { loc: WorkLocation; dist: number } | null = null;
+  let nearest: { loc: WorkLocation; dist: number; radius: number } | null = null;
+  for (const loc of withCoords) {
+    const dist = distanceMeters(user.lat, user.lng, Number(loc.lat), Number(loc.lng));
+    const radius = Math.min(100, Math.max(50, loc.radiusMeters ?? 100));
+    if (!nearest || dist < nearest.dist) nearest = { loc, dist, radius };
+    if (dist <= radius && (!inside || dist < inside.dist)) {
+      inside = { loc, dist };
+    }
+  }
+  if (inside) {
+    return {
+      ok: true,
+      locationStr: `${locationStr} (~${Math.round(inside.dist)}م من ${inside.loc.name})`,
+      workLocationId: inside.loc.id,
+      workLocationName: inside.loc.name,
+    };
+  }
+  if (nearest) {
+    return {
+      ok: false,
+      error: `خارج نطاق البصمة: أقرب مكان «${nearest.loc.name}» على بعد ${Math.round(nearest.dist)}م — المسموح ${nearest.radius}م`,
+    };
+  }
+  return validatePunchAtLocation(locationStr, workLocs[0], opts);
+}

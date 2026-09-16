@@ -9,7 +9,7 @@ import {
   loadDepartments,
   getDepartmentPath,
 } from "@/lib/departmentsStorage";
-import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES, employeeWorkLocationIds, loadEmployees } from "@/lib/employeesStorage";
 import { EmployeePayrollSheetCard } from "@/components/hr/EmployeePayrollSheetCard";
 import { EmployeeKpiCard } from "@/components/hr/EmployeeKpiCard";
 import { OvertimeHelper } from "@/components/hr/OvertimeHelper";
@@ -91,6 +91,7 @@ export default function EmployeeDetailPage() {
     { label: "العمر عند العمل", value: emp.ageAtWork || "—" },
     { label: "أيام الإجازة السنوية", value: String(emp.annualLeaveDays ?? 15) },
     { label: "حساب الإضافي", value: `${emp.overtimeMonthDays ?? 30} يوم / وردية ${emp.overtimeShiftHours ?? 11}س / بعد الساعة ${emp.overtimeAfterHour ?? 12}` },
+    { label: "الرقم القومي", value: emp.nationalId ? <span dir="ltr" className="font-mono text-sm">{emp.nationalId}</span> : "—" },
     { label: "بريد الدخول", value: emp.loginEmail ? <span dir="ltr" className="font-mono text-sm">{emp.loginEmail}</span> : "—" },
     {
       label: "الحالة الاجتماعية",
@@ -102,8 +103,15 @@ export default function EmployeeDetailPage() {
         emp.hasDependents === true ? "يعول" : emp.hasDependents === false ? "لا يعول" : "—",
     },
     { label: "الشيفت", value: shiftLabel },
-    { label: "مكان العمل", value: workLoc(emp.primaryWorkLocationId) },
-    { label: "مكان الحضور الافتراضي", value: workLoc(emp.defaultAttendanceLocationId) },
+    {
+      label: "أماكن العمل",
+      value: (() => {
+        const ids = employeeWorkLocationIds(emp);
+        if (!ids.length) return "—";
+        return ids.map((id) => workLoc(id)).join("، ");
+      })(),
+    },
+    { label: "مكان البصمة الافتراضي", value: workLoc(emp.defaultAttendanceLocationId || emp.primaryWorkLocationId) },
     { label: "المخزن المعيّن", value: whName },
   ];
 
@@ -114,7 +122,6 @@ export default function EmployeeDetailPage() {
     { label: "رقم تليفون 3", value: emp.phone3 },
     { label: "بريد إلكتروني 1", value: emp.email1 },
     { label: "بريد إلكتروني 2", value: emp.email2 },
-    { label: "الرقم القومي", value: emp.nationalId },
     { label: "تاريخ الميلاد", value: emp.birthDate },
     { label: "الجنس", value: emp.gender === "male" ? "ذكر" : emp.gender === "female" ? "أنثى" : undefined },
     { label: "المحافظة", value: emp.governorate },

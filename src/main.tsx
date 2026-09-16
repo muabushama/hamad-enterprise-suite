@@ -6,6 +6,8 @@ import { initializeCloudSync } from "@/lib/cloudSync";
 import { ensureFreshClientData } from "@/lib/systemDataBackup";
 import { ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { purgeSeedSerials } from "@/lib/serialsStorage";
+import { runSalaryRepair } from "@/lib/salaryRepair";
+import { migratePlaintextPasswords } from "@/lib/passwordMigration";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
 /** لو المتصفح ماسك نسخة قديمة من التطبيق، الملفات المجزأة تختفي بعد كل نشر — نحدّث الصفحة مرة واحدة */
@@ -33,6 +35,64 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+function isIslamSheetPlaceholder(row: { name?: string }) {
+  return /^موظف\s+\d+$/.test(String(row?.name || "").trim());
+}
+
+/** شيل زرع نموذج اسلام لو اتنفّذ قبل كده — مش هنضيف الشيت دلوقتي */
+function clearIslamSheetSeed() {
+  try {
+    const removed = new Set<string>();
+    const empRaw = localStorage.getItem("erp_employees_v1");
+    if (empRaw) {
+      const list = JSON.parse(empRaw) as { id?: string; name?: string }[];
+      if (Array.isArray(list)) {
+        const next = list.filter((e) => {
+          if (isIslamSheetPlaceholder(e)) {
+            if (e.id) removed.add(e.id);
+            return false;
+          }
+          return true;
+        });
+        if (removed.size > 0) {
+          if (next.length === 0) localStorage.removeItem("erp_employees_v1");
+          else localStorage.setItem("erp_employees_v1", JSON.stringify(next));
+        }
+      }
+    }
+    const drop = (rows: { id?: string; name?: string }[]) =>
+      rows.filter((r) => !removed.has(String(r.id || "")) && !isIslamSheetPlaceholder(r));
+    const payRaw = localStorage.getItem("erp_payroll_v1");
+    if (payRaw) {
+      const rows = JSON.parse(payRaw);
+      if (Array.isArray(rows)) {
+        const next = drop(rows);
+        if (next.length !== rows.length) localStorage.setItem("erp_payroll_v1", JSON.stringify(next));
+      }
+    }
+    const runsRaw = localStorage.getItem("erp_payroll_runs_v1");
+    if (runsRaw) {
+      const bag = JSON.parse(runsRaw) as Record<string, { rows?: { id?: string; name?: string }[] }>;
+      if (bag && typeof bag === "object") {
+        let changed = removed.size > 0;
+        for (const run of Object.values(bag)) {
+          if (!Array.isArray(run?.rows)) continue;
+          const next = drop(run.rows);
+          if (next.length !== run.rows.length) {
+            run.rows = next;
+            changed = true;
+          }
+        }
+        if (changed) localStorage.setItem("erp_payroll_runs_v1", JSON.stringify(bag));
+      }
+    }
+    localStorage.removeItem("erp_islam_jan2026_seed_v2");
+    localStorage.removeItem("erp_islam_jan2026_cleared_v1");
+  } catch {
+    /* ignore */
+  }
+}
+
 function bootLocalData() {
   ensureFreshClientData();
   runAccountingDataMigration();
@@ -41,7 +101,16 @@ function bootLocalData() {
     purgeSeedSerials();
     localStorage.setItem("erp_serials_seed_purged_v1", "1");
   }
+  runSalaryRepair();
+  clearIslamSheetSeed();
 }
+
+// المزامنة قد تجلب نسخة تالفة من جهاز آخر بعد الإقلاع
+window.addEventListener("erp-cloud-data-updated", () => {
+  runSalaryRepair();
+  clearIslamSheetSeed();
+  void migratePlaintextPasswords().catch(() => undefined);
+});
 
 bootLocalData();
 createRoot(document.getElementById("root")!).render(
@@ -49,6 +118,10 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </AppErrorBoundary>
 );
+
+void migratePlaintextPasswords().catch((error) => {
+  console.warn("[boot] password migration failed", error);
+});
 
 void initializeCloudSync().catch((error) => {
   console.warn("[boot] cloud sync failed", error);

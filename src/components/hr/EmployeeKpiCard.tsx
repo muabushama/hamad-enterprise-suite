@@ -50,7 +50,7 @@ export function EmployeeKpiCard({
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="text-lg">مؤشر الأداء — {monthLabel(periodKey)}</CardTitle>
         {showLink && (
-          <Link to={`/hr/kpis/${employeeId}`} className="text-xs text-primary hover:underline">
+          <Link to={`/hr/kpis/${employeeId}?month=${periodKey}`} className="text-xs text-primary hover:underline">
             التفاصيل الكاملة
           </Link>
         )}
@@ -58,7 +58,7 @@ export function EmployeeKpiCard({
       <CardContent className="grid gap-4 lg:grid-cols-[minmax(0,240px)_1fr]">
         <KpiScoreDial score={result.score} grade={result.grade} caption="الدرجة النهائية من 100" />
         <div className="space-y-3">
-          <KpiAxisBreakdown result={result} compact />
+          <KpiAxisBreakdown result={result} />
           {showTrend && trend.length > 1 && (
             <div className="rounded-xl border bg-card p-2">
               <p className="mb-1 text-xs font-semibold text-muted-foreground">اتجاه آخر 6 أشهر</p>

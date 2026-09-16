@@ -6,7 +6,9 @@ export type HrStaffRecord = {
   id: string;
   name: string;
   loginEmail: string;
+  /** @deprecated نص صريح — يُرحَّل إلى loginPasswordHash تلقائياً */
   loginPassword: string;
+  loginPasswordHash?: string;
   permissions?: PermissionMap;
 };
 

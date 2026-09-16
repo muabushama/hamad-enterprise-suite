@@ -14,6 +14,10 @@ const statusMap: Record<string, { label: string; className: string }> = {
   completed: { label: "مكتمل", className: "bg-success/10 text-success border-success/20" },
   cancelled: { label: "ملغي", className: "bg-destructive/10 text-destructive border-destructive/20" },
   active: { label: "نشط", className: "bg-success/10 text-success border-success/20" },
+  valid: { label: "سارية", className: "bg-success/10 text-success border-success/20" },
+  voided: { label: "ملغية", className: "bg-destructive/10 text-destructive border-destructive/20" },
+  converted: { label: "تحوّل لفاتورة", className: "bg-primary/10 text-primary border-primary/20" },
+  expired: { label: "انتهت المدة", className: "bg-warning/10 text-warning border-warning/20" },
   inactive: { label: "غير نشط", className: "bg-muted text-muted-foreground border-border" },
   shipped: { label: "تم الشحن", className: "bg-info/10 text-info border-info/20" },
   arrived: { label: "وصلت", className: "bg-success/10 text-success border-success/20" },
@@ -23,7 +27,7 @@ const statusMap: Record<string, { label: string; className: string }> = {
   out_of_stock: { label: "نفد", className: "bg-destructive/10 text-destructive border-destructive/20" },
   approved: { label: "موافق", className: "bg-success/10 text-success border-success/20" },
   rejected: { label: "مرفوض", className: "bg-destructive/10 text-destructive border-destructive/20" },
-  postponed: { label: "مؤجل", className: "bg-warning/10 text-warning border-warning/20" },
+  postponed: { label: "مؤجلة", className: "bg-warning/10 text-warning border-warning/20" },
   new: { label: "جديدة", className: "bg-info/10 text-info border-info/20" },
   assigned: { label: "مُسنَدة", className: "bg-primary/10 text-primary border-primary/20" },
   waiting_customer: { label: "بانتظار العميل", className: "bg-warning/10 text-warning border-warning/20" },
@@ -42,7 +46,7 @@ interface StatusBadgeProps {
 export function StatusBadge({ status }: StatusBadgeProps) {
   const config = statusMap[status] || { label: status, className: "bg-muted text-muted-foreground" };
   return (
-    <Badge variant="outline" className={cn("font-medium", config.className)}>
+    <Badge variant="outline" className={cn("font-semibold", config.className)}>
       {config.label}
     </Badge>
   );

@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import {
   DEFAULT_WORK_LOCATIONS,
   loadWorkLocations,
@@ -27,6 +28,21 @@ export default function WorkLocationsPage() {
         subtitle="مخازن، محلات، مكاتب — يختارها الموظف عند تسجيل الحضور"
         actionLabel="موقع جديد"
         onAction={() => navigate("/hr/locations/new")}
+        onPrint={() =>
+          printTable({
+            title: "أماكن العمل والحضور",
+            columns: [
+              { key: "name", label: "الاسم" },
+              { key: "kind", label: "النوع" },
+              { key: "warehouseRef", label: "مرجع المخزن" },
+            ],
+            data: rows.map((s) => ({
+              name: s.name,
+              kind: s.kind === "warehouse" ? "مخزن" : s.kind === "shop" ? "محل" : s.kind === "office" ? "مكتب" : "أخرى",
+              warehouseRef: s.warehouseRef || "—",
+            })),
+          })
+        }
       />
       <Button variant="outline" size="sm" asChild>
         <Link to="/hr/employees">

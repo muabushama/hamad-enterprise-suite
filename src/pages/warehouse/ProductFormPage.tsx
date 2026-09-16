@@ -7,7 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -103,10 +104,13 @@ function readImageAsDataUrl(file: File): Promise<string> {
 
 export default function ProductFormPage() {
   const navigate = useNavigate();
-  const isNew = !!useMatch({ path: "/products/new", end: true }) || !!useMatch({ path: "/warehouse/catalog/new", end: true });
-  const editMatch =
-    useMatch({ path: "/products/:productId/edit", end: true }) ||
-    useMatch({ path: "/warehouse/catalog/:productId/edit", end: true });
+  // كل useMatch في متغيّر مستقل — الدمج بـ || يقصر الدائرة ويغيّر عدد الـ hooks بين المسارات
+  const newProductMatch = useMatch({ path: "/products/new", end: true });
+  const newCatalogMatch = useMatch({ path: "/warehouse/catalog/new", end: true });
+  const editProductMatch = useMatch({ path: "/products/:productId/edit", end: true });
+  const editCatalogMatch = useMatch({ path: "/warehouse/catalog/:productId/edit", end: true });
+  const isNew = !!newProductMatch || !!newCatalogMatch;
+  const editMatch = editProductMatch || editCatalogMatch;
   const productId = editMatch?.params.productId;
 
   const [ready, setReady] = useState(false);
@@ -125,7 +129,7 @@ export default function ProductFormPage() {
   } | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => loadSuppliers());
   const [showExtraDetails, setShowExtraDetails] = useState(false);
-  const [priceStockOpen, setPriceStockOpen] = useState(true);
+  const [priceStockOpen, setPriceStockOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   /** كميات الفروع قبل التعديل — لحساب الفرق عند الحفظ */
   const [prevBranchStocks, setPrevBranchStocks] = useState<ProductBranchStock[]>([]);
@@ -635,9 +639,7 @@ export default function ProductFormPage() {
       <h1 className="text-2xl font-bold">{isNew ? "منتج جديد" : "تعديل منتج"}</h1>
 
       {/* ===== البيانات الأساسية ===== */}
-      <Card>
-        <CardHeader><CardTitle className="text-lg">إضافة منتج</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="إضافة منتج">
           <div className="grid sm:grid-cols-2 gap-3 items-end">
             <div>
               <Label>اسم المنتج بالعربي <span className="text-destructive">*</span></Label>
@@ -1475,25 +1477,17 @@ export default function ProductFormPage() {
           </div>
           </div>
           )}
-        </CardContent>
-      </Card>
+      </FormCard>
 
       {/* ===== بيانات الشحن والتحميل ===== */}
       <ProductShippingFields product={p} onChange={setP} />
 
       {/* ===== كومبو ===== */}
       {p.productType === "combo" && (
-        <Card className="border-primary/30">
-          <CardHeader>
-            <CardTitle className="text-lg flex items-center gap-2">
-              <Layers className="h-5 w-5" />
-              تجميع — اختر منتجين أو أكثر مع بعض
-            </CardTitle>
-            <p className="text-sm text-muted-foreground font-normal">
+        <FormCard title="تجميع — اختر منتجين أو أكثر مع بعض" className="border-primary/30">
+            <p className="text-sm font-bold text-zinc-900">
               اختار المنتجات اللي تتجمع. سعر الشراء وسعر البيع يتضافوا تلقائياً من المكوّنات، وتقدر تعدّلهم بعد كده.
             </p>
-          </CardHeader>
-          <CardContent className="space-y-4">
             <div>
               <Label>بحث سريع في المنتجات</Label>
               <SearchableSelect
@@ -1641,8 +1635,7 @@ export default function ProductFormPage() {
                 مفيش منتجات تانية في الكتالوج غير اللي اتجمّعت، أو مفيش منتجات مسجّلة بعد.
               </p>
             )}
-          </CardContent>
-        </Card>
+        </FormCard>
       )}
 
       {/* ===== أسعار ومخزون — تبويب قابل للطي ===== */}
@@ -1935,12 +1928,16 @@ export default function ProductFormPage() {
         description={`هل أنت متأكد من حذف المنتج «${p?.nameAr || ""}»؟ لا يمكن التراجع عن الحذف.`}
         onConfirm={() => {
           if (!p?.id) return;
-          const ok = deleteCatalogProduct(p.id);
-          if (ok) {
-            toast.success(`تم حذف «${p.nameAr}»`);
-            navigate("/products/all");
-          } else {
-            toast.error("تعذر حذف المنتج");
+          try {
+            const ok = deleteCatalogProduct(p.id);
+            if (ok) {
+              toast.success(`تم حذف «${p.nameAr}»`);
+              navigate("/products/all");
+            } else {
+              toast.error("تعذر حذف المنتج");
+            }
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "تعذر حذف المنتج");
           }
           setDeleteConfirmOpen(false);
         }}

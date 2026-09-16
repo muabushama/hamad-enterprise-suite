@@ -25,7 +25,7 @@ import { Check, X, CalendarClock, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { useAuth } from "@/hooks/useAuth";
-import { loadLeaves, saveLeaves, isArchivedLeaveStatus, type LeaveRecord } from "@/lib/leavesStorage";
+import { loadLeaves, saveLeaves, isArchivedLeaveStatus, leaveTimerLabel, type LeaveRecord } from "@/lib/leavesStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
@@ -241,7 +241,11 @@ export default function LeavesPage() {
     },
     { key: "from", label: "من" },
     { key: "to", label: "إلى" },
-    { key: "days", label: "أيام الطلب" },
+    {
+      key: "days",
+      label: "المدة",
+      render: (_: unknown, row: LeaveRecord) => leaveTimerLabel(row) || row.days,
+    },
     {
       key: "reason",
       label: "السبب",
@@ -345,11 +349,19 @@ export default function LeavesPage() {
       key: "type",
       label: "النوع",
       render: (_: unknown, row: LeaveRecord) =>
-        row.category === "time_off" || isTimeOffLeaveName(row.type) ? "مغادرة مؤقتة" : "إجازة",
+        row.category === "time_off" || isTimeOffLeaveName(row.type) ? row.type || "راحة" : "إجازة",
     },
-    { key: "from", label: "من" },
-    { key: "to", label: "إلى" },
-    { key: "days", label: "عدد الأيام" },
+    {
+      key: "from",
+      label: "المدة / التاريخ",
+      render: (_: unknown, row: LeaveRecord) => {
+        const timer = leaveTimerLabel(row);
+        if (timer) return <span className="font-extrabold">{timer}</span>;
+        return `${row.from} → ${row.to}`;
+      },
+    },
+    { key: "to", label: "اليوم", render: (_: unknown, row: LeaveRecord) => row.from },
+    { key: "days", label: "الأيام", render: (_: unknown, row: LeaveRecord) => (leaveTimerLabel(row) ? "—" : row.days) },
     {
       key: "reason",
       label: "السبب",
@@ -379,7 +391,7 @@ export default function LeavesPage() {
             ? "تقديم طلباتك ومتابعة حالتها"
             : "إدارة كاملة لطلبات الإجازة (إضافة، تعديل، اعتماد، رفض، تأجيل)"
         }
-        actionLabel={isEmployeePortal ? "طلب إجازة" : "تسجيل طلب (HR)"}
+        actionLabel={isEmployeePortal ? "طلب إجازة / راحة" : "تسجيل طلب (HR)"}
         onAction={() => navigate("/hr/leaves/new")}
         onPrint={() => printTable({ title: "الإجازات", columns, data: visibleLeaves })}
       />

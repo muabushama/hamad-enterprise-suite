@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Edit } from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import { useNotifications } from "@/hooks/useNotifications";
 import {
   loadSuggestions,
@@ -99,7 +100,7 @@ export default function SuggestionsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="إدارة المقترحات" subtitle="تسجيل ومراجعة مقترحات العملاء والموظفين" actionLabel="مقترح جديد" onAction={() => { setEditItem(null); setForm({ title: "", submitterType: "customer", submitterName: "", content: "", category: SUGGESTION_CATEGORIES[0], status: "pending", reviewerNotes: "", rejectionReason: "" }); setOpen(true); }} />
+      <PageHeader title="إدارة المقترحات" subtitle="تسجيل ومراجعة مقترحات العملاء والموظفين" actionLabel="مقترح جديد" onAction={() => { setEditItem(null); setForm({ title: "", submitterType: "customer", submitterName: "", content: "", category: SUGGESTION_CATEGORIES[0], status: "pending", reviewerNotes: "", rejectionReason: "" }); setOpen(true); }} onPrint={() => printTable({ title: "إدارة المقترحات", columns, data: rows })} />
       <DataTable columns={columns} data={rows} />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">

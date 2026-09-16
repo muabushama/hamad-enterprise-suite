@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -116,11 +116,7 @@ export default function WorkLocationFormPage() {
 
       <h1 className="text-2xl font-bold">{isNew ? "إضافة موقع جديد" : "تعديل موقع"}</h1>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">بيانات الموقع</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="بيانات الموقع">
           <div>
             <Label>الاسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
@@ -151,14 +147,9 @@ export default function WorkLocationFormPage() {
             <Label>العنوان</Label>
             <Input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="العنوان التفصيلي" />
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">إعدادات البصمة والموقع الجغرافي</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="إعدادات البصمة والموقع الجغرافي">
           <MapLocationPicker
             value={lat && lng ? buildMapsUrl(Number(lat), Number(lng)) : ""}
             onChange={(url) => {
@@ -196,8 +187,7 @@ export default function WorkLocationFormPage() {
             <Label>ملاحظة</Label>
             <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
 
       <div className="flex gap-2">
         <Button onClick={save}>حفظ</Button>

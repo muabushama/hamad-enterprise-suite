@@ -20,9 +20,23 @@ export type LeaveRecord = {
   seasonalHolidayId?: string;
   /** ساعات المغادرة المؤقتة / التأخير / الانصراف المبكر */
   hours?: number;
+  /** دقائق التايمر المختار لطلب الراحة */
+  timerMinutes?: number;
+  /** تايمر مفتوح — بدون مدة محددة مسبقاً */
+  openTimer?: boolean;
   /** إجازة يوم كامل أو جزء من اليوم */
   category?: "leave" | "time_off";
 };
+
+export function leaveTimerLabel(row: Pick<LeaveRecord, "type" | "category" | "hours" | "timerMinutes" | "openTimer">): string | null {
+  if (row.category !== "time_off" && !isTimeOffLeaveName(row.type)) return null;
+  if (row.openTimer) return "تايمر مفتوح";
+  const mins = row.timerMinutes || (row.hours ? Math.round(row.hours * 60) : 0);
+  if (!mins) return "راحة";
+  if (mins < 60) return `${mins} دقيقة`;
+  const hours = mins / 60;
+  return Number.isInteger(hours) ? `${hours} ساعة` : `${hours.toLocaleString("ar-EG", { maximumFractionDigits: 2 })} ساعة`;
+}
 
 export function isArchivedLeaveStatus(status: LeaveRecord["status"]): boolean {
   return status === "approved" || status === "rejected" || status === "postponed";
@@ -46,6 +60,8 @@ export function loadLeaves(): LeaveRecord[] {
       payType:
         l.payType === "unpaid" || l.payType === "deducted" ? l.payType : "paid",
       hours: typeof l.hours === "number" && l.hours > 0 ? l.hours : undefined,
+      timerMinutes: typeof l.timerMinutes === "number" && l.timerMinutes > 0 ? l.timerMinutes : undefined,
+      openTimer: Boolean(l.openTimer),
       category: l.category === "time_off" || isTimeOffLeaveName(l.type) ? "time_off" : "leave",
     }));
   } catch {

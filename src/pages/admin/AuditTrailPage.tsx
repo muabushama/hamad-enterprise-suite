@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { Shield, Eye, History } from "lucide-react";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import { loadAccountingAudit } from "@/lib/accountingAudit";
 import { isSeedDataDisabled } from "@/lib/systemDataBackup";
 
@@ -64,7 +65,7 @@ export default function AuditTrailPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="سجل التدقيق" subtitle="Audit Trail - تسجيل كل حركة في النظام" />
+      <PageHeader title="سجل التدقيق" subtitle="Audit Trail - تسجيل كل حركة في النظام" onPrint={() => printTable({ title: "سجل التدقيق", columns, data: filtered })} />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="إجمالي السجلات" value={String(logs.length)} icon={History} iconColor="bg-primary/10 text-primary" />
         <StatCard title="تعديلات اليوم" value={String(logs.filter(l => l.timestamp.startsWith("2026-04-13")).length)} icon={Shield} iconColor="bg-warning/10 text-warning" />

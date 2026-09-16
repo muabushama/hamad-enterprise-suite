@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
@@ -15,7 +15,7 @@ import {
   DEFAULT_ATTENDANCE,
   type StoredAttendanceRow,
 } from "@/lib/attendanceStorage";
-import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { loadEmployees, DEFAULT_EMPLOYEES, employeeWorkLocationIds } from "@/lib/employeesStorage";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
 
@@ -27,7 +27,7 @@ export default function AttendanceFormPage() {
 
   const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
   const shifts = useMemo(() => loadShifts(DEFAULT_SHIFTS), []);
-  const locs = useMemo(() => loadWorkLocations(DEFAULT_WORK_LOCATIONS), []);
+  const allLocs = useMemo(() => loadWorkLocations(DEFAULT_WORK_LOCATIONS), []);
 
   const [ready, setReady] = useState(false);
   const [employeeId, setEmployeeId] = useState("");
@@ -38,6 +38,13 @@ export default function AttendanceFormPage() {
   const [shiftId, setShiftId] = useState("");
   const [holidayDouble, setHolidayDouble] = useState(false);
   const [notes, setNotes] = useState("");
+  const locs = useMemo(() => {
+    const emp = employees.find((e) => e.id === employeeId);
+    const assigned = employeeWorkLocationIds(emp);
+    if (!assigned.length) return allLocs;
+    const picked = allLocs.filter((l) => assigned.includes(l.id));
+    return picked.length ? picked : allLocs;
+  }, [allLocs, employeeId, employees]);
 
   useEffect(() => {
     if (isNew) {
@@ -143,14 +150,20 @@ export default function AttendanceFormPage() {
       </Button>
       <h1 className="text-2xl font-bold">{isNew ? "تسجيل حضور" : "تعديل حضور"}</h1>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">البيانات</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="البيانات">
           <div>
             <Label>الموظف</Label>
-            <Select value={employeeId} onValueChange={setEmployeeId}>
+            <Select
+              value={employeeId}
+              onValueChange={(v) => {
+                setEmployeeId(v);
+                const emp = employees.find((e) => e.id === v);
+                const assigned = employeeWorkLocationIds(emp);
+                if (assigned.length && !assigned.includes(workLocationId)) {
+                  setWorkLocationId(emp?.defaultAttendanceLocationId || assigned[0]);
+                }
+              }}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="اختر موظفاً" />
               </SelectTrigger>
@@ -224,8 +237,7 @@ export default function AttendanceFormPage() {
               placeholder="ملاحظة على سجل الحضور"
             />
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
       <div className="flex gap-2">
         <Button onClick={save}>حفظ</Button>
         <Button variant="outline" asChild>

@@ -142,14 +142,7 @@ export default function ProductPlacementPage() {
     const sideFields = sideLocationFields();
     const columnName = placingOnSide ? sideFields.columnName : form.columnName;
     const shelfName = placingOnSide ? sideFields.shelfName : form.shelfName;
-    if (!form.roomName || !form.bayName) {
-      toast.error("أكمل الموقع: غرفة ← باكية أو جانب");
-      return;
-    }
-    if (!placingOnSide && (!columnName || !shelfName)) {
-      toast.error("أكمل الموقع: غرفة ← باكية ← عمود ← رف");
-      return;
-    }
+    // الغرفة والباكية والعمود والرف كلهم اختياري — المخزن فقط مطلوب
     const sku = resolveProductSku(placeProduct);
     const refId = `PLACE-${placeProduct.id}-${Date.now().toString(36)}`;
     try {

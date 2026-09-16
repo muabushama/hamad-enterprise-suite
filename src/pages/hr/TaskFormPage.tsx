@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -235,11 +235,7 @@ export default function TaskFormPage() {
       </Button>
       <h1 className="text-2xl font-bold">{isNew ? "إسناد مهمة" : "تعديل مهمة"}</h1>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">البيانات</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="البيانات">
           <div>
             <Label>الفرع (يظهر في العنوان)</Label>
             <Select
@@ -467,8 +463,7 @@ export default function TaskFormPage() {
               onChange={(e) => setEstimatedHours(e.target.value)}
             />
           </div>
-        </CardContent>
-      </Card>
+      </FormCard>
       <div className="flex gap-2">
         <Button onClick={save}>{isNew ? "حفظ وإسناد" : "حفظ"}</Button>
         <Button variant="outline" asChild>

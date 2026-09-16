@@ -15,6 +15,7 @@ import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { filterMenuByPermissions, type PermissionMap } from "@/lib/permissions";
 import { APP_LOGO_SRC } from "@/lib/branding";
+import { NAV_GROUP_TONE } from "@/lib/uiPalette";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent,
   SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
@@ -280,10 +281,10 @@ export function AppSidebar() {
 
       <SidebarContent className="px-2 py-2">
         {groups.map((group) => (
-          <Collapsible key={group.label} defaultOpen className="group/collapsible">
+          <Collapsible key={group.label} defaultOpen={false} className="group/collapsible">
             <SidebarGroup>
               <CollapsibleTrigger asChild>
-                <SidebarGroupLabel className="text-sidebar-foreground hover:text-sidebar-primary cursor-pointer flex items-center justify-between text-xs font-bold border border-sidebar-border rounded-lg px-3 py-2 mb-1 bg-sidebar-accent/30">
+                <SidebarGroupLabel className={`mb-1 flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs font-bold ${NAV_GROUP_TONE[group.label] || "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground"}`}>
                   {!collapsed && group.label}
                   {!collapsed && <ChevronDown className="h-3 w-3 transition-transform group-data-[state=open]/collapsible:rotate-180" />}
                 </SidebarGroupLabel>
@@ -298,7 +299,7 @@ export function AppSidebar() {
                           isActive={location.pathname === item.url}
                           tooltip={item.title}
                         >
-                          <NavLink to={item.url} end className="hover:bg-sidebar-accent/50" activeClassName="bg-sidebar-accent text-sidebar-primary font-medium">
+                          <NavLink to={item.url} end className="hover:bg-sidebar-accent/50" activeClassName="bg-sidebar-accent text-sidebar-primary font-semibold">
                             <item.icon className="h-4 w-4" />
                             {!collapsed && <span>{item.title}</span>}
                           </NavLink>

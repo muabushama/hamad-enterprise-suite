@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "sonner";
@@ -159,11 +159,7 @@ export default function DepartmentFormPage() {
           أضف القسم ثم عيّن العاملين عليه.
         </p>
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">البيانات</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <FormCard title="البيانات">
           <div>
             <Label>اسم القسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
@@ -212,8 +208,7 @@ export default function DepartmentFormPage() {
             </ScrollArea>
           </div>
           <Button onClick={handleSave}>حفظ</Button>
-        </CardContent>
-      </Card>
+      </FormCard>
     </div>
   );
 }

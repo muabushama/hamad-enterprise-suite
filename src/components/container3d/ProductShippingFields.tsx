@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormCard } from "@/components/FormCard";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Container, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
   MEASUREMENT_SOURCE_LABEL,
@@ -48,24 +48,19 @@ export function ProductShippingFields({
   };
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
-          <Container className="h-5 w-5" />
-          بيانات الشحن والتحميل
-          <Badge variant={box.estimated ? "destructive" : "secondary"} className="text-[11px]">
+    <FormCard title="بيانات الشحن والتحميل">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={box.estimated ? "destructive" : "secondary"} className="text-[11px] font-bold">
             {box.estimated ? "أبعاد تقديرية" : "أبعاد مضبوطة"}
           </Badge>
-          <Button asChild size="sm" variant="ghost" className="ms-auto h-7 px-2 text-[11px]">
+          <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-[11px] font-bold">
             <Link to="/containers/vision">قياس بالصورة أو الفيديو</Link>
           </Button>
-        </CardTitle>
-        <p className="text-sm font-normal text-muted-foreground">
+        </div>
+        <p className="text-sm font-bold text-zinc-900 dark:text-white">
           الأبعاد بالمليمتر لعبوة الشحن (الكرتونة) وليس القطعة. محرك تحميل الحاويات يستخدم هذه القيم
           مباشرة — لو تُركت فارغة، تُستنتج من الأبعاد القديمة أو CBM وتُعلَّم كتقديرية.
         </p>
-      </CardHeader>
-      <CardContent className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field
             label="طول العبوة (mm)"
@@ -202,8 +197,7 @@ export function ProductShippingFields({
             onChange={(v) => set({ measurementErrorMm: v })}
           />
         </div>
-      </CardContent>
-    </Card>
+    </FormCard>
   );
 
   function Field({

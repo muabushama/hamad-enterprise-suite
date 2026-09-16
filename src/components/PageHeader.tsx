@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Plus, Printer, LucideIcon } from "lucide-react";
+import { Plus, Printer, FileSpreadsheet, LucideIcon } from "lucide-react";
+import { beginExcelExport, exportRegisteredExcel, getExcelSource, subscribeExcelSource } from "@/lib/printUtils";
 
 interface PageHeaderProps {
   title: string;
@@ -8,9 +10,31 @@ interface PageHeaderProps {
   actionIcon?: LucideIcon;
   onAction?: () => void;
   onPrint?: () => void;
+  onExportExcel?: () => void;
 }
 
-export function PageHeader({ title, subtitle, actionLabel, actionIcon: ActionIcon = Plus, onAction, onPrint }: PageHeaderProps) {
+export function PageHeader({ title, subtitle, actionLabel, actionIcon: ActionIcon = Plus, onAction, onPrint, onExportExcel }: PageHeaderProps) {
+  const [hasTable, setHasTable] = useState(() => !!getExcelSource());
+
+  useEffect(() => subscribeExcelSource(() => setHasTable(!!getExcelSource())), []);
+
+  const canExcel = !!(onExportExcel || onPrint || hasTable);
+
+  const exportExcel = () => {
+    if (onExportExcel) {
+      onExportExcel();
+      return;
+    }
+    if (onPrint) {
+      beginExcelExport();
+      onPrint();
+      return;
+    }
+    if (!exportRegisteredExcel()) {
+      return;
+    }
+  };
+
   return (
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
       <div>
@@ -22,6 +46,12 @@ export function PageHeader({ title, subtitle, actionLabel, actionIcon: ActionIco
           <Button onClick={onPrint} variant="outline" className="gap-2">
             <Printer className="h-4 w-4" />
             طباعة
+          </Button>
+        )}
+        {canExcel && (
+          <Button onClick={exportExcel} variant="outline" className="gap-2">
+            <FileSpreadsheet className="h-4 w-4" />
+            إكسل
           </Button>
         )}
         {actionLabel && (

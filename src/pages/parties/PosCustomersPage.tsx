@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { printTable } from "@/lib/printUtils";
 import {
   loadCustomers,
   saveCustomers,
@@ -99,6 +100,7 @@ export default function PosCustomersPage() {
         subtitle="عملاء الكاشير والفواتير المسجّلة من نقطة البيع — يمكن إضافتهم سريعاً أثناء البيع"
         actionLabel="عميل POS سريع"
         onAction={() => setOpen(true)}
+        onPrint={() => printTable({ title: "عملاء نقاط البيع", columns, data: rows })}
       />
       <Button variant="outline" size="sm" className="-mt-2" onClick={() => navigate("/sales/pos")}>
         فتح نقطة البيع

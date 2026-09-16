@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Eye, Edit, Trash2, GitMerge, BookOpen, MapPin, ExternalLink, Plus } from "lucide-react";
 import { toast } from "sonner";
+import { supplierDeleteBlockers } from "@/lib/referenceGuards";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
@@ -609,6 +610,15 @@ export default function SuppliersPage() {
         description="هل أنت متأكد من حذف هذا العنصر؟"
         onConfirm={() => {
           if (deleteItem) {
+            // فواتير الشراء والقيود والشحنات تظل تشير للمورد بعد حذفه
+            const blockers = supplierDeleteBlockers(deleteItem.id, deleteItem.name);
+            if (blockers.length > 0) {
+              toast.error(
+                `لا يمكن حذف «${deleteItem.name}» — مرتبط بـ ${blockers.join("، ")}. استخدم الدمج بدلاً من الحذف.`
+              );
+              setDeleteItem(null);
+              return;
+            }
             setSuppliers(suppliers.filter((item) => item.id !== deleteItem.id));
             toast.success("تم الحذف بنجاح");
             setDeleteItem(null);

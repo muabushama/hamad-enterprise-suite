@@ -1,6 +1,7 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadInventory } from "@/lib/inventoryStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
+import { productDeleteBlockers } from "@/lib/referenceGuards";
 
 const KEY = "erp_product_catalog_v1";
 
@@ -598,12 +599,26 @@ export function nextCatalogId(rows: CatalogProduct[]): string {
   return `CAT-${String(max + 1).padStart(3, "0")}`;
 }
 
-/** حذف منتج من الكتالوج */
+/**
+ * حذف منتج من الكتالوج.
+ * يرفض الحذف إذا كان للمنتج رصيد مخزون أو حركات مسجّلة، وإلا تحوّلت صفوف المخزون
+ * وسطور الفواتير إلى مراجع معلّقة لمنتج غير موجود.
+ * @throws {Error} برسالة توضّح الارتباط المانع
+ */
 export function deleteCatalogProduct(productId: string): boolean {
   const rows = loadCatalog();
-  const next = rows.filter((p) => p.id !== productId);
-  if (next.length === rows.length) return false;
-  saveCatalog(next);
+  const target = rows.find((p) => p.id === productId);
+  if (!target) return false;
+
+  const sku = target.sku || target.warehouseSku || target.id;
+  const blockers = productDeleteBlockers(sku);
+  if (blockers.length > 0) {
+    throw new Error(
+      `لا يمكن حذف «${target.nameAr || sku}» — مرتبط بـ ${blockers.join("، ")}. صفّ الرصيد أولاً أو عطّل المنتج.`
+    );
+  }
+
+  saveCatalog(rows.filter((p) => p.id !== productId));
   return true;
 }
 

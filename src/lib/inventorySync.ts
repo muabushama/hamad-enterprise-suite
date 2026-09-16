@@ -153,6 +153,20 @@ export function findInventoryBySkuOrName(sku?: string, name?: string): Inventory
   return undefined;
 }
 
+/** إجمالي الكمية عبر كل مواقع الصنف، اختيارياً داخل مخزن واحد. */
+export function sumInventoryQty(sku?: string, name?: string, warehouseName?: string): number {
+  const rows = loadInventory();
+  return rows
+    .filter((r) => {
+      const matches = sku
+        ? r.productCode === sku || r.id === sku || (r.productCode || r.id) === sku
+        : !!name && r.name.trim() === name.trim();
+      if (!matches) return false;
+      return !warehouseName || r.warehouseName === warehouseName;
+    })
+    .reduce((sum, r) => sum + (Number(r.qty) || 0), 0);
+}
+
 /** بعد تعديل منتج في الكتالوج: حدّث اسم الصنف وسعر البيع في صفوف المخزون المرتبطة */
 export function syncCatalogProductToInventory(p: CatalogProduct) {
   const sku = resolveProductSku(p);
@@ -191,8 +205,9 @@ export function transferStockBetweenLocations(p: {
   note?: string;
 }) {
   if (!p.sku || p.qty <= 0) return;
-  const available = findInventoryBySkuOrName(p.sku, p.productName);
-  const systemQty = available?.qty ?? 0;
+  // إجمالي الكمية في مخزن المصدر — قراءة صف واحد كانت ترفض نقلاً صحيحاً
+  // عندما يكون الصنف موزّعاً على أكثر من موقع داخل نفس المخزن.
+  const systemQty = sumInventoryQty(p.sku, p.productName, p.from.warehouseName);
   if (systemQty < p.qty) {
     throw new Error(`الكمية المتاحة (${systemQty}) أقل من المطلوب نقله (${p.qty})`);
   }

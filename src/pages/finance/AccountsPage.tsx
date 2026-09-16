@@ -20,6 +20,7 @@ import {
   formatCurrency, generateNextCode, loadAccounts, saveAccounts,
 } from "@/lib/accounts";
 import { getAccountCurrentBalanceRaw, getJournalEntries, JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
+import { printTable } from "@/lib/printUtils";
 
 // Tree card component
 function AccountTreeCard({
@@ -313,7 +314,7 @@ export default function AccountsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="شجرة الحسابات" subtitle="دليل الحسابات منظّم حسب قائمتي المركز المالي والدخل — الحسابات الرئيسية مقفولة ويُسمح بإضافة فروع فقط" actionLabel="حساب جديد" onAction={() => openAdd()} />
+      <PageHeader title="شجرة الحسابات" subtitle="دليل الحسابات منظّم حسب قائمتي المركز المالي والدخل — الحسابات الرئيسية مقفولة ويُسمح بإضافة فروع فقط" actionLabel="حساب جديد" onAction={() => openAdd()} onPrint={() => printTable({ title: "شجرة الحسابات", columns: [{ key: "code", label: "الرمز" }, { key: "name", label: "الاسم" }, { key: "type", label: "النوع" }, { key: "nature", label: "الطبيعة" }], data: filteredAccounts })} />
 
       {/* Stats - 5 main sections */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
