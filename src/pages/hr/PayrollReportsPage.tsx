@@ -4,9 +4,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
-import { PayrollDemoBar } from "@/components/hr/PayrollDemoBar";
 import { listPayrollPeriods, loadCommissions, loadPayrollRun, PAYROLL_STATUS_LABEL } from "@/lib/payrollIslamStorage";
-import { currentPeriodKey, loadPayroll, payrollPeriodTotals } from "@/lib/payrollStorage";
+import { loadPayroll, payrollPeriodTotals } from "@/lib/payrollStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { fmtMoney, n } from "@/lib/islamPayrollEngine";
 import { printTable } from "@/lib/printUtils";
@@ -92,7 +91,6 @@ export default function PayrollReportsPage() {
         }
       />
       {!isEmployeePortal ? <PayrollSubnav /> : null}
-      {!isEmployeePortal ? <PayrollDemoBar periodKey={currentPeriodKey()} /> : null}
 
       <div>
         <select className="h-9 rounded-md border bg-background px-2 text-sm" value={period} onChange={(e) => setPeriod(e.target.value)}>

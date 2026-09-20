@@ -35,10 +35,9 @@ import { fmtMoney, n, parsePeriodKey, periodKeyOf } from "@/lib/islamPayrollEngi
 import { createPayrollJournal } from "@/lib/journalEntries";
 import { IslamSalarySheet } from "@/components/hr/IslamPayrollSheets";
 import { applyLinkedEmployeeFields } from "@/lib/payrollEmployeeSync";
-import { EmployeeStatement, SalaryPayslips } from "@/components/hr/IslamPayslips";
+import { EmployeeStatement } from "@/components/hr/IslamPayslips";
 import { PayrollCustomItemsPanel, PayrollDebtsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
-import { PayrollDemoBar } from "@/components/hr/PayrollDemoBar";
 
 const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 
@@ -173,7 +172,6 @@ export default function PayrollPage() {
         }
       />
       {!isEmployeePortal ? <PayrollSubnav /> : null}
-      {!isEmployeePortal ? <PayrollDemoBar periodKey={periodKey} /> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi label="إجمالي المستحق" value={fmtMoney(totals.grossTotal)} />
@@ -288,6 +286,7 @@ export default function PayrollPage() {
             onSelect={setSelectedId}
             monthLabel={monthLabel}
             year={year}
+            showPayslip={!isEmployeePortal}
             onPatch={(id, patch) => {
               if (locked) {
                 toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
@@ -297,11 +296,8 @@ export default function PayrollPage() {
               applyLinkedEmployeeFields(id, patch);
             }}
           />
-          {selected ? (
-            <>
-              <EmployeeStatement row={selected} monthLabel={monthLabel} year={year} commissionNet={commissionOfSelected} />
-              <SalaryPayslips row={selected} monthLabel={monthLabel} year={year} />
-            </>
+          {selected && !isEmployeePortal ? (
+            <EmployeeStatement row={selected} monthLabel={monthLabel} year={year} commissionNet={commissionOfSelected} />
           ) : null}
         </TabsContent>
         <TabsContent value="settings">

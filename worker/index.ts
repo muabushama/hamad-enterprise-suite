@@ -251,7 +251,11 @@ export class ErpSyncWorkspace extends DurableObject<Env> {
       saved.push(savedRow);
     });
 
-    const message = JSON.stringify({ type: "sync", keys: saved.map((row) => row.storage_key) });
+    const message = JSON.stringify({
+      type: "sync",
+      keys: saved.map((row) => row.storage_key),
+      rows: saved,
+    });
     for (const socket of this.ctx.getWebSockets()) {
       try {
         socket.send(message);
@@ -304,7 +308,7 @@ function json(data: unknown, status = 200): Response {
     headers: {
       "Cache-Control": "no-store",
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
       "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
     },
   });
@@ -320,7 +324,7 @@ function parseRows(body: Record<string, unknown>): Array<Pick<SyncRow, "storage_
       return { storage_key: String(item.storage_key || ""), value: String(item.value ?? "") };
     })
     .filter((row) => row.storage_key.startsWith("erp_"))
-    .slice(0, 250);
+    .slice(0, 500);
 }
 
 async function handleSync(request: Request, env: Env, url: URL): Promise<Response> {

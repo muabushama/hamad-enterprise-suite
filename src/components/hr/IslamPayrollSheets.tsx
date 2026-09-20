@@ -161,6 +161,7 @@ export function IslamSalarySheet({
   onSelect,
   monthLabel,
   year,
+  showPayslip = true,
 }: {
   rows: PayrollStoredRow[];
   onPatch: (id: string, patch: Partial<PayrollStoredRow>) => void;
@@ -169,6 +170,7 @@ export function IslamSalarySheet({
   onSelect: (id: string) => void;
   monthLabel: string;
   year: number;
+  showPayslip?: boolean;
 }) {
   const selected = rows.find((r) => r.id === selectedId) || rows[0];
   const [labels, setLabels] = useState(loadSalaryColumnLabels);
@@ -437,7 +439,7 @@ export function IslamSalarySheet({
         التأمينات وأسر الشهداء وضريبة كسب العمل ظاهرة للحسابات ولا تُخصم من الصافي المنصرف (عمود X = L − W). الشهر التشغيلي 26 يوماً. حافز الأجر اليومي الزائد قيمة وليس ساعات.
       </p>
       <OvertimeHelper />
-      {selected ? <SalaryPayslips row={recomputeNet(selected)} monthLabel={monthLabel} year={year} /> : null}
+      {showPayslip && selected ? <SalaryPayslips row={recomputeNet(selected)} monthLabel={monthLabel} year={year} /> : null}
     </div>
   );
 }
@@ -450,6 +452,7 @@ export function IslamCommissionSheet({
   onSelect,
   monthLabel,
   year,
+  showPayslip = true,
 }: {
   rows: CommissionStoredRow[];
   onPatch: (id: string, patch: Partial<CommissionStoredRow>) => void;
@@ -458,6 +461,7 @@ export function IslamCommissionSheet({
   onSelect: (id: string) => void;
   monthLabel: string;
   year: number;
+  showPayslip?: boolean;
 }) {
   const selected = rows.find((r) => r.id === selectedId) || rows[0];
   const totals = {
@@ -543,7 +547,7 @@ export function IslamCommissionSheet({
           </tbody>
         </table>
       </div>
-      {selected ? (
+      {showPayslip && selected ? (
         <CommissionPayslip row={recomputeCommission(selected)} monthLabel={monthLabel} year={year} />
       ) : null}
     </div>

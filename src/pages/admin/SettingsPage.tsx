@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -102,6 +102,11 @@ export default function SettingsPage() {
   const [dataWiped, setDataWiped] = useState(() => isSystemDataWiped());
   const [wiping, setWiping] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState(() => getCloudSyncStatus());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setCloudSyncStatus(getCloudSyncStatus()), 2000);
+    return () => window.clearInterval(timer);
+  }, []);
   const importFileRef = useRef<HTMLInputElement>(null);
   const accountingSchema = getAccountingSchemaVersion();
 
@@ -510,7 +515,8 @@ export default function SettingsPage() {
             <span className="text-sm">المزامنة السحابية:</span>
             {cloudSyncStatus.active ? (
               <Badge variant="outline" className="text-success border-success">
-                تلقائية — {cloudSyncStatus.backend === "supabase" ? "لحظية" : "مباشرة كل ثانية"} — {cloudSyncStatus.workspace}
+                لحظية على السيرفر{cloudSyncStatus.realtime ? " — متصل" : " — جاري الاتصال"} — {cloudSyncStatus.workspace}
+                {cloudSyncStatus.pending ? ` — ${cloudSyncStatus.pending} في الانتظار` : ""}
               </Badge>
             ) : (
               <Badge variant="outline" className="text-warning border-warning">غير متاحة — البيانات على هذا الجهاز فقط</Badge>

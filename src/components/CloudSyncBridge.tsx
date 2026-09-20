@@ -19,8 +19,13 @@ export function CloudSyncBridge({ children }: { children: ReactNode }) {
       if (isEditingField(document.activeElement)) return;
       window.dispatchEvent(new Event("erp-catalog-updated"));
     };
+    refresh();
+    const later = window.setTimeout(refresh, 300);
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => {
+      window.clearTimeout(later);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    };
   }, []);
 
   return <div className="contents">{children}</div>;

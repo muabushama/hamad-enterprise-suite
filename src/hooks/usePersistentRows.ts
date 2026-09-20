@@ -23,6 +23,7 @@ export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<Set
 
   useEffect(() => {
     const refresh = () => setRows(readRows(key, seed));
+    refresh();
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
   }, [key, seed]);
