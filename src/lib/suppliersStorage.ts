@@ -81,7 +81,7 @@ export function loadSuppliers(fallback: Supplier[] = DEFAULT_SUPPLIERS): Supplie
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as Supplier[];
     if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : fallback;
-    if (parsed.length === 0) return isSeedDataDisabled() ? [] : fallback;
+    if (parsed.length === 0) return [];
     return normalizeSuppliers(parsed);
   } catch {
     return isSeedDataDisabled() ? [] : fallback;

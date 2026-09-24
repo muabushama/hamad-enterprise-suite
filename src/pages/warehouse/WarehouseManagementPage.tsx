@@ -33,7 +33,7 @@ import {
   bayKindLabel,
 } from "@/lib/warehouses";
 import { loadActivityBranches, assignWarehouseBranch, ensureBranchWarehouseSync, saveActivityBranches, branchLabel } from "@/lib/activityBranchesStorage";
-import { recomputeWarehouseOccupancy } from "@/lib/warehouseOccupancy";
+import { recomputeWarehouseOccupancy, warehouseEffectiveCapacity } from "@/lib/warehouseOccupancy";
 import {
   loadInventory,
   saveInventory,
@@ -55,6 +55,16 @@ export default function WarehouseManagementPage() {
 
   useEffect(() => {
     setInventoryRows(loadInventory(DEFAULT_INVENTORY));
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => {
+      skipWarehousePersist.current = true;
+      setWarehouses(loadWarehouses());
+      setInventoryRows(loadInventory(DEFAULT_INVENTORY));
+    };
+    window.addEventListener("erp-warehouses-updated", refresh);
+    return () => window.removeEventListener("erp-warehouses-updated", refresh);
   }, []);
 
   useEffect(() => {
@@ -151,7 +161,7 @@ export default function WarehouseManagementPage() {
     setter(next);
   };
 
-  const totalCapacity = warehouses.reduce((s, w) => s + w.capacity, 0);
+  const totalCapacity = warehouses.reduce((s, w) => s + warehouseEffectiveCapacity(w), 0);
   const totalUsed = warehouses.reduce((s, w) => s + w.used, 0);
   const totalRooms = warehouses.reduce((s, w) => s + w.rooms.length, 0);
   const totalBays = warehouses.reduce((s, w) => s + w.rooms.reduce((s2, r) => s2 + r.bays.length, 0), 0);
@@ -596,8 +606,8 @@ export default function WarehouseManagementPage() {
                 </div>
                 <div className="flex flex-col gap-2 sm:items-end" onClick={(e) => e.stopPropagation()}>
                   <div className="w-full sm:w-40">
-                    <div className="text-xs text-muted-foreground mb-1">الإشغال: {wh.used} / {wh.capacity}</div>
-                    <Progress value={wh.capacity > 0 ? (wh.used / wh.capacity) * 100 : 0} className="h-2.5" />
+                    <div className="text-xs text-muted-foreground mb-1">الإشغال: {wh.used} / {warehouseEffectiveCapacity(wh)}</div>
+                    <Progress value={warehouseEffectiveCapacity(wh) > 0 ? (wh.used / warehouseEffectiveCapacity(wh)) * 100 : 0} className="h-2.5" />
                   </div>
                   <div className="flex gap-1 justify-end">
                     <Button variant="outline" size="icon" className="h-9 w-9" onClick={() => setViewWh(wh)}><Eye className="h-4 w-4" /></Button>

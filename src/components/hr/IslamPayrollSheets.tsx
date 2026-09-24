@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { fmtMoney, n } from "@/lib/islamPayrollEngine";
 import {
-  recomputeNet,
   type PayrollStoredRow,
 } from "@/lib/payrollStorage";
 import { recomputeAnnual, recomputeCommission, type AnnualBonusPool, type AnnualIncentiveRow, type CommissionStoredRow } from "@/lib/payrollIslamStorage";
@@ -14,11 +13,14 @@ import {
   salaryColumnLabel,
   SALARY_COLUMN_HINTS,
 } from "@/lib/payrollColumnLabels";
-import { CommissionPayslip, SalaryPayslips } from "@/components/hr/IslamPayslips";
+import { CommissionPayslip } from "@/components/hr/IslamPayslips";
 import { OvertimeHelper } from "@/components/hr/OvertimeHelper";
+import { PayrollSpreadsheet } from "@/components/hr/PayrollSpreadsheet";
+import { visiblePayrollSheetColumns, isPayrollComputedKey, payrollPatchFromCell } from "@/lib/payrollSheetLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useAuth } from "@/hooks/useAuth";
 
 function isNumericDraft(s: string) {
   return s === "" || /^-?[\d٠-٩۰-۹]*[.,٫]?\d*$/.test(s.trim());
@@ -156,22 +158,27 @@ function Td({ children, computed, orange }: { children: ReactNode; computed?: bo
 export function IslamSalarySheet({
   rows,
   onPatch,
+  onReplaceRows,
   canEdit,
   selectedId,
   onSelect,
   monthLabel,
   year,
+  useGrid,
 }: {
   rows: PayrollStoredRow[];
   onPatch: (id: string, patch: Partial<PayrollStoredRow>) => void;
+  onReplaceRows?: (rows: PayrollStoredRow[]) => void;
   canEdit: boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
   monthLabel: string;
   year: number;
+  useGrid?: boolean;
 }) {
-  const selected = rows.find((r) => r.id === selectedId) || rows[0];
+  const { isEmployeePortal } = useAuth();
   const [labels, setLabels] = useState(loadSalaryColumnLabels);
+  const customCols = useMemo(() => visiblePayrollSheetColumns().filter((c) => c.custom), []);
   const onLabel = (key: string, value: string) => setLabels(saveSalaryColumnLabel(key, value));
   const totals = useMemo(() => {
     const keys: Array<keyof PayrollStoredRow> = [
@@ -214,14 +221,31 @@ export function IslamSalarySheet({
 
   const patch = (row: PayrollStoredRow, field: keyof PayrollStoredRow, value: string) => {
     if (!canEdit) return;
-    const next: Partial<PayrollStoredRow> = { [field]: value };
-    if (field === "allowance1") {
-      next.allowance2 = "0";
-      next.allowance3 = "0";
-      next.allowance4 = "0";
-    }
-    onPatch(row.id, next);
+    const next = payrollPatchFromCell(row, {
+      key: String(field),
+      label: String(field),
+      computed: isPayrollComputedKey(String(field)),
+    }, value);
+    if (next) onPatch(row.id, next);
   };
+
+  if (useGrid) {
+    return (
+      <div className="space-y-4">
+        <PayrollSpreadsheet
+          rows={rows}
+          onPatch={onPatch}
+          onReplaceRows={onReplaceRows}
+          canEdit={canEdit}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          monthLabel={monthLabel}
+          year={year}
+        />
+        {!isEmployeePortal ? <OvertimeHelper /> : null}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -261,6 +285,9 @@ export function IslamSalarySheet({
               <HeaderCell colKey="monthlyIncomeTax" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
               <HeaderCell colKey="paidTax" canEdit={canEdit} labels={labels} onLabel={onLabel} />
               <HeaderCell colKey="taxDifference" computed canEdit={canEdit} labels={labels} onLabel={onLabel} />
+              {customCols.map((col) => (
+                <Th key={col.key}>{col.label}</Th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -306,10 +333,10 @@ export function IslamSalarySheet({
                   <Cell value={row.overtimePay ?? ""} onChange={(v) => patch(row, "overtimePay", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.totalExtra || "0"} />
+                  <Cell value={row.totalExtra || "0"} onChange={(v) => patch(row, "totalExtra", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.totalSalaryAllowances || "0"} />
+                  <Cell value={row.totalSalaryAllowances || "0"} onChange={(v) => patch(row, "totalSalaryAllowances", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
                   <Cell value={row.workRelated ?? ""} onChange={(v) => patch(row, "workRelated", v)} readOnly={!canEdit} />
@@ -324,7 +351,7 @@ export function IslamSalarySheet({
                   <Cell value={row.companyInsurance ?? ""} onChange={(v) => patch(row, "companyInsurance", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.martyrsWage || "0"} />
+                  <Cell value={row.martyrsWage || "0"} onChange={(v) => patch(row, "martyrsWage", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
                   <Cell value={row.penaltyDays ?? ""} onChange={(v) => patch(row, "penaltyDays", v)} readOnly={!canEdit} />
@@ -333,7 +360,7 @@ export function IslamSalarySheet({
                   <Cell value={row.absenceDelayDays ?? ""} onChange={(v) => patch(row, "absenceDelayDays", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.totalPenaltyAbsence || "0"} />
+                  <Cell value={row.totalPenaltyAbsence || "0"} onChange={(v) => patch(row, "totalPenaltyAbsence", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
                   <Cell value={row.branchPenalty1 ?? ""} onChange={(v) => patch(row, "branchPenalty1", v)} readOnly={!canEdit} />
@@ -342,13 +369,13 @@ export function IslamSalarySheet({
                   <Cell value={row.branchPenalty2 ?? ""} onChange={(v) => patch(row, "branchPenalty2", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.totalDeductedPlusExtra || "0"} />
+                  <Cell value={row.totalDeductedPlusExtra || "0"} onChange={(v) => patch(row, "totalDeductedPlusExtra", v)} readOnly={!canEdit} />
                 </Td>
                 <Td orange>
-                  <Cell readOnly value={row.net} />
+                  <Cell value={row.net} onChange={(v) => patch(row, "net", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.monthlyPersonalExemption || "0"} />
+                  <Cell value={row.monthlyPersonalExemption || "0"} onChange={(v) => patch(row, "monthlyPersonalExemption", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
                   {n(row.insuredSalary) <= 0 ? (
@@ -363,23 +390,36 @@ export function IslamSalarySheet({
                   )}
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.monthlyTaxableBase || "0"} />
+                  <Cell value={row.monthlyTaxableBase || "0"} onChange={(v) => patch(row, "monthlyTaxableBase", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.annualTaxableBase || "0"} />
+                  <Cell value={row.annualTaxableBase || "0"} onChange={(v) => patch(row, "annualTaxableBase", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.annualTax || "0"} />
+                  <Cell value={row.annualTax || "0"} onChange={(v) => patch(row, "annualTax", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.monthlyIncomeTax || "0"} />
+                  <Cell value={row.monthlyIncomeTax || "0"} onChange={(v) => patch(row, "monthlyIncomeTax", v)} readOnly={!canEdit} />
                 </Td>
                 <Td>
                   <Cell value={row.paidTax ?? "0"} onChange={(v) => patch(row, "paidTax", v)} readOnly={!canEdit} />
                 </Td>
                 <Td computed>
-                  <Cell readOnly value={row.taxDifference || "0"} />
+                  <Cell value={row.taxDifference || "0"} onChange={(v) => patch(row, "taxDifference", v)} readOnly={!canEdit} />
                 </Td>
+                {customCols.map((col) => (
+                  <Td key={col.key}>
+                    <Cell
+                      text
+                      value={row.extra?.[col.key] || ""}
+                      onChange={(v) => {
+                        const next = payrollPatchFromCell(row, col, v);
+                        if (next) onPatch(row.id, next);
+                      }}
+                      readOnly={!canEdit}
+                    />
+                  </Td>
+                ))}
               </tr>
             ))}
             <tr className="bg-slate-50 font-bold">
@@ -429,6 +469,11 @@ export function IslamSalarySheet({
                   <Cell readOnly value={totals[k]} />
                 </Td>
               ))}
+              {customCols.map((col) => (
+                <Td key={col.key}>
+                  <span />
+                </Td>
+              ))}
             </tr>
           </tbody>
         </table>
@@ -436,8 +481,7 @@ export function IslamSalarySheet({
       <p className="text-[11px] text-muted-foreground">
         التأمينات وأسر الشهداء وضريبة كسب العمل ظاهرة للحسابات ولا تُخصم من الصافي المنصرف (عمود X = L − W). الشهر التشغيلي 26 يوماً. حافز الأجر اليومي الزائد قيمة وليس ساعات.
       </p>
-      <OvertimeHelper />
-      {selected ? <SalaryPayslips row={recomputeNet(selected)} monthLabel={monthLabel} year={year} /> : null}
+      {!isEmployeePortal ? <OvertimeHelper /> : null}
     </div>
   );
 }

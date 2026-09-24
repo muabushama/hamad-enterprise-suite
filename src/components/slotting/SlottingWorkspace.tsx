@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Box, Eye, EyeOff, Hand, Maximize2, Minimize2, Package, Ruler, Search, Sparkles, Warehouse,
@@ -42,6 +42,7 @@ import { answerSlottingChat } from "@/lib/slotting/chatEngine";
 import { polishAnswer } from "@/lib/ai/provider";
 import { exportSlottingExcel, farFastItems, slottingAlerts } from "@/lib/slotting/reports";
 import { receiveStock } from "@/lib/stockMovementsStorage";
+import { recomputeWarehouseOccupancy } from "@/lib/warehouseOccupancy";
 import type { ScoreItem } from "@/lib/slotting/scoring";
 import {
   SLOTTING_TRIAL_SIZES,
@@ -105,6 +106,11 @@ export function SlottingWorkspace({ onRequestManual }: { onRequestManual?: () =>
     [warehouseId, layoutTick]
   );
   const [locations, setLocations] = useState<ProductLocation[]>(() => loadProductLocations());
+  useEffect(() => {
+    const reload = () => setLocations(loadProductLocations());
+    window.addEventListener("erp-product-locations-updated", reload);
+    return () => window.removeEventListener("erp-product-locations-updated", reload);
+  }, []);
   const [plan, setPlan] = useState<SlottingPlan | null>(null);
   const [before, setBefore] = useState<ProductLocation[] | null>(null);
   const [mode, setMode] = useState<SlottingMode>("balanced");
@@ -225,6 +231,7 @@ export function SlottingWorkspace({ onRequestManual }: { onRequestManual?: () =>
         updatedAt: now,
       };
     });
+    const warehouse = loadWarehouses().find((w) => w.id === layout.warehouseId || w.name === layout.name);
     for (const loc of nextLoc) {
       const found = findBin(layout, loc.binId);
       receiveStock({
@@ -234,7 +241,8 @@ export function SlottingWorkspace({ onRequestManual }: { onRequestManual?: () =>
         refType: "opening",
         refId: `SLOT-${plan.id}`,
         note: `تسكين ${found?.bin.code || loc.binId}`,
-        warehouseName: layout.name,
+        warehouseId: warehouse?.code || warehouse?.id || layout.warehouseId,
+        warehouseName: warehouse?.name || layout.name,
         shelfName: found?.bin.code,
         columnName: found?.rack.code,
         roomName: found?.rack.zoneId,
@@ -253,6 +261,8 @@ export function SlottingWorkspace({ onRequestManual }: { onRequestManual?: () =>
     const merged = [...nextLoc, ...locations.filter((l) => !nextLoc.some((n) => n.productId === l.productId))];
     saveProductLocations(merged);
     setLocations(merged);
+    window.dispatchEvent(new Event("erp-product-locations-updated"));
+    recomputeWarehouseOccupancy();
     const approved = { ...plan, status, placements };
     saveSlottingPlans([approved, ...loadSlottingPlans().filter((p) => p.id !== plan.id)]);
     setPlan(approved);

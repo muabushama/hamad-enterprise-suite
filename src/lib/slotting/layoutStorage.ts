@@ -197,6 +197,73 @@ export function saveProductLocations(rows: ProductLocation[]) {
   writeJson(LOC_KEY, rows);
 }
 
+export function findBinByLabels(
+  layout: WarehouseLayout,
+  labels: { shelfName?: string; columnName?: string; bayName?: string; roomName?: string }
+): Bin | null {
+  const shelf = String(labels.shelfName || "").trim();
+  const column = String(labels.columnName || "").trim();
+  const bay = String(labels.bayName || "").trim();
+  const room = String(labels.roomName || "").trim();
+  const bins = allBins(layout);
+  const byCode = bins.find((b) => b.code === shelf || b.id === shelf);
+  if (byCode) return byCode;
+  for (const rack of layout.racks) {
+    const rackHit =
+      (column && (rack.code === column || rack.id === column)) ||
+      (bay && (rack.code === bay || rack.id === bay));
+    const zoneHit = room && rack.zoneId === room;
+    if (!rackHit && !zoneHit) continue;
+    for (const level of rack.levels) {
+      const bin = (shelf ? level.bins.find((b) => b.code === shelf) : undefined) || level.bins[0];
+      if (bin) return bin;
+    }
+  }
+  return bins[0] || null;
+}
+
+/** يسجّل تسكين يدوي في مواقع الذكاء الاصطناعي حتى تظهر نسبة الإشغال ثلاثية الأبعاد */
+export function upsertProductLocationFromPlacement(input: {
+  productId: string;
+  sku: string;
+  name: string;
+  warehouseId?: string;
+  warehouseName?: string;
+  roomName?: string;
+  bayName?: string;
+  columnName?: string;
+  shelfName?: string;
+  qty: number;
+}): ProductLocation | null {
+  const layouts = loadLayouts();
+  const layout =
+    (input.warehouseId ? layouts.find((l) => l.warehouseId === input.warehouseId) : undefined) ||
+    layouts.find((l) => l.name === input.warehouseName) ||
+    layouts[0];
+  if (!layout) return null;
+  const bin = findBinByLabels(layout, input);
+  if (!bin) return null;
+  const now = new Date().toISOString();
+  const qty = Math.max(1, Number(input.qty) || 1);
+  const rows = loadProductLocations();
+  const idx = rows.findIndex((row) => row.productId === input.productId && row.binId === bin.id);
+  const next: ProductLocation = {
+    id: `PL-${input.productId}-${bin.id}`,
+    productId: input.productId,
+    sku: input.sku,
+    name: input.name,
+    layoutId: layout.id,
+    binId: bin.id,
+    qty: idx >= 0 ? rows[idx].qty + qty : qty,
+    reason: "تسكين يدوي",
+    updatedAt: now,
+  };
+  if (idx >= 0) rows[idx] = next;
+  else rows.unshift(next);
+  saveProductLocations(rows);
+  return next;
+}
+
 export function loadLocationHistory(): LocationHistory[] {
   return readJson<LocationHistory[]>(HIST_KEY, []);
 }

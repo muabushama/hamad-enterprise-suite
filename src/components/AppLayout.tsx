@@ -14,6 +14,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { VoiceQuickSearchButton } from "@/components/VoiceQuickSearchButton";
 import { CloudSyncBridge } from "@/components/CloudSyncBridge";
 import { AiFloatingChat } from "@/components/ai/AiFloatingChat";
+import { SiteFooter } from "@/components/SiteFooter";
 
 interface AppLayoutProps {
   children: React.ReactNode;
@@ -50,7 +51,9 @@ export function AppLayout({ children }: AppLayoutProps) {
       const rows = JSON.parse(raw) as { name?: string; qty?: number; minQty?: number; status?: string }[];
       if (!Array.isArray(rows)) return;
       const key = "erp_low_stock_notified_v1";
-      const notified = new Set<string>(JSON.parse(localStorage.getItem(key) || "[]"));
+      const stored = localStorage.getItem(key) || "[]";
+      const parsed = stored.length > 20_000 ? [] : (JSON.parse(stored) as string[]);
+      const notified = new Set<string>(Array.isArray(parsed) ? parsed.slice(-200) : []);
       let changed = false;
       for (const r of rows) {
         const qty = Number(r.qty) || 0;
@@ -160,7 +163,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   <div className="text-sm font-medium px-2 py-1">{displayEmail}</div>
                   <div className="text-xs text-muted-foreground px-2 pb-2">
                     {demoSession?.mode === "admin"
-                      ? "مدير (وضع تجريبي)"
+                      ? "مدير"
                       : demoSession?.mode === "hr"
                         ? `موارد بشرية: ${demoSession.hrStaffName ?? ""}`
                         : demoSession?.mode === "employee"
@@ -179,6 +182,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           <main className="flex-1 p-4 md:p-6 overflow-auto">
             <CloudSyncBridge>{children}</CloudSyncBridge>
           </main>
+          <SiteFooter />
           {isManager && <AiFloatingChat />}
         </div>
       </div>

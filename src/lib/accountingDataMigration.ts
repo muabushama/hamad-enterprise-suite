@@ -1,11 +1,11 @@
 import { loadAccounts, resetAccountsToSeed } from "@/lib/accountsStorage";
-import { resetAccountingGovernanceToDefaults, saveAccountingGovernance } from "@/lib/accountingGovernance";
+import { loadAccountingGovernance, resetAccountingGovernanceToDefaults, saveAccountingGovernance } from "@/lib/accountingGovernance";
 import { resetJournalEntriesToSeed } from "@/lib/journalEntries";
 import { syncOperationMapFromChart } from "@/lib/accountingOperations";
 import { isSystemDataWiped } from "@/lib/systemDataBackup";
 
 /** إصدار مخطط الحسابات الرقمي (قائمتان: مركز مالي + دخل، بدون افتتاحيات افتراضية) */
-export const ACCOUNTING_SCHEMA_VERSION = "numeric-v6";
+export const ACCOUNTING_SCHEMA_VERSION = "numeric-v7";
 
 const VERSION_KEY = "erp_accounting_schema_version";
 
@@ -25,6 +25,18 @@ export function runAccountingDataMigration(): void {
   if (isSystemDataWiped()) return;
   const stored = localStorage.getItem(VERSION_KEY);
   if (stored === ACCOUNTING_SCHEMA_VERSION) return;
+  if (stored === "numeric-v6") {
+    loadAccounts();
+    const current = loadAccountingGovernance();
+    const map = { ...current.operationMap };
+    if (!map.payrollLiability || map.payrollLiability === "322") map.payrollLiability = "3231";
+    saveAccountingGovernance({
+      ...current,
+      operationMap: syncOperationMapFromChart(map),
+    });
+    localStorage.setItem(VERSION_KEY, ACCOUNTING_SCHEMA_VERSION);
+    return;
+  }
   LEGACY_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
   loadAccounts();
   const defaults = resetAccountingGovernanceToDefaults();

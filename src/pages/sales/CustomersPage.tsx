@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -78,6 +78,8 @@ function formatOpeningBalance(value: string): string {
 export default function CustomersPage() {
   const navigate = useNavigate();
   const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
+  const customersHydrated = useRef(false);
+  const applyingCloudCustomers = useRef(false);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<Customer | null>(null);
   const [reviewItem, setReviewItem] = useState<Customer | null>(null);
@@ -96,6 +98,7 @@ export default function CustomersPage() {
 
   useEffect(() => {
     const refresh = () => {
+      applyingCloudCustomers.current = true;
       setCustomers(loadCustomers());
       setLedgerTick((t) => t + 1);
     };
@@ -108,6 +111,15 @@ export default function CustomersPage() {
   }, []);
 
   useEffect(() => {
+    if (!customersHydrated.current) {
+      customersHydrated.current = true;
+      return;
+    }
+    if (applyingCloudCustomers.current) {
+      applyingCloudCustomers.current = false;
+      return;
+    }
+    if (localStorage.getItem("erp_customers_v1") === JSON.stringify(customers)) return;
     saveCustomers(customers);
   }, [customers]);
 
@@ -707,15 +719,12 @@ export default function CustomersPage() {
           if (deleteItem) {
             // فواتير وقيود وشيكات تظل تشير للعميل بعد حذفه فتصبح أرصدتها معلّقة
             const blockers = customerDeleteBlockers(deleteItem.id, deleteItem.name);
-            if (blockers.length > 0) {
-              toast.error(
-                `لا يمكن حذف «${deleteItem.name}» — مرتبط بـ ${blockers.join("، ")}. استخدم الدمج بدلاً من الحذف.`
-              );
-              setDeleteItem(null);
-              return;
-            }
             setCustomers(customers.filter((item) => item.id !== deleteItem.id));
-            toast.success("تم الحذف بنجاح");
+            if (blockers.length > 0) {
+              toast.success(`تم حذف «${deleteItem.name}». فواتيره السابقة تبقى في السجل.`);
+            } else {
+              toast.success("تم الحذف بنجاح");
+            }
             setDeleteItem(null);
           }
         }}

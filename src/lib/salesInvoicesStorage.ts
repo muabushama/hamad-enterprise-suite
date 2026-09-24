@@ -3,7 +3,8 @@ import {
   saveSalesInvoices,
   type SalesInvoiceDoc,
 } from "@/lib/commercialStorage";
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { ERP_SYNC_TOMBSTONE_KEY, parseTombstoneMap } from "@/lib/cloudSyncMerge";
 
 const ROWS_KEY = "erp_sales_invoice_rows_v1";
 const PENDING_KEY = "erp_pending_sales_v1";
@@ -85,7 +86,7 @@ export type SalesInvoiceRow = {
   warehouse?: string;
 };
 
-const SEED_ROWS: SalesInvoiceRow[] = [
+export const SALES_INVOICE_SEED_ROWS: SalesInvoiceRow[] = [
   {
     id: "INV-001",
     customerId: "C-001",
@@ -121,24 +122,23 @@ const SEED_ROWS: SalesInvoiceRow[] = [
 export function loadSalesInvoiceRows(): SalesInvoiceRow[] {
   try {
     const raw = localStorage.getItem(ROWS_KEY);
-    if (!raw) {
-      if (isSeedDataDisabled()) return [];
-      localStorage.setItem(ROWS_KEY, JSON.stringify(SEED_ROWS));
-      return SEED_ROWS;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as SalesInvoiceRow[];
-    return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : SEED_ROWS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return isSeedDataDisabled() ? [] : SEED_ROWS;
+    return [];
   }
 }
 
 export function nextSalesInvoiceId(rows: SalesInvoiceRow[] = loadSalesInvoiceRows()): string {
   let max = 0;
-  for (const row of rows) {
-    const m = /^INV-(\d+)$/i.exec(row.id);
+  const consider = (id: string) => {
+    const m = /^INV-(\d+)$/i.exec(id);
     if (m) max = Math.max(max, parseInt(m[1], 10));
-  }
+  };
+  for (const row of rows) consider(row.id);
+  const dead = parseTombstoneMap(localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY))[ROWS_KEY] || {};
+  for (const id of Object.keys(dead)) consider(id);
   return `INV-${String(max + 1).padStart(3, "0")}`;
 }
 

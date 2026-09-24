@@ -10,11 +10,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { SearchableSelect, type SearchableOption } from "@/components/SearchableSelect";
 import { CategoryCascadeSelect } from "@/components/CategoryCascadeSelect";
+import { QtyInput } from "@/components/QtyInput";
 import { Eye, EyeOff, ImageIcon, Pencil, Plus, Search, X } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import type { InvoiceLine, InvoiceSuggestion } from "@/hooks/useInvoiceSuggestions";
 import type { LastCustomerSale } from "@/lib/lastCustomerPrice";
 import { loadBrands } from "@/lib/productMetaStorage";
+import { resolveSaleTypeValue, uniqueSaleTypeNames } from "@/lib/salesGroupsStorage";
 import {
   loadCatalog,
   DEFAULT_CATALOG,
@@ -190,6 +192,14 @@ export type InvoiceFormOverviewProps = {
   linesDiscountTotal: number;
   grandTotal: number;
 
+  paidAmount?: number;
+  onPaidAmountChange?: (v: number) => void;
+  paymentMethod?: string;
+  paymentMethodOptions?: { value: string; label: string }[];
+  onPaymentMethodChange?: (v: string) => void;
+  onFinish?: () => void;
+  finishLabel?: string;
+
   lines: InvoiceLine[];
   onRemoveLine: (id: string) => void;
   onPatchLine?: (id: string, patch: Partial<InvoiceLine>) => void;
@@ -283,6 +293,13 @@ export function InvoiceFormOverview({
   linesGross,
   linesDiscountTotal,
   grandTotal,
+  paidAmount,
+  onPaidAmountChange,
+  paymentMethod,
+  paymentMethodOptions,
+  onPaymentMethodChange,
+  onFinish,
+  finishLabel = "إنهاء الفاتورة",
   lines,
   onRemoveLine,
   onPatchLine,
@@ -475,12 +492,12 @@ export function InvoiceFormOverview({
       ) : (
         <>
           <FitField label="نوع البيع" className="min-w-0 w-full">
-            <Select value={saleType} onValueChange={onSaleTypeChange}>
+            <Select value={resolveSaleTypeValue(saleType, uniqueSaleTypeNames(saleTypeOptions))} onValueChange={onSaleTypeChange}>
               <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal">
                 <SelectValue placeholder="نوع البيع" />
               </SelectTrigger>
               <SelectContent>
-                {saleTypeOptions.map((t) => (
+                {uniqueSaleTypeNames(saleTypeOptions).map((t) => (
                   <SelectItem key={t} value={t}>
                     {t}
                   </SelectItem>
@@ -925,11 +942,10 @@ export function InvoiceFormOverview({
                   />
                 </FitField>
                 <FitField label="الكمية">
-                  <FitInput
-                    type="number"
-                    value={draft.qty ?? ""}
-                    onChange={(v) => onQtyChange(Math.max(1, Number(v) || 1))}
-                    minCh={5}
+                  <QtyInput
+                    value={Number(draft.qty) || 0}
+                    onChange={onQtyChange}
+                    className="h-10 min-h-10 w-[5.5rem] px-3 py-2 text-sm leading-normal"
                   />
                 </FitField>
                 <FitField label="الوحدة">
@@ -1160,16 +1176,10 @@ export function InvoiceFormOverview({
                       <td className="border-b px-2 py-1.5 text-center">{money(l.price)}</td>
                       <td className="border-b px-2 py-1.5 text-center">
                         {onPatchLine ? (
-                          <Input
-                            type="number"
-                            min={1}
-                            value={l.qty}
-                            onChange={(e) =>
-                              onPatchLine(l.id, {
-                                qty: Math.max(1, Number(e.target.value) || 1),
-                              })
-                            }
-                            className="mx-auto h-9 w-16 px-2 text-center text-sm leading-normal"
+                          <QtyInput
+                            value={Number(l.qty) || 0}
+                            onChange={(qty) => onPatchLine(l.id, { qty })}
+                            className="mx-auto h-9 w-20 px-2 text-center text-sm leading-normal"
                           />
                         ) : (
                           l.qty
@@ -1288,6 +1298,70 @@ export function InvoiceFormOverview({
           </div>
         </section>
       </div>
+
+      {!isPurchase && onPaidAmountChange ? (
+        <div className="mt-3 space-y-3 rounded-xl border-2 border-primary/40 bg-white p-4">
+          <div>
+            <p className="text-base font-bold">إنهاء الفاتورة</p>
+            <p className="text-xs text-muted-foreground">
+              اكتب ما تم دفعه. الباقي يتسجل آجل على العميل، ثم اضغط إنهاء لتسجيل الفاتورة.
+            </p>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <FitField label="المطلوب" className="w-full">
+              <FitInput value={money(netInvoice)} readOnly fill />
+            </FitField>
+            <FitField label="ما تم دفعه" className="w-full">
+              <FitInput
+                type="number"
+                value={paidAmount || ""}
+                onChange={(v) => onPaidAmountChange(Math.max(0, Number(v) || 0))}
+                placeholder="0"
+                fill
+              />
+            </FitField>
+            <FitField label="ما لم يُدفع (آجل)" className="w-full">
+              <FitInput
+                value={money(Math.max(0, netInvoice - Math.max(0, Number(paidAmount) || 0)))}
+                readOnly
+                fill
+              />
+            </FitField>
+          </div>
+          {onPaymentMethodChange && paymentMethodOptions?.length ? (
+            <FitField label="طريقة الدفع" className="w-full sm:max-w-xs">
+              <Select value={paymentMethod} onValueChange={onPaymentMethodChange}>
+                <SelectTrigger className="h-10 w-full">
+                  <SelectValue placeholder="طريقة الدفع" />
+                </SelectTrigger>
+                <SelectContent>
+                  {paymentMethodOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FitField>
+          ) : null}
+          <p className="text-sm font-medium">
+            {(() => {
+              const paid = Math.max(0, Number(paidAmount) || 0);
+              if (paid <= 0) return `لم يُدفع شيء — الآجل ${money(netInvoice)} ج.م`;
+              if (paid + 0.001 >= netInvoice) {
+                const extra = paid - netInvoice;
+                return extra > 0 ? `تم الدفع بالكامل · فائض ${money(extra)} ج.م` : "تم الدفع بالكامل";
+              }
+              return `دُفع ${money(paid)} · المتبقي ${money(netInvoice - paid)} ج.م`;
+            })()}
+          </p>
+          {onFinish ? (
+            <Button type="button" className="w-full sm:w-auto" onClick={onFinish}>
+              {finishLabel}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* شريط سفلي بنمط POS */}
       <div

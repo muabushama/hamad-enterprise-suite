@@ -1,10 +1,11 @@
-import { fmtMoney } from "@/lib/islamPayrollEngine";
-import type { PayrollStoredRow } from "@/lib/payrollStorage";
-import { islamFromPayrollRow } from "@/lib/payrollStorage";
-import type { CommissionStoredRow } from "@/lib/payrollIslamStorage";
-import { n } from "@/lib/islamPayrollEngine";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Printer, Download } from "lucide-react";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { fmtMoney, n, parsePeriodKey } from "@/lib/islamPayrollEngine";
+import { currentPeriodKey, islamFromPayrollRow, type PayrollStoredRow } from "@/lib/payrollStorage";
+import type { CommissionStoredRow } from "@/lib/payrollIslamStorage";
+import { payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 
 export function printPayrollHtml(title: string, inner: string) {
   const pw = window.open("", "_blank");
@@ -161,6 +162,37 @@ export function SalaryPayslips({
       </div>
     </div>
   );
+}
+
+const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+
+/** جدولا البون لحساب موظف معيّن ببياناته */
+export function EmployeeSalaryPayslips({
+  employeeId,
+  periodKey,
+}: {
+  employeeId: string;
+  periodKey?: string;
+}) {
+  const key = periodKey || currentPeriodKey();
+  const parsed = parsePeriodKey(key);
+  const monthLabel = AR_MONTHS[parsed.monthIndex0] || "";
+  const [row, setRow] = useState<PayrollStoredRow | undefined>(() => payslipRowForEmployee(employeeId, key));
+
+  useEffect(() => {
+    const refresh = () => setRow(payslipRowForEmployee(employeeId, key));
+    refresh();
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+  }, [employeeId, key]);
+
+  if (!employeeId || !row) {
+    return (
+      <p className="text-sm text-muted-foreground">لا يوجد بون مرتبات لهذا الموظف في {monthLabel} {parsed.year}.</p>
+    );
+  }
+
+  return <SalaryPayslips row={row} monthLabel={monthLabel} year={parsed.year} />;
 }
 
 export function CommissionPayslip({

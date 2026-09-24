@@ -612,15 +612,12 @@ export default function SuppliersPage() {
           if (deleteItem) {
             // فواتير الشراء والقيود والشحنات تظل تشير للمورد بعد حذفه
             const blockers = supplierDeleteBlockers(deleteItem.id, deleteItem.name);
-            if (blockers.length > 0) {
-              toast.error(
-                `لا يمكن حذف «${deleteItem.name}» — مرتبط بـ ${blockers.join("، ")}. استخدم الدمج بدلاً من الحذف.`
-              );
-              setDeleteItem(null);
-              return;
-            }
             setSuppliers(suppliers.filter((item) => item.id !== deleteItem.id));
-            toast.success("تم الحذف بنجاح");
+            if (blockers.length > 0) {
+              toast.success(`تم حذف «${deleteItem.name}». فواتيره السابقة تبقى في السجل.`);
+            } else {
+              toast.success("تم الحذف بنجاح");
+            }
             setDeleteItem(null);
           }
         }}

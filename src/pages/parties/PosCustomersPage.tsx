@@ -17,6 +17,8 @@ import {
 import { loadPosInvoiceRows, POS_WALK_IN_ID, ensurePosWalkInCustomer } from "@/lib/posInvoicesStorage";
 import { getJournalEntries } from "@/lib/journalEntries";
 import { StatusBadge } from "@/components/StatusBadge";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { Eye, Pencil, Trash2 } from "lucide-react";
 
 export default function PosCustomersPage() {
   const navigate = useNavigate();
@@ -25,7 +27,10 @@ export default function PosCustomersPage() {
     return loadCustomers();
   });
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", phone: "" });
+  const [editing, setEditing] = useState<Customer | null>(null);
+  const [viewing, setViewing] = useState<Customer | null>(null);
+  const [deleteItem, setDeleteItem] = useState<Customer | null>(null);
+  const [form, setForm] = useState({ name: "", phone: "", email: "" });
 
   useEffect(() => {
     saveCustomers(customers);
@@ -61,6 +66,19 @@ export default function PosCustomersPage() {
       toast.error("أدخل الاسم والهاتف");
       return;
     }
+    if (editing) {
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === editing.id
+            ? { ...c, name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim() }
+            : c,
+        ),
+      );
+      setOpen(false);
+      setEditing(null);
+      toast.success("تم تعديل العميل");
+      return;
+    }
     const reservedIds = getJournalEntries()
       .filter((e) => e.partyType === "customer" && e.partyId)
       .map((e) => e.partyId as string);
@@ -70,6 +88,7 @@ export default function PosCustomersPage() {
       type: "B2C",
       category: "قطاعي",
       phone: form.phone.trim(),
+      email: form.email.trim(),
       balance: "0",
       openingBalance: "0",
       status: "active",
@@ -78,8 +97,20 @@ export default function PosCustomersPage() {
     };
     setCustomers([row, ...customers]);
     setOpen(false);
-    setForm({ name: "", phone: "" });
+    setForm({ name: "", phone: "", email: "" });
     toast.success("تمت إضافة عميل نقطة البيع");
+  };
+
+  const openCreate = () => {
+    setEditing(null);
+    setForm({ name: "", phone: "", email: "" });
+    setOpen(true);
+  };
+
+  const openEdit = (row: Customer) => {
+    setEditing(row);
+    setForm({ name: row.name, phone: row.phone || "", email: row.email || "" });
+    setOpen(true);
   };
 
   const columns = [
@@ -91,6 +122,28 @@ export default function PosCustomersPage() {
     { key: "salesTotal", label: "إجمالي المبيعات" },
     { key: "lastInvoice", label: "آخر فاتورة" },
     { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
+    {
+      key: "actions",
+      label: "إجراءات",
+      render: (_: unknown, row: Customer & { kind?: string }) => (
+        <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button variant="ghost" size="icon" className="h-8 w-8" title="عرض" onClick={() => setViewing(row)}>
+            <Eye className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8" title="كشف الحساب" onClick={() => navigate(`/parties/customers/${row.id}/ledger`)}>
+            كشف
+          </Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8" title="تعديل" onClick={() => openEdit(row)}>
+            <Pencil className="h-4 w-4" />
+          </Button>
+          {row.id !== POS_WALK_IN_ID ? (
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" title="حذف" onClick={() => setDeleteItem(row)}>
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          ) : null}
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -99,25 +152,52 @@ export default function PosCustomersPage() {
         title="عملاء نقاط البيع"
         subtitle="عملاء الكاشير والفواتير المسجّلة من نقطة البيع — يمكن إضافتهم سريعاً أثناء البيع"
         actionLabel="عميل POS سريع"
-        onAction={() => setOpen(true)}
+        onAction={openCreate}
         onPrint={() => printTable({ title: "عملاء نقاط البيع", columns, data: rows })}
       />
       <Button variant="outline" size="sm" className="-mt-2" onClick={() => navigate("/sales/pos")}>
         فتح نقطة البيع
       </Button>
-      <DataTable columns={columns} data={rows} />
+      <DataTable columns={columns} data={rows} onRowClick={(row) => setViewing(row)} />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>عميل نقطة بيع سريع</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editing ? "تعديل عميل نقطة البيع" : "عميل نقطة بيع سريع"}</DialogTitle></DialogHeader>
           <div className="space-y-3 py-2">
             <div><Label>الاسم</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div><Label>الهاتف</Label><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
+            <div><Label>البريد</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
           </div>
           <DialogFooter>
-            <Button onClick={handleSave}>إضافة</Button>
+            <Button onClick={handleSave}>{editing ? "حفظ التعديل" : "إضافة"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <Dialog open={!!viewing} onOpenChange={(v) => { if (!v) setViewing(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>بيانات العميل</DialogTitle></DialogHeader>
+          {viewing ? (
+            <div className="space-y-2 text-sm">
+              <p><span className="text-muted-foreground">الاسم: </span>{viewing.name}</p>
+              <p><span className="text-muted-foreground">الهاتف: </span>{viewing.phone || "—"}</p>
+              <p><span className="text-muted-foreground">البريد: </span>{viewing.email || "—"}</p>
+              <p><span className="text-muted-foreground">الكود: </span>{viewing.id}</p>
+              <Button type="button" onClick={() => navigate(`/parties/customers/${viewing.id}/ledger`)}>كشف الحساب</Button>
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+      <DeleteConfirmDialog
+        open={!!deleteItem}
+        onOpenChange={(v) => { if (!v) setDeleteItem(null); }}
+        title="حذف عميل نقطة البيع"
+        description={deleteItem ? `حذف «${deleteItem.name}» من قائمة العملاء؟` : ""}
+        onConfirm={() => {
+          if (!deleteItem) return;
+          setCustomers((prev) => prev.filter((c) => c.id !== deleteItem.id));
+          setDeleteItem(null);
+          toast.success("تم حذف العميل");
+        }}
+      />
     </div>
   );
 }

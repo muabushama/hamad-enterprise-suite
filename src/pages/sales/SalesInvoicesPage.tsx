@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -40,6 +40,7 @@ import { useInvoiceSuggestions, type InvoiceSuggestion } from "@/hooks/useInvoic
 import { convertPriceBetweenUnits, priceForUnit } from "@/lib/unitPricing";
 import {
   createSalesInvoiceJournal,
+  cogsFromInvoiceItems,
   upsertCustomerReceiptJournal,
   repostSalesInvoiceJournal,
   voidInvoiceWithRelatedPayments,
@@ -64,6 +65,7 @@ import {
   type SalesInvoiceRow,
 } from "@/lib/salesInvoicesStorage";
 import { loadPosInvoiceRows, savePosInvoiceRows, upsertPosInvoiceDoc, POS_PAYMENT_LABELS, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
 import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
 import {
@@ -209,6 +211,8 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   const [invoices, setInvoices] = useState<SalesInvoiceRow[]>(() =>
     isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows()
   );
+  const invoicesHydrated = useRef(false);
+  const applyingCloudInvoices = useRef(false);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<SalesInvoiceRow | null>(null);
   const [form, setForm] = useState({ ...emptyForm, salesperson: currentUserName });
@@ -357,6 +361,28 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   }, [customers, form.customerId, form.date]);
 
   useEffect(() => {
+    const refresh = () => {
+      applyingCloudInvoices.current = true;
+      setInvoices(isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows());
+    };
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+  }, [isPos]);
+
+  useEffect(() => {
+    if (!invoicesHydrated.current) {
+      invoicesHydrated.current = true;
+      return;
+    }
+    if (applyingCloudInvoices.current) {
+      applyingCloudInvoices.current = false;
+      return;
+    }
+    const serialized = JSON.stringify(invoices);
+    const current = isPos
+      ? localStorage.getItem("erp_pos_invoice_rows_v1")
+      : localStorage.getItem("erp_sales_invoice_rows_v1");
+    if (current === serialized) return;
     if (isPos) savePosInvoiceRows(invoices);
     else saveSalesInvoiceRows(invoices);
   }, [invoices, isPos]);
@@ -672,7 +698,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       overpayAmount: overpay,
       creditAmount: credit,
       discountPct: appliedPct,
-      paymentMethod: isPos ? paymentMethod : undefined,
+      paymentMethod,
       branch: form.branch || undefined,
       warehouse: form.warehouse || undefined,
     };
@@ -823,6 +849,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           discount,
           tax,
           statement: form.statement || `فاتورة بيع ${newInv.id}`,
+          cogs: cogsFromInvoiceItems(invoiceItems),
         });
         postPaymentAndWallet(newInv.id, 0);
         try {
@@ -1289,40 +1316,18 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           onStatementChange={(v) => setForm({ ...form, statement: v })}
           hideWarehouse
           onPatchLine={patchLineWithHold}
+          paidAmount={paidAmount}
+          onPaidAmountChange={setPaidAmount}
+          onFinish={handleSave}
+          finishLabel={editItem ? "إنهاء وحفظ التعديل" : "إنهاء الفاتورة وتسجيلها"}
+          paymentMethod={paymentMethod}
+          paymentMethodOptions={[
+            { value: "cash", label: "نقدي" },
+            { value: "card", label: "بطاقة" },
+            { value: "bank", label: "تحويل بنكي" },
+          ]}
+          onPaymentMethodChange={(v) => setPaymentMethod(v as PosPaymentMethod)}
         />
-        {isPos && (
-          <div className="grid gap-3 rounded-xl border p-4 sm:grid-cols-3">
-            <div>
-              <Label>طريقة الدفع</Label>
-              <Select value={paymentMethod} onValueChange={(v) => setPaymentMethod(v as PosPaymentMethod)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="cash">نقدي</SelectItem>
-                  <SelectItem value="card">بطاقة</SelectItem>
-                  <SelectItem value="bank">تحويل بنكي</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>المبلغ المستلم / المحصّل</Label>
-              <Input
-                type="number"
-                min={0}
-                value={paidAmount || ""}
-                onChange={(e) => setPaidAmount(Math.max(0, Number(e.target.value) || 0))}
-                placeholder={String(Math.round(liveTotals.total) || 0)}
-              />
-            </div>
-            <div className="flex items-end text-sm text-muted-foreground">
-              المطلوب {liveTotals.total.toLocaleString("ar-EG")} ج.م
-              {paidAmount > liveTotals.total
-                ? ` · فائض ${(paidAmount - liveTotals.total).toLocaleString("ar-EG")}`
-                : paidAmount < liveTotals.total
-                  ? ` · آجل ${Math.max(0, liveTotals.total - paidAmount).toLocaleString("ar-EG")}`
-                  : " · مسددة بالكامل"}
-            </div>
-          </div>
-        )}
         <Dialog open={quickCustomerOpen} onOpenChange={setQuickCustomerOpen}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>

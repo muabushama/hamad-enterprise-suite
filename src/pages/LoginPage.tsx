@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type CSSProperties, type MouseEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -10,6 +10,10 @@ import { LogIn, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { APP_LOGO_SRC } from "@/lib/branding";
 import { clearRememberedLogin, loadRememberedLogin, saveRememberedLogin } from "@/lib/loginRemember";
+import { SiteFooter } from "@/components/SiteFooter";
+import { LoginBike, LOGIN_BIKE_DURATION_MS } from "@/components/LoginBike";
+import "./loginPage.css";
+
 export default function LoginPage() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
@@ -18,96 +22,145 @@ export default function LoginPage() {
   const [password, setPassword] = useState(remembered?.password || "");
   const [rememberMe, setRememberMe] = useState(!!remembered);
   const [loading, setLoading] = useState(false);
+  const [riding, setRiding] = useState(false);
+  const [spot, setSpot] = useState({ x: 50, y: 22 });
+
+  const moveSpot = (e: MouseEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    setSpot({
+      x: ((e.clientX - box.left) / box.width) * 100,
+      y: ((e.clientY - box.top) / box.height) * 100,
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     if (!email || !password) {
       toast.error("أدخل البريد الإلكتروني وكلمة المرور");
       return;
     }
     setLoading(true);
+    const skipBike =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!skipBike) {
+      setRiding(true);
+      await new Promise((resolve) => window.setTimeout(resolve, LOGIN_BIKE_DURATION_MS));
+    }
     const { error } = await signIn(email, password);
-    setLoading(false);
     if (error) {
+      setRiding(false);
+      setLoading(false);
       toast.error(
         error instanceof Error ? error.message : "بيانات تسجيل الدخول غير صحيحة"
       );
-    } else {
-      if (rememberMe) saveRememberedLogin(email, password);
-      else clearRememberedLogin();
-      toast.success("تم تسجيل الدخول بنجاح");
-      navigate("/");
+      return;
     }
+    if (rememberMe) saveRememberedLogin(email, password);
+    else clearRememberedLogin();
+    toast.success("تم تسجيل الدخول بنجاح");
+    navigate("/");
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background p-4" dir="rtl">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center space-y-2">
-          <img
-            src={APP_LOGO_SRC}
-            alt="شعار النظام"
-            className="mx-auto h-24 w-24 object-contain mb-2"
-          />
-          <CardTitle className="text-2xl">أبناء محمد التمنه</CardTitle>
-          <CardDescription>نظام الإدارة المتكامل - تسجيل الدخول</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <Label htmlFor="email">البريد الإلكتروني</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="example@company.com"
-                className="mt-1"
-                dir="ltr"
-              />
-            </div>
-            <div>
-              <Label htmlFor="password">كلمة المرور</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="mt-1"
-                dir="ltr"
-              />
-            </div>
-            <label className="flex cursor-pointer items-center gap-2">
-              <Checkbox
-                checked={rememberMe}
-                onCheckedChange={(v) => setRememberMe(v === true)}
-                id="remember-me"
-              />
-              <span className="text-sm font-extrabold text-zinc-950">تذكرني على هذا الجهاز</span>
-            </label>
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <LogIn className="h-4 w-4 ml-2" />}
-              تسجيل الدخول
-            </Button>
-            <p className="text-xs text-muted-foreground text-center pt-2 leading-relaxed">
-              <span className="block">
-                يدخل <strong>المدير العام</strong> بالبريد وكلمة المرور المعتمدين له في النظام (Supabase
-                أو بيانات المزوّد).
-              </span>
-              <span className="block mt-2">
-                <strong>حسابات الموظفين:</strong> يحددها المدير من{" "}
-                <strong>الإدارة والنظام ← حسابات وصلاحيات الموظفين</strong> (أو من بطاقة الموظف)، ثم
-                يستخدم الموظف نفس البريد وكلمة المرور هنا.
-              </span>
-              <span className="block mt-2">
-                <strong>الموظفون الإداريون والصلاحيات:</strong> ينشئهم المدير من نفس الصفحة مع تحديد
-                الوحدات المسموحة (مبيعات، مخزن، HR، مالية…)، ثم يدخلون بنفس البيانات.
-              </span>
-            </p>
-          </form>
-        </CardContent>
-      </Card>
+    <div className={`login-stage min-h-screen flex flex-col${riding ? " is-bike-riding" : ""}`} dir="rtl">
+      <div className="login-aurora" />
+      <div className="login-grid" />
+      <div className="login-orbs">
+        <span />
+        <span />
+        <span />
+      </div>
+      <div className="login-dust">
+        <i />
+        <i />
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
+      <LoginBike riding={riding} />
+
+      <div className="login-center flex-1 flex items-center justify-center p-4">
+        <div
+          className="login-card-wrap"
+          style={{ "--spot-x": `${spot.x}%`, "--spot-y": `${spot.y}%` } as CSSProperties}
+          onMouseMove={moveSpot}
+        >
+          <Card className="login-card w-full rounded-3xl">
+            <div className="login-spot" />
+            <CardHeader className="text-center space-y-2 relative z-10">
+              <div className="login-logo-ring mx-auto mb-2 h-28 w-28">
+                <img
+                  src={APP_LOGO_SRC}
+                  alt="شعار النظام"
+                  className="login-logo relative z-10 mx-auto h-24 w-24 object-contain"
+                />
+              </div>
+              <CardTitle className="login-pop text-2xl" style={{ animationDelay: "0.12s" }}>
+                أبناء محمد التمنه
+              </CardTitle>
+              <CardDescription className="login-pop" style={{ animationDelay: "0.22s" }}>
+                نظام الإدارة المتكامل - تسجيل الدخول
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="relative z-10">
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="login-field" style={{ animationDelay: "0.34s" }}>
+                  <Label htmlFor="email">البريد الإلكتروني</Label>
+                  <div className="login-input-shell">
+                    <Input
+                      id="email"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="example@company.com"
+                      className="mt-0"
+                      dir="ltr"
+                    />
+                  </div>
+                </div>
+                <div className="login-field" style={{ animationDelay: "0.46s" }}>
+                  <Label htmlFor="password">كلمة المرور</Label>
+                  <div className="login-input-shell">
+                    <Input
+                      id="password"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="mt-0"
+                      dir="ltr"
+                    />
+                  </div>
+                </div>
+                <label
+                  className="login-field flex cursor-pointer items-center gap-2"
+                  style={{ animationDelay: "0.56s" }}
+                >
+                  <Checkbox
+                    checked={rememberMe}
+                    onCheckedChange={(v) => setRememberMe(v === true)}
+                    id="remember-me"
+                  />
+                  <span className="text-sm font-extrabold text-zinc-950">تذكرني على هذا الجهاز</span>
+                </label>
+                <Button
+                  type="submit"
+                  className="login-submit w-full"
+                  style={{ animationDelay: "0.68s" }}
+                  disabled={loading}
+                >
+                  {loading ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <LogIn className="h-4 w-4 ml-2" />}
+                  تسجيل الدخول
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+      <SiteFooter variant="login" />
     </div>
   );
 }

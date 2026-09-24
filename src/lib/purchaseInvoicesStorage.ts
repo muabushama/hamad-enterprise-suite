@@ -3,7 +3,7 @@ import {
   savePurchaseInvoices,
   type PurchaseInvoiceDoc,
 } from "@/lib/commercialStorage";
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
 import type { AssemblyLine, NamedPrice, ProductSaleUnit } from "@/lib/productCatalogStorage";
 
 const ROWS_KEY = "erp_purchase_invoice_rows_v1";
@@ -129,7 +129,7 @@ export type PurchaseReturnRow = {
   items?: StoredPurchaseItem[];
 };
 
-const SEED_ROWS: PurchaseInvoiceRow[] = [
+export const PURCHASE_INVOICE_SEED_ROWS: PurchaseInvoiceRow[] = [
   {
     id: "PO-001",
     supplierId: "SUP-001",
@@ -150,15 +150,11 @@ const SEED_ROWS: PurchaseInvoiceRow[] = [
 export function loadPurchaseInvoiceRows(): PurchaseInvoiceRow[] {
   try {
     const raw = localStorage.getItem(ROWS_KEY);
-    if (!raw) {
-      if (isSeedDataDisabled()) return [];
-      localStorage.setItem(ROWS_KEY, JSON.stringify(SEED_ROWS));
-      return SEED_ROWS;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as PurchaseInvoiceRow[];
-    return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : SEED_ROWS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return isSeedDataDisabled() ? [] : SEED_ROWS;
+    return [];
   }
 }
 

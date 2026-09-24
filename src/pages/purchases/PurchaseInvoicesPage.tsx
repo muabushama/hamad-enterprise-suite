@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { InvoiceFormOverview, DEFERRED_WAREHOUSE_LABEL } from "@/components/InvoiceFormOverview";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
@@ -72,6 +72,7 @@ import {
 } from "@/lib/salesGroupsStorage";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import {
   loadPurchaseInvoiceRows,
   addPurchaseReturnRow,
@@ -528,6 +529,8 @@ export default function PurchaseInvoicesPage() {
   const isFormRoute = isNewRoute || Boolean(routeInvoiceId);
 
   const [invoices, setInvoices] = useState<PurchaseInvoiceRow[]>(() => loadPurchaseInvoiceRows());
+  const invoicesHydrated = useRef(false);
+  const applyingCloudInvoices = useRef(false);
   const [kindTab, setKindTab] = useState<"all" | "local" | "import">("all");
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<PurchaseInvoiceRow | null>(null);
@@ -571,6 +574,24 @@ export default function PurchaseInvoicesPage() {
   };
 
   useEffect(() => {
+    const refresh = () => {
+      applyingCloudInvoices.current = true;
+      setInvoices(loadPurchaseInvoiceRows());
+    };
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+  }, []);
+
+  useEffect(() => {
+    if (!invoicesHydrated.current) {
+      invoicesHydrated.current = true;
+      return;
+    }
+    if (applyingCloudInvoices.current) {
+      applyingCloudInvoices.current = false;
+      return;
+    }
+    if (localStorage.getItem("erp_purchase_invoice_rows_v1") === JSON.stringify(invoices)) return;
     savePurchaseInvoiceRows(invoices);
   }, [invoices]);
 

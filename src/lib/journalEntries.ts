@@ -363,6 +363,11 @@ export type PartyRef = { id?: string; name: string };
  * مدين 142 بالإجمالي (الصافي − خصم + ضريبة)، دائن 41 بالمبيعات (قبل الخصم)،
  * مدين 422 بالخصم المسموح به، دائن 3221 بالضريبة.
  */
+export function cogsFromInvoiceItems(items?: Array<{ qty?: number; costPrice?: number }>): number {
+  if (!items?.length) return 0;
+  return Math.round(items.reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.costPrice) || 0), 0));
+}
+
 export function createSalesInvoiceJournal(params: {
   invoiceId: string;
   customer: PartyRef;
@@ -371,6 +376,7 @@ export function createSalesInvoiceJournal(params: {
   tax?: number;
   date?: string;
   statement?: string;
+  cogs?: number;
 }): JournalEntry {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
@@ -391,6 +397,13 @@ export function createSalesInvoiceJournal(params: {
   }
   if (tax > 0) {
     lines.push({ accountCode: vat.code, accountName: vat.name, debit: 0, credit: tax });
+  }
+  const cogsAmt = Math.max(0, Math.round(params.cogs || 0));
+  if (cogsAmt > 0) {
+    const cogs = resolveAccountLine(map.cogs);
+    const inventory = resolveAccountLine(map.inventory || "1411");
+    lines.push({ accountCode: cogs.code, accountName: cogs.name, debit: cogsAmt, credit: 0 });
+    lines.push({ accountCode: inventory.code, accountName: inventory.name, debit: 0, credit: cogsAmt });
   }
   return addJournalEntry({
     date: params.date || new Date().toISOString().split("T")[0],
@@ -428,6 +441,7 @@ export function createPurchaseInvoiceJournal(params: {
   const tax = 0; // الضريبة ملغاة من النظام
   const net = Math.max(0, subtotal - discount + tax);
   const purchases = resolveAccountLine(map.purchases);
+  const inventory = resolveAccountLine(map.inventory || "1411");
   const vatDebit = resolveAccountLine(map.taxVatDebit);
   const suppliers = resolveAccountLine(map.suppliers);
   const fxNote =
@@ -435,8 +449,9 @@ export function createPurchaseInvoiceJournal(params: {
       ? ` | ${params.amountForeign ?? ""} ${params.currency} × ${params.exchangeRate}`
       : "";
   const discNote = discount > 0 ? ` | خصم ${discount}` : "";
+  const stockAcc = inventory.code ? inventory : purchases;
   const lines: JournalLine[] = [
-    { accountCode: purchases.code, accountName: purchases.name, debit: net, credit: 0, description: params.statement },
+    { accountCode: stockAcc.code, accountName: stockAcc.name, debit: net, credit: 0, description: params.statement },
   ];
   if (tax > 0) {
     lines.push({ accountCode: vatDebit.code, accountName: vatDebit.name, debit: tax, credit: 0 });
@@ -499,11 +514,13 @@ export function createPurchaseReturnJournal(params: {
   const tax = 0; // الضريبة ملغاة من النظام
   const total = amount + tax;
   const suppliers = resolveAccountLine(map.suppliers);
-  const purchaseReturns = resolveAccountLine("514");
+  const purchaseReturns = resolveAccountLine(map.purchaseReturns || "514");
+  const inventory = resolveAccountLine(map.inventory || "1411");
   const vatDebit = resolveAccountLine(map.taxVatDebit);
+  const creditStock = inventory.code ? inventory : purchaseReturns;
   const lines: JournalLine[] = [
     { accountCode: suppliers.code, accountName: suppliers.name, debit: total, credit: 0, description: params.statement },
-    { accountCode: purchaseReturns.code, accountName: purchaseReturns.name, debit: 0, credit: amount },
+    { accountCode: creditStock.code, accountName: creditStock.name, debit: 0, credit: amount },
   ];
   if (tax > 0) {
     lines.push({ accountCode: vatDebit.code, accountName: vatDebit.name, debit: 0, credit: tax });
@@ -757,49 +774,74 @@ export function createPaymentJournal(
   });
 }
 
-/** تسميع مرتبات الفترة: مدين 531 / دائن 322 (استحقاق)، ثم اختياري صرف الصافي من الخزنة */
+/** تسميع مرتبات الفترة وفق بنود الشيت: رواتب، تأمينات، ضريبة، أسر الشهداء، صافي من الخزنة */
 export function createPayrollJournal(params: {
   periodKey: string;
   grossTotal: number;
   netTotal: number;
+  tax?: number;
+  employeeSi?: number;
+  companySi?: number;
+  martyrs?: number;
   payFrom?: "cash" | "bank" | "accrual";
   date?: string;
 }): JournalEntry {
   const map = loadAccountingGovernance().operationMap;
   const gross = Math.max(0, Math.round(params.grossTotal));
   const net = Math.max(0, Math.round(params.netTotal));
+  const tax = Math.max(0, Math.round(params.tax || 0));
+  const employeeSi = Math.max(0, Math.round(params.employeeSi || 0));
+  const companySi = Math.max(0, Math.round(params.companySi || 0));
+  const martyrs = Math.max(0, Math.round(params.martyrs || 0));
+  const cashWithhold = Math.max(0, gross - net);
   const expense = resolveAccountLine(map.payrollExpense);
-  const liability = resolveAccountLine(map.payrollLiability);
+  const wagesPayable = resolveAccountLine(map.payrollLiability || "3231");
+  const taxAcc = resolveAccountLine(map.payrollIncomeTax || "3222");
+  const siExpense = resolveAccountLine(map.payrollSiExpense || "532");
+  const martyrsAcc = resolveAccountLine(map.payrollMartyrs || "3224");
+  const wageDebit = gross + tax + martyrs + employeeSi;
+  const lines: JournalLine[] = [];
+  const push = (account: { code: string; name: string }, debit: number, credit: number) => {
+    if (debit <= 0 && credit <= 0) return;
+    const existing = lines.find((l) => l.accountCode === account.code);
+    if (existing) {
+      existing.debit += debit;
+      existing.credit += credit;
+      return;
+    }
+    lines.push({ accountCode: account.code, accountName: account.name, debit, credit });
+  };
+  push(expense, wageDebit, 0);
+  push(siExpense, companySi, 0);
+  if (params.payFrom && params.payFrom !== "accrual") {
+    const payAcc = resolveAccountLine(params.payFrom === "cash" ? map.cash : map.bank);
+    push(payAcc, 0, net);
+  } else {
+    push(wagesPayable, 0, net);
+  }
+  push(taxAcc, 0, tax);
+  push(martyrsAcc, 0, martyrs);
+  push(wagesPayable, 0, employeeSi + companySi + cashWithhold);
+  for (const line of lines) {
+    if (line.debit > 0 && line.credit > 0) {
+      const diff = line.debit - line.credit;
+      if (diff > 0) {
+        line.debit = diff;
+        line.credit = 0;
+      } else {
+        line.credit = -diff;
+        line.debit = 0;
+      }
+    }
+  }
+  const balanced = lines.filter((l) => l.debit > 0 || l.credit > 0);
   const ref = `PAYROLL-${params.periodKey}`;
   const existing = findPostedJournal(ref, "expense");
-  const lines: JournalLine[] =
-    params.payFrom && params.payFrom !== "accrual"
-      ? (() => {
-          const payAcc = resolveAccountLine(params.payFrom === "cash" ? map.cash : map.bank);
-          const withhold = Math.max(0, gross - net);
-          const out: JournalLine[] = [
-            { accountCode: expense.code, accountName: expense.name, debit: gross, credit: 0 },
-            { accountCode: payAcc.code, accountName: payAcc.name, debit: 0, credit: net },
-          ];
-          if (withhold > 0) {
-            out.push({
-              accountCode: liability.code,
-              accountName: liability.name,
-              debit: 0,
-              credit: withhold,
-            });
-          }
-          return out;
-        })()
-      : [
-          { accountCode: expense.code, accountName: expense.name, debit: gross, credit: 0 },
-          { accountCode: liability.code, accountName: liability.name, debit: 0, credit: gross },
-        ];
   if (existing) {
     return updatePostedJournal(existing.id, {
       description: `مرتبات الفترة ${params.periodKey}`,
       date: params.date || existing.date,
-      lines,
+      lines: balanced,
     });
   }
   return addJournalEntry({
@@ -808,7 +850,7 @@ export function createPayrollJournal(params: {
     reference: ref,
     referenceType: "expense",
     status: "posted",
-    lines,
+    lines: balanced,
   });
 }
 

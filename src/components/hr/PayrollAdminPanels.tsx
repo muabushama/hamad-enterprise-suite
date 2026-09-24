@@ -18,6 +18,7 @@ import {
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
 import { fmtMoney, n, type TaxBracket } from "@/lib/islamPayrollEngine";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
+import { AdminAdvanceInbox } from "@/components/hr/EmployeeAdvancesCard";
 
 export function PayrollSettingsPanel({
   onSaved,
@@ -330,7 +331,7 @@ export function PayrollCustomItemsPanel({ canEdit, onChanged }: { canEdit: boole
   );
 }
 
-export function PayrollDebtsPanel({ canEdit }: { canEdit: boolean }) {
+export function PayrollDebtsPanel({ canEdit, actor = "admin" }: { canEdit: boolean; actor?: string }) {
   const [rows, setRows] = useState<EmployeeDebt[]>(() => loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
   const employees = loadEmployees(DEFAULT_EMPLOYEES);
 
@@ -340,6 +341,8 @@ export function PayrollDebtsPanel({ canEdit }: { canEdit: boolean }) {
   };
 
   return (
+    <div className="space-y-4">
+    <AdminAdvanceInbox actor={actor} canEdit={canEdit} />
     <Card>
       <CardHeader className="pb-2 flex-row items-center justify-between">
         <CardTitle className="text-sm">المديونيات والسلف</CardTitle>
@@ -424,5 +427,6 @@ export function PayrollDebtsPanel({ canEdit }: { canEdit: boolean }) {
         </table>
       </CardContent>
     </Card>
+    </div>
   );
 }

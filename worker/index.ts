@@ -1,4 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import {
+  ERP_SYNC_TOMBSTONE_KEY,
+  applyTombstonesToValue,
+  mergeTombstoneMaps,
+  parseTombstoneMap,
+  prepareStoredArrayValue,
+  stringifyTombstoneMap,
+} from "../src/lib/cloudSyncMerge";
 
 type SyncRow = { storage_key: string; value: string; updated_at_ms: number };
 
@@ -212,12 +220,17 @@ export class ErpSyncWorkspace extends DurableObject<Env> {
 
   getRows(since = 0): SyncRow[] {
     this.ensureDemoCleanup();
+    const tombstones = this.readTombstones();
     return this.ctx.storage.sql
       .exec<SyncRow>(
         "SELECT storage_key, value, updated_at_ms FROM sync_kv WHERE updated_at_ms > ? ORDER BY updated_at_ms ASC",
         since,
       )
-      .toArray();
+      .toArray()
+      .map((row) => ({
+        ...row,
+        value: applyTombstonesToValue(row.storage_key, row.value, tombstones),
+      }));
   }
 
   getVersion(): number {
@@ -227,15 +240,44 @@ export class ErpSyncWorkspace extends DurableObject<Env> {
     return Number(row.version) || 0;
   }
 
+  private readTombstones() {
+    const row = this.ctx.storage.sql
+      .exec<{ value: string }>("SELECT value FROM sync_kv WHERE storage_key = ?", ERP_SYNC_TOMBSTONE_KEY)
+      .toArray()[0];
+    return parseTombstoneMap(row?.value);
+  }
+
+  private readStoredValue(storageKey: string): string | undefined {
+    return this.ctx.storage.sql
+      .exec<{ value: string }>("SELECT value FROM sync_kv WHERE storage_key = ?", storageKey)
+      .toArray()[0]?.value;
+  }
+
   putRows(rows: Array<Pick<SyncRow, "storage_key" | "value">>): SyncRow[] {
     this.ensureDemoCleanup();
     const baseVersion = Math.max(Date.now(), this.getVersion() + 1);
-    const saved: SyncRow[] = [];
+    let tombstones = this.readTombstones();
+    const incomingTombstones = rows.find((row) => row.storage_key === ERP_SYNC_TOMBSTONE_KEY);
+    if (incomingTombstones) {
+      tombstones = mergeTombstoneMaps(tombstones, parseTombstoneMap(incomingTombstones.value));
+    }
 
-    rows.forEach((row, index) => {
+    const prepared: Array<Pick<SyncRow, "storage_key" | "value">> = [];
+    for (const row of rows) {
+      if (row.storage_key === ERP_SYNC_TOMBSTONE_KEY) continue;
+      const existing = this.readStoredValue(row.storage_key);
+      const sanitized = sanitizeDemoValue(row.storage_key, row.value);
+      const next = prepareStoredArrayValue(row.storage_key, existing, sanitized, tombstones);
+      tombstones = next.tombstones;
+      prepared.push({ storage_key: row.storage_key, value: next.value });
+    }
+    prepared.push({ storage_key: ERP_SYNC_TOMBSTONE_KEY, value: stringifyTombstoneMap(tombstones) });
+
+    const saved: SyncRow[] = [];
+    prepared.forEach((row, index) => {
       const savedRow: SyncRow = {
         storage_key: row.storage_key,
-        value: sanitizeDemoValue(row.storage_key, row.value),
+        value: row.storage_key === ERP_SYNC_TOMBSTONE_KEY ? row.value : sanitizeDemoValue(row.storage_key, row.value),
         updated_at_ms: baseVersion + index,
       };
       this.ctx.storage.sql.exec(
@@ -251,14 +293,7 @@ export class ErpSyncWorkspace extends DurableObject<Env> {
       saved.push(savedRow);
     });
 
-    const message = JSON.stringify({ type: "sync", keys: saved.map((row) => row.storage_key) });
-    for (const socket of this.ctx.getWebSockets()) {
-      try {
-        socket.send(message);
-      } catch {
-        socket.close(1011, "sync delivery failed");
-      }
-    }
+    this.broadcastSync(saved);
     return saved;
   }
 
@@ -285,6 +320,20 @@ export class ErpSyncWorkspace extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  private broadcastSync(saved: SyncRow[]): void {
+    const keys = saved.map((row) => row.storage_key);
+    const withRows = JSON.stringify({ type: "sync", keys, rows: saved });
+    const keysOnly = JSON.stringify({ type: "sync", keys });
+    const payload = withRows.length <= 800_000 ? withRows : keysOnly;
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        socket.send(payload);
+      } catch {
+        socket.close(1011, "sync delivery failed");
+      }
+    }
+  }
+
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
     if (message === "ping") socket.send("pong");
   }
@@ -304,7 +353,7 @@ function json(data: unknown, status = 200): Response {
     headers: {
       "Cache-Control": "no-store",
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
       "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
     },
   });

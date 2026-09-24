@@ -67,9 +67,26 @@ export function loadSalesGroups(): SalesGroup[] {
       return isSeedDataDisabled() ? [] : DEFAULT_GROUPS.map(normalizeGroup);
     }
     const rows = p.map((g, i) => normalizeGroup(g, i)).sort((a, b) => a.sortOrder - b.sortOrder);
-    // ترقية من v1 إن لزم
-    if (!localStorage.getItem(KEY)) saveSalesGroups(rows);
-    return rows;
+    const seen = new Set<string>();
+    const unique: SalesGroup[] = [];
+    let collapsed = false;
+    for (const g of rows) {
+      const key = foldSaleName(canonicalSaleTypeName(g.name));
+      if (seen.has(key)) {
+        collapsed = true;
+        continue;
+      }
+      seen.add(key);
+      const canon = canonicalSaleTypeName(g.name);
+      if (canon !== g.name) {
+        unique.push({ ...g, name: canon });
+        collapsed = true;
+      } else {
+        unique.push(g);
+      }
+    }
+    if (!localStorage.getItem(KEY) || collapsed) saveSalesGroups(unique);
+    return unique;
   } catch {
     return isSeedDataDisabled() ? [] : DEFAULT_GROUPS.map(normalizeGroup);
   }
@@ -84,8 +101,58 @@ export function activeSalesGroups(): SalesGroup[] {
   return loadSalesGroups().filter((g) => g.active);
 }
 
+function foldSaleName(name: string): string {
+  return name
+    .trim()
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/ى/g, "ي")
+    .replace(/\s+/g, " ");
+}
+
+const FOLDED_ALIAS_TO_CANON: Record<string, string> = {
+  "نصف جمله": "نص جملة",
+  "نص جمله": "نص جملة",
+  "نصف جملة": "نص جملة",
+  "ربع جمله": "ربع جملة",
+  "جمله الجمله": "ربع جملة",
+  "جملة الجمله": "ربع جملة",
+  "جمله الجملة": "ربع جملة",
+  "جملة الجملة": "ربع جملة",
+  "ورش": "عملاء الورش",
+  "ورش جمله": "عملاء الورش",
+  "جمله": "جملة",
+};
+
+export function canonicalSaleTypeName(name: string): string {
+  const folded = foldSaleName(name);
+  return FOLDED_ALIAS_TO_CANON[folded] || name.trim();
+}
+
+export function resolveSaleTypeValue(current: string, options: string[]): string {
+  if (options.includes(current)) return current;
+  const canon = canonicalSaleTypeName(current);
+  if (options.includes(canon)) return canon;
+  return options[0] || current || "";
+}
+
+export function uniqueSaleTypeNames(names: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const canon = canonicalSaleTypeName(raw);
+    if (!canon) continue;
+    const key = foldSaleName(canon);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(canon);
+  }
+  return out;
+}
+
 export function activeSalesGroupNames(): string[] {
-  return activeSalesGroups().map((g) => g.name);
+  return uniqueSaleTypeNames(activeSalesGroups().map((g) => g.name));
 }
 
 export function salesGroupByName(name: string): SalesGroup | undefined {

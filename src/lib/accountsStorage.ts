@@ -3,7 +3,7 @@ import { chartOfAccountsSeed, sectionStatement } from "@/lib/chartOfAccounts";
 
 const KEY = "erp_accounts_v3";
 const VERSION_KEY = "erp_accounts_schema";
-const SCHEMA = "numeric-v6";
+const SCHEMA = "numeric-v7";
 const LEGACY_DEFAULT_OPENINGS: Record<string, number> = {
   "112": 28586839.87,
   "21": 28586839.87,
@@ -29,7 +29,18 @@ function mergeWithCurrentChart(saved: Account[]): Account[] {
   const migrated = saved.map(migrateAccount);
   const byCode = new Map(migrated.map((a) => [a.code, a]));
   for (const seed of chartOfAccountsSeed) {
-    if (!byCode.has(seed.code)) byCode.set(seed.code, seed);
+    const existing = byCode.get(seed.code);
+    if (!existing) {
+      byCode.set(seed.code, seed);
+      continue;
+    }
+    if (seed.systemRole && existing.systemRole !== seed.systemRole) {
+      byCode.set(seed.code, {
+        ...existing,
+        systemRole: seed.systemRole,
+        isSystemAccount: true,
+      });
+    }
   }
   return Array.from(byCode.values()).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
 }

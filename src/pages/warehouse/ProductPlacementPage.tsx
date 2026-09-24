@@ -43,6 +43,7 @@ import {
   bayKindLabel,
 } from "@/lib/warehouses";
 import { recomputeWarehouseOccupancy } from "@/lib/warehouseOccupancy";
+import { upsertProductLocationFromPlacement } from "@/lib/slotting/layoutStorage";
 import { getProductTierPrice, loadSalesGroups } from "@/lib/salesGroupsStorage";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -207,7 +208,20 @@ export default function ProductPlacementPage() {
         })
       );
       if (stillUnplaced <= 0) markProductPlaced(placeProduct.id);
+      upsertProductLocationFromPlacement({
+        productId: placeProduct.id,
+        sku,
+        name: placeProduct.nameAr,
+        warehouseId: wh?.id,
+        warehouseName: form.warehouseName,
+        roomName: form.roomName,
+        bayName: form.bayName,
+        columnName,
+        shelfName,
+        qty,
+      });
       recomputeWarehouseOccupancy();
+      window.dispatchEvent(new Event("erp-product-locations-updated"));
       toast.success(
         stillUnplaced > 0
           ? `تم تسكين جزء من «${placeProduct.nameAr}» — متبقي ${stillUnplaced} بانتظار التسكين`

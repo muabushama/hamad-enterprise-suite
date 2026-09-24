@@ -12,6 +12,7 @@ import {
   SALARY_COMPUTED_FIELDS,
   SALARY_EDITABLE_FIELDS,
 } from "@/lib/payrollColumnLabels";
+import { isPayrollComputedKey, payrollPatchFromCell } from "@/lib/payrollSheetLayout";
 import { loadEmployeePayrollRow, patchPayrollEmployeeRow } from "@/lib/payrollEmployeeSync";
 
 const ALL_FIELDS = [...SALARY_EDITABLE_FIELDS, ...SALARY_COMPUTED_FIELDS] as const;
@@ -97,8 +98,14 @@ export function EmployeePayrollSheetCard({
   }
 
   const patch = (field: keyof PayrollStoredRow, value: string) => {
-    if (!canEdit) return;
-    const next = patchPayrollEmployeeRow(employeeId, { [field]: value }, periodKey);
+    if (!canEdit || !row) return;
+    const nextPatch = payrollPatchFromCell(row, {
+      key: String(field),
+      label: String(field),
+      computed: isPayrollComputedKey(String(field)),
+    }, value);
+    if (!nextPatch) return;
+    const next = patchPayrollEmployeeRow(employeeId, nextPatch, periodKey);
     if (next) setRow(next);
     onLinkedChange?.();
   };
@@ -113,16 +120,15 @@ export function EmployeePayrollSheetCard({
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-2">
         {ALL_FIELDS.map((field) => {
-          const computed = (SALARY_COMPUTED_FIELDS as readonly string[]).includes(field);
           const value = String((row[field as keyof PayrollStoredRow] as string | undefined) ?? "");
           return (
             <div key={field}>
               <Label className="text-xs">{salaryColumnLabel(field, labels)}</Label>
               <SheetFieldInput
                 value={value}
-                readOnly={!canEdit || computed}
+                readOnly={!canEdit}
                 onCommit={(v) => {
-                  if (canEdit && !computed) patch(field as keyof PayrollStoredRow, v);
+                  if (canEdit) patch(field as keyof PayrollStoredRow, v);
                 }}
               />
             </div>

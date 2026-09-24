@@ -1,4 +1,4 @@
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadInventory, saveInventory } from "@/lib/inventoryStorage";
 import { loadCatalog, saveCatalog } from "@/lib/productCatalogStorage";
 import { recomputeWarehouseOccupancy } from "@/lib/warehouseOccupancy";
@@ -81,7 +81,7 @@ export type StockMovement = {
   note?: string;
 };
 
-const SEED: StockMovement[] = [
+export const STOCK_MOVEMENT_SEED: StockMovement[] = [
   {
     id: "SM-0001",
     sku: "MK126-PR001",
@@ -98,15 +98,11 @@ const SEED: StockMovement[] = [
 export function loadStockMovements(): StockMovement[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) {
-      if (isSeedDataDisabled()) return [];
-      localStorage.setItem(KEY, JSON.stringify(SEED));
-      return SEED;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as StockMovement[];
-    return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : SEED;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return isSeedDataDisabled() ? [] : SEED;
+    return [];
   }
 }
 

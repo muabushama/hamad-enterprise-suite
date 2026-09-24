@@ -341,6 +341,26 @@ export default function SettingsPage() {
               onChange={(code) => setGovernance({ ...governance, operationMap: { ...governance.operationMap, payrollExpense: code } })}
             />
             <OperationAccountSelect
+              label="أجور مستحقة"
+              value={governance.operationMap.payrollLiability}
+              onChange={(code) => setGovernance({ ...governance, operationMap: { ...governance.operationMap, payrollLiability: code } })}
+            />
+            <OperationAccountSelect
+              label="ضريبة كسب العمل"
+              value={governance.operationMap.payrollIncomeTax}
+              onChange={(code) => setGovernance({ ...governance, operationMap: { ...governance.operationMap, payrollIncomeTax: code } })}
+            />
+            <OperationAccountSelect
+              label="تأمينات اجتماعية"
+              value={governance.operationMap.payrollSiExpense}
+              onChange={(code) => setGovernance({ ...governance, operationMap: { ...governance.operationMap, payrollSiExpense: code } })}
+            />
+            <OperationAccountSelect
+              label="مساهمة أسر الشهداء"
+              value={governance.operationMap.payrollMartyrs}
+              onChange={(code) => setGovernance({ ...governance, operationMap: { ...governance.operationMap, payrollMartyrs: code } })}
+            />
+            <OperationAccountSelect
               label="الإهلاك"
               value={governance.operationMap.depreciation}
               onChange={(code) => setGovernance({ ...governance, operationMap: { ...governance.operationMap, depreciation: code } })}

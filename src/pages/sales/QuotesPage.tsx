@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -65,6 +65,7 @@ type QuoteRow = {
   invoiceId?: string;
 };
 
+const EMPTY_QUOTES: QuoteRow[] = [];
 const DURATION_PRESETS = [7, 15, 30, 60] as const;
 
 const emptyForm = {
@@ -109,11 +110,22 @@ function normalizeStatus(status: string): QuoteStatus {
 }
 
 function normalizeQuote(q: QuoteRow): QuoteRow {
-  const status = normalizeStatus(q.status);
-  const date = q.date || todayIso();
-  const validDays = q.validDays || (q.validUntil ? daysBetween(date, q.validUntil) : 15);
-  const validUntil = q.validUntil || addDays(date, validDays);
-  return { ...q, status, date, validDays, validUntil };
+  const status = normalizeStatus(String(q?.status || "valid"));
+  const date = q?.date || todayIso();
+  const validDays = q?.validDays || (q?.validUntil ? daysBetween(date, q.validUntil) : 15);
+  const validUntil = q?.validUntil || addDays(date, validDays);
+  return {
+    ...q,
+    id: q?.id || "Q-000",
+    customer: q?.customer || "—",
+    type: q?.type || "جملة",
+    amount: q?.amount || "0",
+    items: Number(q?.items) || q?.invoiceItems?.length || 0,
+    status,
+    date,
+    validDays,
+    validUntil,
+  };
 }
 
 function displayStatus(row: QuoteRow) {
@@ -147,7 +159,7 @@ function repriceLines(lines: InvoiceLine[], saleType: string): InvoiceLine[] {
 
 export default function QuotesPage() {
   const navigate = useNavigate();
-  const [quotes, setQuotes] = usePersistentRows<QuoteRow>("erp_quotes_v1", []);
+  const [quotes, setQuotes] = usePersistentRows<QuoteRow>("erp_quotes_v1", EMPTY_QUOTES);
   const [tab, setTab] = useState<ArchiveTab>("valid");
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<QuoteRow | null>(null);
@@ -179,21 +191,26 @@ export default function QuotesPage() {
     });
   }, [setQuotes]);
 
+  const safeQuotes = useMemo(
+    () => quotes.filter((q) => q && typeof q === "object" && !Array.isArray(q) && typeof (q as QuoteRow).id === "string"),
+    [quotes],
+  );
+
   const counts = useMemo(() => {
-    const list = quotes.map(normalizeQuote);
+    const list = safeQuotes.map(normalizeQuote);
     return {
       valid: list.filter((q) => q.status === "valid" || q.status === "converted").length,
       postponed: list.filter((q) => q.status === "postponed").length,
       voided: list.filter((q) => q.status === "voided").length,
     };
-  }, [quotes]);
+  }, [safeQuotes]);
 
   const visibleQuotes = useMemo(() => {
-    return quotes.map(normalizeQuote).filter((q) => {
+    return safeQuotes.map(normalizeQuote).filter((q) => {
       if (tab === "valid") return q.status === "valid" || q.status === "converted";
       return q.status === tab;
     });
-  }, [quotes, tab]);
+  }, [safeQuotes, tab]);
 
   const setQuoteStatus = (row: QuoteRow, status: QuoteStatus) => {
     setQuotes((prev) => prev.map((q) => (q.id === row.id ? { ...normalizeQuote(q), status } : q)));
@@ -492,7 +509,10 @@ export default function QuotesPage() {
 
       <Dialog open={!!review} onOpenChange={() => setReviewItem(null)}>
         <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>تفاصيل عرض السعر - {review?.id}</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>تفاصيل عرض السعر - {review?.id}</DialogTitle>
+            <DialogDescription>بيانات العرض والأصناف وإجراءات التحويل أو الإلغاء</DialogDescription>
+          </DialogHeader>
           {review && (
             <div className="space-y-3 py-4">
               {expiredReview && (
@@ -571,7 +591,10 @@ export default function QuotesPage() {
 
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); setLines([]); } }}>
         <DialogContent className="sm:max-w-5xl max-h-[92vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>{editItem ? "تعديل عرض السعر" : "عرض سعر جديد"}</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>{editItem ? "تعديل عرض السعر" : "عرض سعر جديد"}</DialogTitle>
+            <DialogDescription>اختر العميل والأصناف ومدة صلاحية العرض</DialogDescription>
+          </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
@@ -681,7 +704,10 @@ export default function QuotesPage() {
 
       <Dialog open={quickCustomerOpen} onOpenChange={setQuickCustomerOpen}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>إضافة عميل</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>إضافة عميل</DialogTitle>
+            <DialogDescription>عميل سريع لربط عرض السعر</DialogDescription>
+          </DialogHeader>
           <div className="space-y-4 py-2">
             <div><Label>الاسم</Label><Input value={quickCustomer.name} onChange={(e) => setQuickCustomer({ ...quickCustomer, name: e.target.value })} /></div>
             <div><Label>الهاتف</Label><Input value={quickCustomer.phone} onChange={(e) => setQuickCustomer({ ...quickCustomer, phone: e.target.value })} /></div>

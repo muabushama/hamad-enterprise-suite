@@ -1,0 +1,44 @@
+.payroll-spreadsheet {
+  direction: ltr;
+  width: 100%;
+}
+
+.payroll-spreadsheet .jexcel_overflow {
+  width: 100% !important;
+}
+
+.payroll-spreadsheet .jexcel {
+  font-family: Cairo, Tahoma, sans-serif;
+  font-size: 11px;
+}
+
+.payroll-spreadsheet .jexcel > thead > tr > td {
+  background: #e2e8f0;
+  font-weight: 800;
+  white-space: normal;
+  line-height: 1.2;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.payroll-spreadsheet.can-edit .jexcel > thead > tr > td:hover {
+  background: #dbeafe;
+  outline: 1px dashed #2563eb;
+}
+
+.payroll-spreadsheet .jexcel > tbody > tr > td.readonly,
+.payroll-spreadsheet .jexcel > tbody > tr > td.jexcel_readonly {
+  background: #fffbeb;
+  font-weight: 600;
+}
+
+.payroll-spreadsheet.can-edit .jexcel > tbody > tr > td.readonly,
+.payroll-spreadsheet.can-edit .jexcel > tbody > tr > td.jexcel_readonly {
+  background: inherit;
+  font-weight: inherit;
+  pointer-events: auto;
+}
+
+.payroll-spreadsheet .jexcel > tbody > tr.selected > td {
+  background: #eff6ff;
+}

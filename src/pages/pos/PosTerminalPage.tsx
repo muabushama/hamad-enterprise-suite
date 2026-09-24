@@ -26,7 +26,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { resolveCurrentUserDisplayName } from "@/lib/currentUserDisplay";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { loadWarehouses } from "@/lib/warehouses";
-import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
+import { activeSalesGroupNames, uniqueSaleTypeNames } from "@/lib/salesGroupsStorage";
 import {
   loadCustomers,
   saveCustomers,
@@ -468,7 +468,7 @@ export default function PosTerminalPage() {
             <Select value={saleType} onValueChange={setSaleType}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                {saleTypes.map((t) => (
+                {uniqueSaleTypeNames(saleTypes).map((t) => (
                   <SelectItem key={t} value={t}>{t}</SelectItem>
                 ))}
               </SelectContent>

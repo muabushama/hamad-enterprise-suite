@@ -52,10 +52,9 @@ export async function restoreDurableBackup(): Promise<number> {
       continue;
     }
     const current = localStorage.getItem(key);
-    if (!current || current === "[]" || current === "{}" || current === "null") {
-      Storage.prototype.setItem.call(localStorage, key, value);
-      restored += 1;
-    }
+    if (current !== null) continue;
+    Storage.prototype.setItem.call(localStorage, key, value);
+    restored += 1;
   }
   return restored;
 }

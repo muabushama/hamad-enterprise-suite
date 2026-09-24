@@ -22,6 +22,10 @@ export type OperationAccountMap = {
   purchases: string;
   payrollExpense: string;
   payrollLiability: string;
+  payrollIncomeTax: string;
+  payrollSiExpense: string;
+  payrollMartyrs: string;
+  purchaseReturns: string;
   inventory: string;
   inventorySub: string;
   cogs: string;
@@ -74,7 +78,11 @@ const defaultOperationMap: OperationAccountMap = {
   taxVatDebit: "1431",
   purchases: "511",
   payrollExpense: "531",
-  payrollLiability: "322",
+  payrollLiability: "3231",
+  payrollIncomeTax: "3222",
+  payrollSiExpense: "532",
+  payrollMartyrs: "3224",
+  purchaseReturns: "514",
   inventory: "1411",
   inventorySub: "1412",
   cogs: "51",
@@ -119,7 +127,8 @@ function hasLegacyAccountCodes(map: Partial<OperationAccountMap>): boolean {
 function isIncompleteOperationMap(map: Partial<OperationAccountMap>): boolean {
   const required: (keyof OperationAccountMap)[] = [
     "cash", "bank", "customers", "suppliers", "salesRevenue", "salesReturns",
-    "salesVat", "taxVatDebit", "purchases", "payrollExpense", "inventory", "cogs",
+    "salesVat", "taxVatDebit", "purchases", "payrollExpense", "payrollLiability",
+    "payrollIncomeTax", "payrollSiExpense", "payrollMartyrs", "inventory", "cogs",
   ];
   return required.some((k) => !map[k] || typeof map[k] !== "string");
 }

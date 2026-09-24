@@ -12,7 +12,8 @@ import {
 import { DEFAULT_EMPLOYEES, employeeWorkLocationIds, loadEmployees } from "@/lib/employeesStorage";
 import { EmployeePayrollSheetCard } from "@/components/hr/EmployeePayrollSheetCard";
 import { EmployeeKpiCard } from "@/components/hr/EmployeeKpiCard";
-import { OvertimeHelper } from "@/components/hr/OvertimeHelper";
+import { EmployeeSalaryPayslips } from "@/components/hr/IslamPayslips";
+import { EmployeeAdvancesCard } from "@/components/hr/EmployeeAdvancesCard";
 import { useAuth } from "@/hooks/useAuth";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
@@ -206,6 +207,8 @@ export default function EmployeeDetailPage() {
         </CardContent>
       </Card>
 
+      <EmployeeSalaryPayslips employeeId={emp.id} />
+
       <EmployeeKpiCard employeeId={emp.id} />
 
       <EmployeePayrollSheetCard
@@ -214,12 +217,12 @@ export default function EmployeeDetailPage() {
         onLinkedChange={() => setEmpTick((n) => n + 1)}
       />
 
-      <OvertimeHelper
-        key={emp.id}
-        defaultMonthly={emp.salary}
-        monthDays={emp.overtimeMonthDays ?? 30}
-        shiftHours={emp.overtimeShiftHours ?? 11}
-        afterHour={emp.overtimeAfterHour ?? 12}
+      <EmployeeAdvancesCard
+        employeeId={emp.id}
+        employeeName={emp.name}
+        canRequest={isEmployeePortal}
+        canReview={canEditPayroll}
+        actor={isAdmin ? "admin" : "hr"}
       />
 
       {extra.length > 0 && (

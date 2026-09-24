@@ -20,6 +20,7 @@ import { attendanceSummaryForPeriod } from "@/lib/payrollAttendance";
 import { getDemoPayrollRows, isPayrollDemoId, setDemoPayrollRows } from "@/lib/payrollDemoData";
 import { summarizeByEmployee } from "@/lib/performanceAdjustmentsStorage";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { applyPayrollValueOverrides } from "@/lib/payrollSheetLayout";
 
 const KEY = "erp_payroll_v1";
 
@@ -100,6 +101,8 @@ export type PayrollStoredRow = {
   actualWorkDays?: string;
   /** صف تجريبي — مخزَّن خارج بيانات النظام */
   isDemo?: boolean;
+  /** أعمدة مخصصة من شبكة المرتبات */
+  extra?: Record<string, string>;
 
   // حقول محسوبة تُحفظ للعرض
   totalExtra?: string;
@@ -192,6 +195,7 @@ function rowFromEmployee(e: StoredEmployee, template?: PayrollStoredRow): Payrol
     branchPenalty1: t?.branchPenalty1 ?? "0",
     branchPenalty2: t?.branchPenalty2 ?? "0",
     monthlyPersonalExemption: t?.monthlyPersonalExemption ?? "",
+    extra: t?.extra ? { ...t.extra } : undefined,
   };
 }
 
@@ -311,7 +315,7 @@ export function recomputeNet(r: PayrollStoredRow, periodKey?: string): PayrollSt
   const variable = n(r.incentiveVariable) * pct;
   const c = islamFromPayrollRow({ ...r, periodKey: key }, key);
 
-  return {
+  return applyPayrollValueOverrides({
     ...r,
     periodKey: key,
     code: r.code || r.id.replace(/\D/g, "") || r.id,
@@ -335,7 +339,7 @@ export function recomputeNet(r: PayrollStoredRow, periodKey?: string): PayrollSt
     socialInsurance: r.socialInsurance ?? fmt(c.insuranceAmount),
     companyInsurance: n(r.companyInsurance) > 0 ? r.companyInsurance : fmt(c.companyInsurance),
     net: fmt(c.netPaid),
-  };
+  });
 }
 
 /** إجمالي الاستحقاقات والصافي لكل صفوف الرواتب */
@@ -350,6 +354,37 @@ export function payrollPeriodTotals(rows: PayrollStoredRow[]): { grossTotal: num
     netTotal += earnings - deductions;
   }
   return { grossTotal: Math.round(grossTotal), netTotal: Math.round(netTotal) };
+}
+
+export type PayrollJournalBreakdown = {
+  grossTotal: number;
+  netTotal: number;
+  tax: number;
+  employeeSi: number;
+  companySi: number;
+  martyrs: number;
+};
+
+export function payrollPeriodJournalBreakdown(rows: PayrollStoredRow[]): PayrollJournalBreakdown {
+  const totals = payrollPeriodTotals(rows);
+  let tax = 0;
+  let employeeSi = 0;
+  let companySi = 0;
+  let martyrs = 0;
+  for (const r of rows) {
+    const recomputed = recomputeNet(r);
+    tax += n(recomputed.monthlyIncomeTax);
+    employeeSi += n(recomputed.insuranceAmount || recomputed.employeeSiShare || recomputed.socialInsurance);
+    companySi += n(recomputed.companyInsurance);
+    martyrs += n(recomputed.martyrsWage);
+  }
+  return {
+    ...totals,
+    tax: Math.round(tax),
+    employeeSi: Math.round(employeeSi),
+    companySi: Math.round(companySi),
+    martyrs: Math.round(martyrs),
+  };
 }
 
 const seed: PayrollStoredRow[] = [
@@ -388,12 +423,24 @@ export function loadPayroll(periodKey?: string): PayrollStoredRow[] {
       return [...realLocked, ...demo];
     }
     let stored: PayrollStoredRow[] = run?.rows || [];
-    if (stored.length === 0 && key === currentPeriodKey()) {
+    if (key === currentPeriodKey()) {
       const raw = localStorage.getItem(KEY);
       if (raw) {
-        const p = JSON.parse(raw) as PayrollStoredRow[];
-        if (Array.isArray(p) && p.length) stored = p;
-      } else if (!isSeedDataDisabled()) {
+        try {
+          const p = JSON.parse(raw) as PayrollStoredRow[];
+          if (Array.isArray(p) && p.length) {
+            if (stored.length === 0) stored = p;
+            else {
+              const byId = new Map(stored.map((r) => [r.id, r]));
+              for (const row of p) {
+                if (row?.id && !byId.has(row.id)) stored.push(row);
+              }
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      } else if (stored.length === 0 && !isSeedDataDisabled()) {
         stored = seed;
       }
     }
@@ -492,7 +539,10 @@ export function ensureMonthlyPayrollAutoDeposit() {
     );
   });
 
-  savePayroll(next);
+  const extra = rows.filter(
+    (r) => !employees.some((e) => e.id === r.id) && !isPayrollDemoId(r.id) && !r.isDemo,
+  );
+  savePayroll([...next, ...extra]);
   localStorage.setItem(flagKey, "1");
   return true;
 }

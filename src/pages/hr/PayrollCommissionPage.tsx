@@ -14,7 +14,6 @@ import {
 import { parsePeriodKey, periodKeyOf } from "@/lib/islamPayrollEngine";
 import { IslamCommissionSheet } from "@/components/hr/IslamPayrollSheets";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
-import { PayrollDemoBar } from "@/components/hr/PayrollDemoBar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -67,7 +66,6 @@ export default function PayrollCommissionPage() {
         }
       />
       {!isEmployeePortal ? <PayrollSubnav /> : null}
-      {!isEmployeePortal ? <PayrollDemoBar periodKey={periodKey} /> : null}
       <div className="flex gap-3">
         <div>
           <Label className="text-xs">الشهر</Label>

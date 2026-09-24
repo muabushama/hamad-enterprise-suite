@@ -1,27 +1,26 @@
 import { useEffect, type ReactNode } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 
-function isEditingField(el: Element | null) {
-  if (!el || !(el instanceof HTMLElement)) return false;
-  const tag = el.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  if (el.isContentEditable) return true;
-  return Boolean(el.closest("input, textarea, select, [contenteditable='true']"));
-}
-
 /**
- * بعد وصول نسخة سحابية: نحدّث القوائم بدون إعادة تركيب الفورم،
- * عشان الكتابة في الحقول ما تتنضفّش ولا التركيز يضيع.
+ * مزامنة حية بدون إعادة تركيب الشاشة.
+ * التبويبات التانية تحدّث بياناتها عبر الحدث بعد ما localStorage يتغير.
  */
 export function CloudSyncBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
-    const refresh = () => {
-      if (isEditingField(document.activeElement)) return;
-      window.dispatchEvent(new Event("erp-catalog-updated"));
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || !event.key.startsWith("erp_")) return;
+      if (
+        event.key === "erp_cloud_sync_meta_v1" ||
+        event.key === "erp_cloud_sync_last_seen_v1" ||
+        event.key === "erp_cloud_sync_outbox_v1"
+      ) {
+        return;
+      }
+      window.dispatchEvent(new Event(ERP_CLOUD_SYNC_EVENT));
     };
-    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  return <div className="contents">{children}</div>;
+  return <>{children}</>;
 }

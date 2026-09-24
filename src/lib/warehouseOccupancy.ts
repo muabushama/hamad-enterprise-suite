@@ -1,25 +1,47 @@
 import { loadInventory } from "@/lib/inventoryStorage";
-import { loadWarehouses, saveWarehouses, notifyWarehousesUpdated } from "@/lib/warehouses";
+import { isUnplacedLocation } from "@/lib/placementLocation";
+import { isSideBay, loadWarehouses, notifyWarehousesUpdated, saveWarehouses, slotCountInBay, type Warehouse } from "@/lib/warehouses";
 
-/** إعادة حساب الإشغال من كميات المخزون الفعلية */
+export function warehouseSlotCapacity(w: Warehouse): number {
+  let slots = 0;
+  for (const room of w.rooms) {
+    for (const bay of room.bays) {
+      const count = slotCountInBay(bay);
+      slots += count > 0 ? count : isSideBay(bay) ? 1 : 0;
+    }
+  }
+  return slots;
+}
+
+export function warehouseEffectiveCapacity(w: Warehouse): number {
+  return w.capacity > 0 ? w.capacity : warehouseSlotCapacity(w);
+}
+
+function inventoryMatchesWarehouse(w: Warehouse, row: { warehouseCode?: string; warehouseName?: string }): boolean {
+  const code = String(w.code || "").toUpperCase();
+  const id = String(w.id || "");
+  const rowCode = String(row.warehouseCode || "").toUpperCase();
+  const matchName = Boolean(w.name && row.warehouseName === w.name);
+  const matchCode =
+    Boolean(rowCode) && (rowCode === code || row.warehouseCode === w.id || rowCode === id.toUpperCase());
+  return matchName || matchCode;
+}
+
+/** إعادة حساب الإشغال من الكميات المسكّنة فقط (بدون «غير محدد») */
 export function recomputeWarehouseOccupancy() {
   const inv = loadInventory([]);
   const warehouses = loadWarehouses();
 
   const next = warehouses.map((w) => {
-    const code = String(w.code || "").toUpperCase();
-    const id = String(w.id || "");
     const used = inv.reduce((sum, row) => {
       const q = Number(row.qty) || 0;
       if (q <= 0) return sum;
-      const rowCode = String(row.warehouseCode || "").toUpperCase();
-      const matchName = Boolean(w.name && row.warehouseName === w.name);
-      const matchCode =
-        Boolean(rowCode) &&
-        (rowCode === code || row.warehouseCode === w.id || rowCode === id.toUpperCase());
-      return matchName || matchCode ? sum + q : sum;
+      if (isUnplacedLocation(row.bayName, row.shelfName)) return sum;
+      if (!inventoryMatchesWarehouse(w, row)) return sum;
+      return sum + q;
     }, 0);
-    return { ...w, used };
+    const capacity = w.capacity > 0 ? w.capacity : warehouseSlotCapacity(w);
+    return { ...w, used, capacity: capacity || w.capacity };
   });
 
   saveWarehouses(next);

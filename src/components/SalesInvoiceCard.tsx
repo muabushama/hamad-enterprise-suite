@@ -297,11 +297,11 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
     padding: "6px 8px",
     border: `1px solid ${line}`,
   };
-  /** أسطر الجدول مع تكملة فراغات حتى 8 أسطر مثل النموذج الورقي */
-  const tableRows: (InvoiceCardItem | null)[] = [
-    ...items,
-    ...Array.from({ length: Math.max(0, 8 - items.length) }, () => null),
-  ];
+  const tableRows: InvoiceCardItem[] = items.filter((item) => {
+    const name = String(item.name || "").trim();
+    const qty = Number(item.qty) || 0;
+    return Boolean(name) && qty !== 0;
+  });
 
   return (
     <div
@@ -446,8 +446,8 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
         style={{
           display: "grid",
           gridTemplateColumns: "minmax(150px, 1.1fr) 2.4fr minmax(150px, 1.3fr)",
-          gap: 8,
-          padding: "10px 28px 0",
+          gap: 4,
+          padding: "8px 16px 0",
           alignItems: "stretch",
         }}
       >
@@ -478,7 +478,7 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(4, 1fr)",
-            gap: 6,
+            gap: 4,
           }}
         >
           <MiniCell label="سعر" value={`${featuredPrice} ج.م`} ink={ink} muted={muted} line={line} />
@@ -515,23 +515,6 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
           <MiniCell
             label="علامه تجاريه"
             value={textOr(featured.brand)}
-            ink={ink}
-            muted={muted}
-            line={line}
-          />
-          <MiniCell
-            label="اللجنه المنتجه"
-            value={textOr(featured.origin)}
-            ink={ink}
-            muted={muted}
-            line={line}
-          />
-
-          <MiniCell label="ملاحظه" value={textOr(featured.note)} ink={ink} muted={muted} line={line} />
-          <MiniCell label="الوحدة" value={textOr(featured.unit)} ink={ink} muted={muted} line={line} />
-          <MiniCell
-            label="الوحدة المضافه"
-            value={textOr(featured.addedUnit)}
             ink={ink}
             muted={muted}
             line={line}
@@ -598,7 +581,7 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
           display: "grid",
           gridTemplateColumns: "1.2fr 1fr",
           gap: 16,
-          padding: "14px 28px 18px",
+          padding: "8px 16px 10px",
         }}
       >
         <div
@@ -683,15 +666,14 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
       </div>
 
       {/* جدول الأصناف */}
-      <div style={{ padding: "0 28px 8px" }}>
+      <div style={{ padding: "0 16px 4px" }}>
         <table
           style={{
             width: "100%",
             borderCollapse: "collapse",
             fontSize: 12.5,
             border: `1px solid ${line}`,
-            borderRadius: 8,
-            overflow: "hidden",
+            height: "auto",
           }}
         >
           <thead>
@@ -699,11 +681,9 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
               {[
                 { h: "مسلسل", w: "48px", a: "center" as const },
                 { h: "اسم الصنف", w: "auto", a: "right" as const },
-                { h: "الوحدة", w: "64px", a: "center" as const },
-                { h: "الكميه", w: "58px", a: "center" as const },
-                { h: "السعر", w: "84px", a: "left" as const },
-                { h: "الاجمالي", w: "94px", a: "left" as const },
-                { h: "الملاحظات", w: "150px", a: "right" as const },
+                { h: "الكميه", w: "72px", a: "center" as const },
+                { h: "السعر", w: "90px", a: "left" as const },
+                { h: "الاجمالي", w: "100px", a: "left" as const },
               ].map((col) => (
                 <th
                   key={col.h}
@@ -722,9 +702,16 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
             </tr>
           </thead>
           <tbody>
-            {tableRows.map((item, i) => (
+            {tableRows.length === 0 ? (
+              <tr>
+                <td colSpan={5} style={{ padding: "16px 12px", textAlign: "center", color: muted }}>
+                  لا توجد أصناف
+                </td>
+              </tr>
+            ) : (
+              tableRows.map((item, i) => (
               <tr
-                key={i}
+                key={`${item.sku || item.name}-${i}`}
                 style={{
                   background: i % 2 === 0 ? "#fff" : soft,
                   borderBottom: `1px solid ${line}`,
@@ -732,7 +719,7 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
               >
                 <td
                   style={{
-                    padding: "9px 8px",
+                    padding: "8px",
                     textAlign: "center",
                     color: muted,
                     fontWeight: 600,
@@ -740,54 +727,32 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
                 >
                   {i + 1}
                 </td>
-                <td style={{ padding: "9px 12px", fontWeight: 700, minHeight: 20 }}>
-                  {item ? (
-                    <>
-                      <div>{item.name}</div>
-                      {item.sku ? (
-                        <div
-                          style={{ fontSize: 10, color: muted, fontWeight: 500, marginTop: 2 }}
-                          dir="ltr"
-                        >
-                          {item.sku}
-                        </div>
-                      ) : null}
-                      {item.category ? (
-                        <div style={{ fontSize: 10, color: muted, fontWeight: 500 }}>
-                          {item.category}
-                        </div>
-                      ) : null}
-                    </>
-                  ) : (
-                    "\u00A0"
-                  )}
+                <td style={{ padding: "6px 10px", fontWeight: 700 }}>
+                  <div>{item.name}</div>
                 </td>
-                <td style={{ padding: "9px 8px", textAlign: "center" }}>{item?.unit || ""}</td>
-                <td style={{ padding: "9px 8px", textAlign: "center", fontWeight: 700 }}>
-                  {item ? item.qty : ""}
+                <td style={{ padding: "8px", textAlign: "center", fontWeight: 700 }}>
+                  {item.qty}
                 </td>
                 <td
-                  style={{ padding: "9px 12px", textAlign: "left", fontVariantNumeric: "tabular-nums" }}
-                  dir={item ? "ltr" : "rtl"}
+                  style={{ padding: "8px 12px", textAlign: "left", fontVariantNumeric: "tabular-nums" }}
+                  dir="ltr"
                 >
-                  {item ? money(item.price) : ""}
+                  {money(item.price)}
                 </td>
                 <td
                   style={{
-                    padding: "9px 12px",
+                    padding: "8px 12px",
                     textAlign: "left",
                     fontWeight: 800,
                     fontVariantNumeric: "tabular-nums",
                   }}
-                  dir={item ? "ltr" : "rtl"}
+                  dir="ltr"
                 >
-                  {item ? money(item.total) : ""}
-                </td>
-                <td style={{ padding: "9px 10px", fontSize: 11, color: muted }}>
-                  {item ? item.note || (item.serial ? `سيريال: ${item.serial}` : "") : ""}
+                  {money(item.total)}
                 </td>
               </tr>
-            ))}
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -803,21 +768,7 @@ function PrintableInvoice({ invoice }: { invoice: InvoiceCardData }) {
         }}
       >
         <div style={{ fontSize: 12, color: muted }}>
-          {invoice.statement ? (
-            <div
-              style={{
-                border: `1px solid ${line}`,
-                borderRadius: 8,
-                padding: "12px 14px",
-                marginBottom: 12,
-                background: soft,
-              }}
-            >
-              <div style={{ fontWeight: 800, color: ink, marginBottom: 4, fontSize: 11 }}>البيان / ملاحظات</div>
-              <div style={{ color: ink }}>{invoice.statement}</div>
-            </div>
-          ) : null}
-          <div style={{ fontSize: 11, lineHeight: 1.8 }}>
+          <div style={{ fontSize: 11, lineHeight: 1.6 }}>
             • الأسعار بالجنيه المصري (ج.م)
             <br />
             • يُرجى الاحتفاظ بهذه الفاتورة للمراجعة

@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach } from "vitest";
 import { chartOfAccountsSeed } from "@/lib/chartOfAccounts";
 import { validateJournalLines, syncOperationMapFromChart } from "@/lib/accountingOperations";
-import { syncOperationMapFromChart } from "@/lib/accountingOperations";
-import { chartOfAccountsSeed } from "@/lib/chartOfAccounts";
+import { createPayrollJournal } from "@/lib/journalEntries";
+import { payrollPeriodJournalBreakdown, recomputeNet, type PayrollStoredRow } from "@/lib/payrollStorage";
 
 const defaultOperationMap = {
   cash: "1461",
@@ -10,12 +10,17 @@ const defaultOperationMap = {
   customers: "142",
   suppliers: "321",
   salesRevenue: "41",
-  salesReturns: "42",
+  salesReturns: "421",
+  salesDiscount: "422",
   salesVat: "3221",
   taxVatDebit: "1431",
   purchases: "511",
   payrollExpense: "531",
-  payrollLiability: "322",
+  payrollLiability: "3231",
+  payrollIncomeTax: "3222",
+  payrollSiExpense: "532",
+  payrollMartyrs: "3224",
+  purchaseReturns: "514",
   inventory: "1411",
   inventorySub: "1412",
   cogs: "51",
@@ -44,12 +49,18 @@ describe("chart of accounts v3", () => {
     expect(byRole("sales")).toBe("41");
     expect(byRole("tax_vat_credit")).toBe("3221");
     expect(byRole("purchases")).toBe("511");
+    expect(byRole("payroll_income_tax")).toBe("3222");
+    expect(byRole("payroll_martyrs")).toBe("3224");
+    expect(byRole("payroll_wages_payable")).toBe("3231");
+    expect(byRole("payroll_si_expense")).toBe("532");
+    expect(byRole("inventory_main")).toBe("1411");
+    expect(byRole("cogs")).toBe("51");
   });
 });
 
 describe("journal validation", () => {
   beforeEach(() => {
-    localStorage.setItem("erp_accounts_schema", "numeric-v3");
+    localStorage.setItem("erp_accounts_schema", "numeric-v7");
     localStorage.setItem("erp_accounts_v3", JSON.stringify(chartOfAccountsSeed));
   });
 
@@ -73,7 +84,7 @@ describe("journal validation", () => {
 
 describe("operation map sync", () => {
   beforeEach(() => {
-    localStorage.setItem("erp_accounts_schema", "numeric-v3");
+    localStorage.setItem("erp_accounts_schema", "numeric-v7");
     localStorage.setItem("erp_accounts_v3", JSON.stringify(chartOfAccountsSeed));
   });
 
@@ -83,5 +94,63 @@ describe("operation map sync", () => {
     expect(map.customers).toBe("142");
     expect(map.salesRevenue).toBe("41");
     expect(map.purchases).toBe("511");
+    expect(map.payrollLiability).toBe("3231");
+    expect(map.payrollIncomeTax).toBe("3222");
+    expect(map.payrollSiExpense).toBe("532");
+    expect(map.payrollMartyrs).toBe("3224");
+    expect(map.inventory).toBe("1411");
+  });
+});
+
+describe("payroll journal", () => {
+  beforeEach(() => {
+    localStorage.setItem("erp_accounts_schema", "numeric-v7");
+    localStorage.setItem("erp_accounts_v3", JSON.stringify(chartOfAccountsSeed));
+    localStorage.setItem("erp_journal_entries_v3", "[]");
+    localStorage.removeItem("erp_accounting_governance_v2");
+  });
+
+  it("posts a balanced payroll entry using tax/SI/martyrs accounts", () => {
+    const entry = createPayrollJournal({
+      periodKey: "2026-09",
+      grossTotal: 10000,
+      netTotal: 8000,
+      tax: 500,
+      employeeSi: 200,
+      companySi: 300,
+      martyrs: 5,
+      payFrom: "accrual",
+    });
+    const debit = entry.lines.reduce((s, l) => s + l.debit, 0);
+    const credit = entry.lines.reduce((s, l) => s + l.credit, 0);
+    expect(debit).toBe(credit);
+    expect(debit).toBeGreaterThan(0);
+    expect(entry.lines.find((l) => l.accountCode === "531")?.debit).toBe(10705);
+    expect(entry.lines.find((l) => l.accountCode === "532")?.debit).toBe(300);
+    expect(entry.lines.find((l) => l.accountCode === "3222")?.credit).toBe(500);
+    expect(entry.lines.find((l) => l.accountCode === "3224")?.credit).toBe(5);
+    expect(validateJournalLines(entry.lines)).toBeNull();
+  });
+
+  it("builds journal breakdown from payroll rows without dropping extra columns", () => {
+    const row = recomputeNet({
+      id: "EMP-TEST",
+      name: "اختبار",
+      code: "1",
+      baseSalary: "5000",
+      incentives: "0",
+      deductions: "0",
+      extraIncentive: "0",
+      extraDeduction: "0",
+      tax: "0",
+      insurance: "0",
+      net: "0",
+      companyInsurance: "400",
+      extra: { custom_note: "x" },
+    } as PayrollStoredRow);
+    const breakdown = payrollPeriodJournalBreakdown([row]);
+    expect(breakdown.grossTotal).toBeGreaterThan(0);
+    expect(breakdown.netTotal).toBeGreaterThan(0);
+    expect(row.extra?.custom_note).toBe("x");
   });
 });

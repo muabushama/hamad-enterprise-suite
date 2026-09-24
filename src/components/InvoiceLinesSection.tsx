@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { QtyInput } from "@/components/QtyInput";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -337,13 +338,9 @@ export function InvoiceLinesSection({
                   </div>
                   <div className="col-span-4 sm:col-span-2">
                     <Label className="text-xs">الكمية</Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      value={l.qty}
-                      onChange={(e) =>
-                        updateLine(l.id, { qty: Math.max(1, Number(e.target.value) || 1) })
-                      }
+                    <QtyInput
+                      value={Number(l.qty) || 0}
+                      onChange={(qty) => updateLine(l.id, { qty })}
                       className="h-10"
                     />
                   </div>

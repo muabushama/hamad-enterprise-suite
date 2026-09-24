@@ -16,6 +16,7 @@ import {
   currentPeriodKey,
   loadPayroll,
   payrollPeriodTotals,
+  payrollPeriodJournalBreakdown,
   recomputeNet,
   savePayroll,
   syncPayrollFromHr,
@@ -34,11 +35,11 @@ import {
 import { fmtMoney, n, parsePeriodKey, periodKeyOf } from "@/lib/islamPayrollEngine";
 import { createPayrollJournal } from "@/lib/journalEntries";
 import { IslamSalarySheet } from "@/components/hr/IslamPayrollSheets";
-import { applyLinkedEmployeeFields } from "@/lib/payrollEmployeeSync";
+import { applyLinkedEmployeeFields, payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 import { EmployeeStatement, SalaryPayslips } from "@/components/hr/IslamPayslips";
+import { EmployeeAdvancesCard, AdminAdvanceInbox } from "@/components/hr/EmployeeAdvancesCard";
 import { PayrollCustomItemsPanel, PayrollDebtsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
-import { PayrollDemoBar } from "@/components/hr/PayrollDemoBar";
 
 const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 
@@ -71,6 +72,7 @@ export default function PayrollPage() {
       if (el instanceof HTMLElement) {
         const tag = el.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return;
+        if (el.closest(".jexcel, .payroll-spreadsheet, [role='dialog']")) return;
       }
       reload(periodKey);
     };
@@ -88,7 +90,10 @@ export default function PayrollPage() {
 
   const visiblePayroll = useMemo(() => {
     let rows = payroll;
-    if (isEmployeePortal && employeeId) rows = rows.filter((p) => p.id === employeeId);
+    if (isEmployeePortal && employeeId) {
+      const mine = payslipRowForEmployee(employeeId, periodKey);
+      rows = mine ? [mine] : [];
+    }
     if (search.trim()) {
       const q = search.trim();
       rows = rows.filter((r) => (r.name + r.code + r.id).includes(q));
@@ -96,12 +101,18 @@ export default function PayrollPage() {
     if (jobFilter) rows = rows.filter((r) => r.jobTitle === jobFilter);
     if (employeeFilter) rows = rows.filter((r) => r.id === employeeFilter);
     return rows;
-  }, [payroll, isEmployeePortal, employeeId, search, jobFilter, employeeFilter]);
+  }, [payroll, isEmployeePortal, employeeId, periodKey, search, jobFilter, employeeFilter]);
 
   const jobs = useMemo(() => [...new Set(payroll.map((r) => r.jobTitle).filter(Boolean))] as string[], [payroll]);
   const monthLabel = AR_MONTHS[month] || "";
   const selected = visiblePayroll.find((r) => r.id === selectedId) || visiblePayroll[0];
+  const payslipRow = useMemo(() => {
+    if (selected) return selected;
+    if (isEmployeePortal && employeeId) return payslipRowForEmployee(employeeId, periodKey);
+    return undefined;
+  }, [selected, isEmployeePortal, employeeId, periodKey, payroll]);
   const totals = payrollPeriodTotals(visiblePayroll);
+  const journalTotals = payrollPeriodJournalBreakdown(visiblePayroll);
   const taxTotal = visiblePayroll.reduce((s, r) => s + n(r.monthlyIncomeTax), 0);
   const siTotal = visiblePayroll.reduce((s, r) => s + n(r.companyInsurance), 0);
   const extraTotal = visiblePayroll.reduce((s, r) => s + n(r.totalExtra), 0);
@@ -129,7 +140,16 @@ export default function PayrollPage() {
     }
     try {
       const run = transitionPayrollRun(periodKey, "paid", actor, "صرف من البنك");
-      createPayrollJournal({ periodKey, grossTotal: totals.grossTotal, netTotal: totals.netTotal, payFrom: "bank" });
+      createPayrollJournal({
+        periodKey,
+        grossTotal: journalTotals.grossTotal,
+        netTotal: journalTotals.netTotal,
+        tax: journalTotals.tax,
+        employeeSi: journalTotals.employeeSi,
+        companySi: journalTotals.companySi,
+        martyrs: journalTotals.martyrs,
+        payFrom: "bank",
+      });
       payroll.forEach((r) => applyDebtPayment(r.id, n(r.debtRepayment)));
       savePayrollRun({ ...run, journalRef: `PAYROLL-${periodKey}` });
       setStatus("paid");
@@ -145,8 +165,17 @@ export default function PayrollPage() {
       return;
     }
     try {
-      createPayrollJournal({ periodKey, grossTotal: totals.grossTotal, netTotal: totals.netTotal, payFrom: "accrual" });
-      toast.success("تم تسميع الاستحقاق على 531/322");
+      createPayrollJournal({
+        periodKey,
+        grossTotal: journalTotals.grossTotal,
+        netTotal: journalTotals.netTotal,
+        tax: journalTotals.tax,
+        employeeSi: journalTotals.employeeSi,
+        companySi: journalTotals.companySi,
+        martyrs: journalTotals.martyrs,
+        payFrom: "accrual",
+      });
+      toast.success("تم تسميع الاستحقاق على الرواتب والتأمينات والضريبة");
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -173,7 +202,6 @@ export default function PayrollPage() {
         }
       />
       {!isEmployeePortal ? <PayrollSubnav /> : null}
-      {!isEmployeePortal ? <PayrollDemoBar periodKey={periodKey} /> : null}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi label="إجمالي المستحق" value={fmtMoney(totals.grossTotal)} />
@@ -281,28 +309,62 @@ export default function PayrollPage() {
           {!isEmployeePortal ? <TabsTrigger value="debts">المديونية</TabsTrigger> : null}
         </TabsList>
         <TabsContent value="sheet" className="space-y-4">
-          <IslamSalarySheet
-            rows={visiblePayroll}
-            canEdit={canEdit}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            monthLabel={monthLabel}
-            year={year}
-            onPatch={(id, patch) => {
-              if (locked) {
-                toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
-                return;
-              }
-              setPayroll((prev) => prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r)));
-              applyLinkedEmployeeFields(id, patch);
-            }}
-          />
-          {selected ? (
+          {isEmployeePortal ? (
             <>
-              <EmployeeStatement row={selected} monthLabel={monthLabel} year={year} commissionNet={commissionOfSelected} />
-              <SalaryPayslips row={selected} monthLabel={monthLabel} year={year} />
+              {payslipRow ? (
+                <SalaryPayslips row={payslipRow} monthLabel={monthLabel} year={year} />
+              ) : (
+                <p className="text-sm text-muted-foreground">لا يوجد كشف مرتبات لك في {monthLabel} {year}.</p>
+              )}
+              {employeeId ? (
+                <EmployeeAdvancesCard
+                  employeeId={employeeId}
+                  employeeName={employeeName || ""}
+                  canRequest
+                />
+              ) : null}
             </>
-          ) : null}
+          ) : (
+            <>
+              <AdminAdvanceInbox actor={actor} canEdit={canEdit} />
+              <IslamSalarySheet
+                rows={visiblePayroll}
+                canEdit={canEdit}
+                useGrid
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                monthLabel={monthLabel}
+                year={year}
+                onReplaceRows={(next) => {
+                  if (locked) {
+                    toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
+                    return;
+                  }
+                  const shownIds = new Set(visiblePayroll.map((r) => r.id));
+                  const recomputed = next.map((r) => recomputeNet(r, periodKey));
+                  setPayroll((prev) => {
+                    const merged = [...recomputed, ...prev.filter((r) => !shownIds.has(r.id))];
+                    savePayroll(merged, periodKey);
+                    return merged;
+                  });
+                }}
+                onPatch={(id, patch) => {
+                  if (locked) {
+                    toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
+                    return;
+                  }
+                  setPayroll((prev) => prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r)));
+                  applyLinkedEmployeeFields(id, patch);
+                }}
+              />
+              {payslipRow ? (
+                <SalaryPayslips row={payslipRow} monthLabel={monthLabel} year={year} />
+              ) : null}
+              {selected ? (
+                <EmployeeStatement row={selected} monthLabel={monthLabel} year={year} commissionNet={commissionOfSelected} />
+              ) : null}
+            </>
+          )}
         </TabsContent>
         <TabsContent value="settings">
           <PayrollSettingsPanel canEdit={canEdit || (Boolean(isAdmin) && !locked)} onSaved={() => reload(periodKey)} />
@@ -311,7 +373,7 @@ export default function PayrollPage() {
           <PayrollCustomItemsPanel canEdit={canEdit} onChanged={() => reload(periodKey)} />
         </TabsContent>
         <TabsContent value="debts">
-          <PayrollDebtsPanel canEdit={canEdit} />
+          <PayrollDebtsPanel canEdit={canEdit} actor={actor} />
         </TabsContent>
       </Tabs>
     </div>

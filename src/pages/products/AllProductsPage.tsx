@@ -15,6 +15,17 @@ import {
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { toast } from "sonner";
+import { getAvailableQty } from "@/lib/stockMovementsStorage";
+
+function availableQtyFor(p: CatalogProduct): number {
+  const keys = [p.warehouseSku, p.sku, p.id].map((x) => String(x || "").trim()).filter(Boolean);
+  let qty = 0;
+  for (const key of keys) {
+    qty = Math.max(qty, getAvailableQty(key));
+  }
+  if (qty > 0) return qty;
+  return Math.max(0, Number(p.openingQty) || 0);
+}
 
 const VIEW_KEY = "erp_products_all_view_v1";
 type ViewMode = "table" | "cards";
@@ -103,6 +114,11 @@ export default function AllProductsPage() {
     { key: "nameAr", label: "اسم المنتج" },
     { key: "sku", label: "كود المنتج" },
     {
+      key: "availableQty",
+      label: "الكمية المتاحة",
+      render: (_: unknown, row: CatalogProduct) => availableQtyFor(row).toLocaleString("ar-EG"),
+    },
+    {
       key: "brandPath",
       label: "العلامة / التفريعات",
       render: (_: unknown, row: CatalogProduct) => row.brandPath || row.brand || "—",
@@ -131,7 +147,7 @@ export default function AllProductsPage() {
     <div className="space-y-6">
       <PageHeader
         title="جميع المنتجات"
-        subtitle="قائمة كاملة بكل المنتجات — اعرضها كجدول أو كروت"
+        subtitle="كل منتجات الكتالوج مع الكمية المتاحة للبيع"
         actionLabel="إضافة منتج"
         onAction={() => navigate("/products/new")}
         onPrint={() => printTable({ title: "جميع المنتجات", columns, data: rows })}
@@ -216,6 +232,9 @@ export default function AllProductsPage() {
                   </p>
                   <p className="line-clamp-1 text-[11px] text-muted-foreground">
                     {row.categoryPath || "بدون تصنيف"}
+                  </p>
+                  <p className="text-xs font-bold text-primary">
+                    الكمية المتاحة: {availableQtyFor(row).toLocaleString("ar-EG")}
                   </p>
                   <div className="mt-auto flex items-center justify-between gap-1 pt-2">
                     <StatusBadge status={row.showInSales !== false ? "active" : "inactive"} />

@@ -16,7 +16,6 @@ import {
 import { computeIslamAnnualBonus, fmtMoney, n } from "@/lib/islamPayrollEngine";
 import { IslamAnnualSheet } from "@/components/hr/IslamPayrollSheets";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
-import { PayrollDemoBar } from "@/components/hr/PayrollDemoBar";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -68,9 +67,6 @@ export default function PayrollAnnualPage() {
         }
       />
       {!isEmployeePortal ? <PayrollSubnav /> : null}
-      {!isEmployeePortal ? (
-        <PayrollDemoBar periodKey={`${year}-${String(new Date().getMonth() + 1).padStart(2, "0")}`} />
-      ) : null}
       <div>
         <Label className="text-xs">السنة</Label>
         <Input className="w-28" type="number" value={year} onChange={(e) => setYear(Number(e.target.value) || year)} />

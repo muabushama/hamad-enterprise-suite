@@ -84,7 +84,7 @@ export function loadCustomers(fallback: Customer[] = DEFAULT_CUSTOMERS): Custome
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as Customer[];
     if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : fallback;
-    if (parsed.length === 0) return isSeedDataDisabled() ? [] : fallback;
+    if (parsed.length === 0) return [];
     return normalizeCustomers(parsed);
   } catch {
     return isSeedDataDisabled() ? [] : fallback;

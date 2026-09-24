@@ -75,5 +75,45 @@ export function applyEmployeeToCurrentPayroll(emp: StoredEmployee) {
 }
 
 export function loadEmployeePayrollRow(employeeId: string, periodKey?: string): PayrollStoredRow | undefined {
-  return loadPayroll(periodKey || currentPeriodKey()).find((r) => r.id === employeeId);
+  return findPayrollRowForEmployee(employeeId, periodKey);
+}
+
+/** صف كشف المرتبات الخاص بالموظف — بالكود أو الاسم لو المعرّف مختلف */
+export function findPayrollRowForEmployee(employeeId: string, periodKey?: string): PayrollStoredRow | undefined {
+  if (!employeeId) return undefined;
+  const key = periodKey || currentPeriodKey();
+  const rows = loadPayroll(key);
+  const emp = loadEmployees(DEFAULT_EMPLOYEES).find((e) => e.id === employeeId);
+  return (
+    rows.find((r) => r.id === employeeId) ||
+    (emp?.salaryCode ? rows.find((r) => String(r.code || "") === String(emp.salaryCode)) : undefined) ||
+    (emp?.name ? rows.find((r) => r.name === emp.name) : undefined)
+  );
+}
+
+/** بون الموظف: من الكشف إن وُجد، وإلا من بيانات ملف الموظف */
+export function payslipRowForEmployee(employeeId: string, periodKey?: string): PayrollStoredRow | undefined {
+  const key = periodKey || currentPeriodKey();
+  const found = findPayrollRowForEmployee(employeeId, key);
+  if (found) return found;
+  const emp = loadEmployees(DEFAULT_EMPLOYEES).find((e) => e.id === employeeId);
+  if (!emp) return undefined;
+  return recomputeNet(
+    {
+      id: emp.id,
+      name: emp.name,
+      code: emp.salaryCode || emp.id,
+      jobTitle: emp.position || "",
+      baseSalary: emp.salary || "0",
+      incentives: "0",
+      deductions: "0",
+      extraIncentive: "0",
+      extraDeduction: "0",
+      tax: "0",
+      insurance: "0",
+      net: "0",
+      periodKey: key,
+    },
+    key,
+  );
 }
