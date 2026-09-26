@@ -1,7 +1,7 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import type { CustomerCustomField } from "@/lib/customersStorage";
-import { getCustomerOpening } from "@/lib/customersStorage";
-import { getSupplierOpening } from "@/lib/suppliersStorage";
+import { customerArOpening, getCustomerOpening } from "@/lib/customersStorage";
+import { getSupplierOpeningEgp } from "@/lib/suppliersStorage";
 import { buildPartyLedger } from "@/lib/partyLedger";
 
 const KEY = "erp_customer_suppliers_v1";
@@ -88,7 +88,7 @@ export function getCustomerSupplierLedger(row: CustomerSupplier) {
     salesperson: "",
     openingBalance: row.openingBalanceCustomer,
   });
-  const suppOpening = getSupplierOpening({
+  const suppOpening = getSupplierOpeningEgp({
     id: row.id,
     name: row.name,
     country: row.country || "مصر",
@@ -98,7 +98,7 @@ export function getCustomerSupplierLedger(row: CustomerSupplier) {
     status: row.status,
     openingBalance: row.openingBalanceSupplier,
   });
-  const asCustomer = buildPartyLedger("customer", row.id, custOpening);
+  const asCustomer = buildPartyLedger("customer", row.id, customerArOpening(custOpening));
   const asSupplier = buildPartyLedger("supplier", row.id, suppOpening);
   return { asCustomer, asSupplier, customerOpening: custOpening, supplierOpening: suppOpening };
 }

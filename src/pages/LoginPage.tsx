@@ -60,7 +60,16 @@ export default function LoginPage() {
     if (rememberMe) saveRememberedLogin(email, password);
     else clearRememberedLogin();
     toast.success("تم تسجيل الدخول بنجاح");
-    navigate("/");
+    const mode = (() => {
+      try {
+        const raw = sessionStorage.getItem("erp_demo_session");
+        if (!raw) return "";
+        return (JSON.parse(raw) as { mode?: string }).mode || "";
+      } catch {
+        return "";
+      }
+    })();
+    navigate(mode === "employee" || mode === "hr" ? "/home" : "/");
   };
 
   return (
@@ -112,10 +121,12 @@ export default function LoginPage() {
                   <div className="login-input-shell">
                     <Input
                       id="email"
-                      type="email"
+                      type="text"
+                      inputMode="email"
+                      autoComplete="username"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="example@company.com"
+                      placeholder="البريد أو كود الموظف مثل EMP-011"
                       className="mt-0"
                       dir="ltr"
                     />

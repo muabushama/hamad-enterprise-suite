@@ -15,7 +15,7 @@ import {
 import { getLatestClosing } from "@/lib/accountingGovernance";
 import { loadAccounts, mainSectionLabels, type MainSection, type Account } from "@/lib/accounts";
 import { loadCustomers, getCustomerOpening } from "@/lib/customersStorage";
-import { loadSuppliers, getSupplierOpening } from "@/lib/suppliersStorage";
+import { loadSuppliers, getSupplierOpeningEgp } from "@/lib/suppliersStorage";
 import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 import { loadPurchaseInvoiceRows, loadPurchaseReturnRows } from "@/lib/purchaseInvoicesStorage";
 
@@ -155,8 +155,8 @@ export default function FinancialReportsPage() {
     return creditNature ? -value : value;
   };
   const partyTotals = useMemo(() => {
-    const customerOpenings = loadCustomers().reduce((sum, c) => sum + getCustomerOpening(c), 0);
-    const supplierOpenings = loadSuppliers().reduce((sum, s) => sum + getSupplierOpening(s), 0);
+    const customerOpenings = loadCustomers().reduce((sum, c) => sum + -getCustomerOpening(c), 0);
+    const supplierOpenings = loadSuppliers().reduce((sum, s) => sum + getSupplierOpeningEgp(s), 0);
     const customerAccountOpening = accounts
       .filter((a) => a.code === "142" || a.code.startsWith("142"))
       .reduce((sum, a) => sum + (a.openingBalance || 0), 0);

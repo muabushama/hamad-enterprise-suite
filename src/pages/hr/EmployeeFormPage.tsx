@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FormCard } from "@/components/FormCard";
 import { toast } from "sonner";
 import { OWNER_ADMIN_EMAIL, hashAccountPassword } from "@/lib/demoAuth";
+import { syncPortalLoginFromEmployee } from "@/lib/portalLogins";
 import { n as parseNum } from "@/lib/islamPayrollEngine";
 import {
   DEFAULT_EMPLOYEES,
@@ -493,6 +494,7 @@ export default function EmployeeFormPage() {
         ...buildExtraFields(),
       };
       saveEmployees([row, ...list]);
+      if (row.loginEmail && row.loginPasswordHash) syncPortalLoginFromEmployee(row);
       applyEmployeeToCurrentPayroll(row);
       toast.success("تم إضافة الموظف");
     } else if (editId) {
@@ -528,6 +530,7 @@ export default function EmployeeFormPage() {
         ...buildExtraFields(),
       };
       saveEmployees(list.map((e) => (e.id === editId ? row : e)));
+      if (row.loginEmail && row.loginPasswordHash) syncPortalLoginFromEmployee(row);
       applyEmployeeToCurrentPayroll(row);
       toast.success("تم تعديل بيانات الموظف");
     }
@@ -820,12 +823,14 @@ export default function EmployeeFormPage() {
             <div>
               <Label className="text-xs">بريد الدخول</Label>
               <Input
-                type="email"
+                type="text"
+                inputMode="email"
                 dir="ltr"
                 className="font-mono"
+                autoComplete="username"
                 value={form.loginEmail}
                 onChange={(e) => setForm({ ...form, loginEmail: e.target.value })}
-                placeholder="emp.name@company.com"
+                placeholder="emp.name@company.com أو EMP-011"
               />
             </div>
             <div>

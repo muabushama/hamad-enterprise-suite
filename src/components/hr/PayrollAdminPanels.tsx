@@ -331,18 +331,26 @@ export function PayrollCustomItemsPanel({ canEdit, onChanged }: { canEdit: boole
   );
 }
 
-export function PayrollDebtsPanel({ canEdit, actor = "admin" }: { canEdit: boolean; actor?: string }) {
+export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { canEdit: boolean; actor?: string; onChanged?: () => void }) {
   const [rows, setRows] = useState<EmployeeDebt[]>(() => loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
   const employees = loadEmployees(DEFAULT_EMPLOYEES);
 
   const persist = (next: EmployeeDebt[]) => {
     setRows(next);
     saveEmployeeDebts(next);
+    onChanged?.();
   };
 
   return (
     <div className="space-y-4">
-    <AdminAdvanceInbox actor={actor} canEdit={canEdit} />
+    <AdminAdvanceInbox
+      actor={actor}
+      canEdit={canEdit}
+      onApproved={() => {
+        setRows(loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
+        onChanged?.();
+      }}
+    />
     <Card>
       <CardHeader className="pb-2 flex-row items-center justify-between">
         <CardTitle className="text-sm">المديونيات والسلف</CardTitle>

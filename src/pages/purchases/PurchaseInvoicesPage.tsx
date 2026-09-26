@@ -44,7 +44,7 @@ import {
 } from "@/lib/productCatalogStorage";
 import { NamedPricesEditor } from "@/components/NamedPricesEditor";
 import { loadSuppliers } from "@/lib/suppliersStorage";
-import { listPurchaseParties, findPurchaseParty } from "@/lib/partyOptions";
+import { listPurchaseParties, findPurchaseParty, purchasePartyOpening } from "@/lib/partyOptions";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { MapLocationPicker } from "@/components/MapLocationPicker";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1128,7 +1128,7 @@ export default function PurchaseInvoicesPage() {
     const sid = form.supplierId || form.supplierIds[0];
     if (!sid) return null;
     try {
-      const live = partyLiveBalance("supplier", sid, 0);
+      const live = partyLiveBalance("supplier", sid, purchasePartyOpening(sid));
       const ledger = buildPartyLedger("supplier", sid, 0);
       const lastPay = [...ledger.rows].reverse().find((r) => r.refType === "payment" || r.credit > 0);
       return {

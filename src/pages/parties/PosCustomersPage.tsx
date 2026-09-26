@@ -14,7 +14,7 @@ import {
   nextCustomerId,
   type Customer,
 } from "@/lib/customersStorage";
-import { loadPosInvoiceRows, POS_WALK_IN_ID, ensurePosWalkInCustomer } from "@/lib/posInvoicesStorage";
+import { loadPosInvoiceRows, POS_WALK_IN_ID, POS_INVOICES_UPDATED_EVENT, markPosWalkInRemoved, posInvoiceAmount } from "@/lib/posInvoicesStorage";
 import { getJournalEntries } from "@/lib/journalEntries";
 import { StatusBadge } from "@/components/StatusBadge";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -22,10 +22,7 @@ import { Eye, Pencil, Trash2 } from "lucide-react";
 
 export default function PosCustomersPage() {
   const navigate = useNavigate();
-  const [customers, setCustomers] = useState<Customer[]>(() => {
-    ensurePosWalkInCustomer();
-    return loadCustomers();
-  });
+  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [viewing, setViewing] = useState<Customer | null>(null);
@@ -36,7 +33,13 @@ export default function PosCustomersPage() {
     saveCustomers(customers);
   }, [customers]);
 
-  const invoices = useMemo(() => loadPosInvoiceRows(), [customers]);
+  const [invoiceTick, setInvoiceTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => setInvoiceTick((t) => t + 1);
+    window.addEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+  }, []);
+  const invoices = useMemo(() => loadPosInvoiceRows(), [customers, invoiceTick]);
 
   const posIds = useMemo(() => {
     const ids = new Set<string>();
@@ -51,7 +54,7 @@ export default function PosCustomersPage() {
     .map((c) => {
       const theirs = invoices.filter((inv) => inv.customerId === c.id || inv.customer === c.name);
       const last = theirs[0];
-      const total = theirs.reduce((s, inv) => s + (Number(String(inv.amount).replace(/,/g, "")) || 0), 0);
+      const total = theirs.reduce((s, inv) => s + posInvoiceAmount(inv), 0);
       return {
         ...c,
         invoicesCount: theirs.length,
@@ -136,11 +139,9 @@ export default function PosCustomersPage() {
           <Button variant="ghost" size="icon" className="h-8 w-8" title="تعديل" onClick={() => openEdit(row)}>
             <Pencil className="h-4 w-4" />
           </Button>
-          {row.id !== POS_WALK_IN_ID ? (
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" title="حذف" onClick={() => setDeleteItem(row)}>
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          ) : null}
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" title="حذف" onClick={() => setDeleteItem(row)}>
+            <Trash2 className="h-4 w-4" />
+          </Button>
         </div>
       ),
     },
@@ -190,9 +191,10 @@ export default function PosCustomersPage() {
         open={!!deleteItem}
         onOpenChange={(v) => { if (!v) setDeleteItem(null); }}
         title="حذف عميل نقطة البيع"
-        description={deleteItem ? `حذف «${deleteItem.name}» من قائمة العملاء؟` : ""}
+        description={deleteItem ? `حذف «${deleteItem.name}» من قائمة العملاء؟ الفواتير القديمة تبقى في السجل.` : ""}
         onConfirm={() => {
           if (!deleteItem) return;
+          if (deleteItem.id === POS_WALK_IN_ID) markPosWalkInRemoved();
           setCustomers((prev) => prev.filter((c) => c.id !== deleteItem.id));
           setDeleteItem(null);
           toast.success("تم حذف العميل");

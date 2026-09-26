@@ -5,7 +5,8 @@ import { DataTable } from "@/components/DataTable";
 import { StatCard } from "@/components/StatCard";
 import { Wallet } from "lucide-react";
 import { printTable } from "@/lib/printUtils";
-import { loadSuppliers, getSupplierOpening } from "@/lib/suppliersStorage";
+import { loadSuppliers, getSupplierOpening, getSupplierOpeningEgp } from "@/lib/suppliersStorage";
+import { fromEGP } from "@/lib/currencyRatesStorage";
 import { buildPartyLedger } from "@/lib/partyLedger";
 import { formatCurrency } from "@/lib/accounts";
 
@@ -13,7 +14,10 @@ export default function SupplierLedgerPage() {
   const { id } = useParams();
   const supplier = useMemo(() => loadSuppliers().find((s) => s.id === id), [id]);
   const opening = supplier ? getSupplierOpening(supplier) : 0;
-  const ledger = useMemo(() => buildPartyLedger("supplier", id || "", opening), [id, opening]);
+  const openingEgp = supplier ? getSupplierOpeningEgp(supplier) : 0;
+  const ledger = useMemo(() => buildPartyLedger("supplier", id || "", openingEgp), [id, openingEgp]);
+  const currency = supplier?.currency || "EGP";
+  const closingFx = fromEGP(ledger.closing, currency);
 
   const columns = [
     { key: "date", label: "التاريخ" },
@@ -37,8 +41,8 @@ export default function SupplierLedgerPage() {
         onPrint={() => printTable({ title: `دفتر أستاذ ${supplier?.name || id}`, columns, data: rows })}
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <StatCard title="الرصيد الافتتاحي" value={formatCurrency(opening)} icon={Wallet} iconColor="bg-info/10 text-info" />
-        <StatCard title="الرصيد الحالي (مستحق للمورد)" value={formatCurrency(ledger.closing)} icon={Wallet} iconColor="bg-primary/10 text-primary" />
+        <StatCard title="الرصيد الافتتاحي" value={`${opening.toLocaleString("en-US")} ${currency}`} icon={Wallet} iconColor="bg-info/10 text-info" />
+        <StatCard title="الرصيد الحالي (مستحق للمورد)" value={`${closingFx.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency}`} icon={Wallet} iconColor="bg-primary/10 text-primary" />
       </div>
       <DataTable columns={columns} data={rows} />
     </div>

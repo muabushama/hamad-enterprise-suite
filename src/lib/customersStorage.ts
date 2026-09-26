@@ -134,7 +134,7 @@ function normalizeCustomers(rows: Customer[]): Customer[] {
   });
 }
 
-/** الرصيد الافتتاحي فقط — لا يستخدم عمود العرض الحيّ (balance) */
+/** الرصيد الافتتاحي كما أدخله المستخدم — الموجب يعني له (دائن) */
 export function getCustomerOpening(c: Customer): number {
   const opening = parseOpeningAmount(c.openingBalance);
   if (opening !== null) return opening;
@@ -143,6 +143,15 @@ export function getCustomerOpening(c: Customer): number {
     return parseOpeningAmount(c.balance) ?? 0;
   }
   return 0;
+}
+
+/**
+ * قيمة الافتتاحي داخل دفتر المدينين:
+ * الموجب في الفورم = ليه فيُطرح من عليه (إشارة سالبة في AR).
+ */
+export function customerArOpening(customerOrOpening: Customer | number): number {
+  const opening = typeof customerOrOpening === "number" ? customerOrOpening : getCustomerOpening(customerOrOpening);
+  return -opening;
 }
 
 export function getCustomerWallet(c: Customer): number {

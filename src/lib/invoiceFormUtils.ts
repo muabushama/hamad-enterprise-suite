@@ -16,8 +16,24 @@ export function formatMoney(n: number) {
   return Math.round(n).toLocaleString("en-US");
 }
 
-export function parseAmount(s: string) {
-  return Number(String(s).replace(/,/g, "")) || 0;
+export function parseAmount(s: string | number | undefined | null) {
+  if (typeof s === "number") return Number.isFinite(s) ? s : 0;
+  const normalized = String(s ?? "")
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٬،]/g, "")
+    .replace(/,/g, "")
+    .replace(/[^\d.-]/g, "");
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function localIsoDate(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function linesToStored(lines: InvoiceLine[]): StoredInvoiceItem[] {

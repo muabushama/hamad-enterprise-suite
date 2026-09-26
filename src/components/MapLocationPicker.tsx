@@ -28,6 +28,12 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
     (async () => {
       const L = await import("leaflet");
       await import("leaflet/dist/leaflet.css");
+      delete (L.Icon.Default.prototype as { _getIconUrl?: unknown })._getIconUrl;
+      L.Icon.Default.mergeOptions({
+        iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+        iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
+        shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
+      });
       if (cancelled || !mapEl.current) return;
       const start = parseLatLng(value) || CAIRO;
       if (mapRef.current) {
@@ -101,14 +107,24 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
 
   return (
     <div className="space-y-1">
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-9 w-9 shrink-0"
+          title="اختيار الموقع على الخريطة"
+          onClick={() => setOpen(true)}
+        >
+          <MapPin className="h-5 w-5 text-primary" />
+        </Button>
         <Input
+          className="min-w-0 flex-1"
           value={value || ""}
           onChange={(e) => onChange(e.target.value)}
           placeholder="أو إحداثيات مثل 30.0444,31.2357 — الصق لينك Google Maps"
         />
         <Button type="button" variant="outline" className="shrink-0 gap-1" onClick={() => setOpen(true)}>
-          <MapPin className="h-4 w-4" />
           فتح الخرائط
         </Button>
         <Button type="button" variant="secondary" className="shrink-0 gap-1" onClick={useCurrentLocation}>

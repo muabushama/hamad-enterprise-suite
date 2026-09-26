@@ -74,3 +74,8 @@ export function buildPartyLedger(
 export function partyLiveBalance(partyType: PartyType, partyId: string, opening: number): number {
   return buildPartyLedger(partyType, partyId, opening).closing;
 }
+
+/** رصيد العميل الحي بعد اعتبار الافتتاحي الموجب ليه */
+export function customerLiveAr(partyId: string, openingDisplay: number): number {
+  return partyLiveBalance("customer", partyId, -openingDisplay);
+}

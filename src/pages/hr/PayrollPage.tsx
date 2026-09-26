@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import {
+  applyDebtInstallmentsToPayroll,
   currentPeriodKey,
   loadPayroll,
   payrollPeriodTotals,
@@ -24,11 +25,11 @@ import {
 } from "@/lib/payrollStorage";
 import {
   PAYROLL_STATUS_LABEL,
-  applyDebtPayment,
   isPayrollLocked,
   loadCommissions,
   loadPayrollRun,
   savePayrollRun,
+  settleDebtPeriod,
   transitionPayrollRun,
   type PayrollRunStatus,
 } from "@/lib/payrollIslamStorage";
@@ -61,7 +62,11 @@ export default function PayrollPage() {
   const [tab, setTab] = useState("sheet");
 
   const reload = (key = periodKey) => {
-    setPayroll(loadPayroll(key));
+    if (!isEmployeePortal) {
+      setPayroll(applyDebtInstallmentsToPayroll(key));
+    } else {
+      setPayroll(loadPayroll(key));
+    }
     setStatus(loadPayrollRun(key)?.status || "draft");
   };
 
@@ -121,6 +126,9 @@ export default function PayrollPage() {
   const changeStatus = (next: PayrollRunStatus) => {
     try {
       const run = transitionPayrollRun(periodKey, next, actor);
+      if (next === "approved" || next === "paid") {
+        payroll.forEach((r) => settleDebtPeriod(r.id, periodKey, n(r.debtRepayment), r.name));
+      }
       setStatus(run.status);
       if (next === "approved") toast.success("اعتُمد الكشف وجُمدت إعدادات الفترة");
       else toast.success(`حالة الكشف: ${PAYROLL_STATUS_LABEL[next]}`);
@@ -150,7 +158,9 @@ export default function PayrollPage() {
         martyrs: journalTotals.martyrs,
         payFrom: "bank",
       });
-      payroll.forEach((r) => applyDebtPayment(r.id, n(r.debtRepayment)));
+      payroll.forEach((r) => {
+        settleDebtPeriod(r.id, periodKey, n(r.debtRepayment), r.name);
+      });
       savePayrollRun({ ...run, journalRef: `PAYROLL-${periodKey}` });
       setStatus("paid");
       toast.success(`تم صرف المرتبات: صافي ${totals.netTotal.toLocaleString("ar-EG")} ج.م`);
@@ -326,7 +336,7 @@ export default function PayrollPage() {
             </>
           ) : (
             <>
-              <AdminAdvanceInbox actor={actor} canEdit={canEdit} />
+              <AdminAdvanceInbox actor={actor} canEdit={canEdit} onApproved={() => reload(periodKey)} />
               <IslamSalarySheet
                 rows={visiblePayroll}
                 canEdit={canEdit}
@@ -335,6 +345,8 @@ export default function PayrollPage() {
                 onSelect={setSelectedId}
                 monthLabel={monthLabel}
                 year={year}
+                periodKey={periodKey}
+                onSheetReset={() => reload(periodKey)}
                 onReplaceRows={(next) => {
                   if (locked) {
                     toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
@@ -373,7 +385,7 @@ export default function PayrollPage() {
           <PayrollCustomItemsPanel canEdit={canEdit} onChanged={() => reload(periodKey)} />
         </TabsContent>
         <TabsContent value="debts">
-          <PayrollDebtsPanel canEdit={canEdit} actor={actor} />
+          <PayrollDebtsPanel canEdit={canEdit} actor={actor} onChanged={() => reload(periodKey)} />
         </TabsContent>
       </Tabs>
     </div>

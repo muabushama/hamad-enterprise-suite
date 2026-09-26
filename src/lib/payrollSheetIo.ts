@@ -49,13 +49,45 @@ function blankPayrollRow(id: string, name: string, code?: string): PayrollStored
   return { ...createBlankPayrollRow(name, code), id };
 }
 
+export type PayrollImportMode = "merge" | "replace";
+
+/**
+ * وضع الاستبدال يبني الشيت من الملف لوحده: الأعمدة بترتيب الملف،
+ * وأي عمود نظامي مش موجود في الملف يتخفى بدل ما يتحذف.
+ */
+function columnsFromHeaders(headers: string[], columns: PayrollSheetColumn[]): PayrollSheetColumn[] {
+  const used = new Set<string>();
+  const ordered: PayrollSheetColumn[] = [];
+  headers.forEach((label, index) => {
+    if (!label) return;
+    const found =
+      columns.find((c) => norm(c.label) === label && !used.has(c.key)) ||
+      columns.find((c) => c.key === label && !used.has(c.key));
+    if (found) {
+      used.add(found.key);
+      ordered.push({ ...found, hidden: false });
+      return;
+    }
+    const key = `${newCustomColumnKey()}_${index}`;
+    used.add(key);
+    ordered.push({ key, label, custom: true });
+  });
+  const rest = columns.filter((c) => !used.has(c.key)).map((c) => ({ ...c, hidden: true }));
+  return ordered.length ? [...ordered, ...rest] : columns;
+}
+
 export function mergeImportedPayrollSheet(
   existing: PayrollStoredRow[],
   columns: PayrollSheetColumn[],
   aoa: unknown[][],
+  mode: PayrollImportMode = "merge",
 ): { rows: PayrollStoredRow[]; columns: PayrollSheetColumn[] } {
   if (!aoa.length) return { rows: existing, columns };
   const headers = (aoa[0] || []).map((h) => norm(h));
+  if (mode === "replace") {
+    const replaced = columnsFromHeaders(headers, columns);
+    return mergeImportedPayrollSheet([], replaced, aoa, "merge");
+  }
   const nextCols = [...columns];
   const mapped = headers.map((label, index) => {
     if (!label) return null;

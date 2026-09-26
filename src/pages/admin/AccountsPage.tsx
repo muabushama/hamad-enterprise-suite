@@ -13,8 +13,9 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Edit, KeyRound, Plus, Shield, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
-import { OWNER_ADMIN_EMAIL, hashAccountPassword } from "@/lib/demoAuth";
+import { OWNER_ADMIN_EMAIL, accountHasLogin, hashAccountPassword } from "@/lib/demoAuth";
 import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { loadPortalLogins, normalizeLoginId, removePortalLogin, upsertPortalLogin } from "@/lib/portalLogins";
 import { loadHrStaff, saveHrStaff, type HrStaffRecord } from "@/lib/hrStaffStorage";
 import {
   PERMISSION_GROUPS,
@@ -31,11 +32,11 @@ function emailUsed(
   email: string,
   opts: { ignoreEmployeeId?: string; ignoreStaffId?: string }
 ) {
-  const e = email.trim().toLowerCase();
+  const e = normalizeLoginId(email);
   if (!e) return false;
   if (e === OWNER_ADMIN_EMAIL.toLowerCase()) return "admin";
   const emp = loadEmployees(DEFAULT_EMPLOYEES).find(
-    (x) => x.loginEmail?.trim().toLowerCase() === e && x.id !== opts.ignoreEmployeeId
+    (x) => normalizeLoginId(x.loginEmail || "") === e && x.id !== opts.ignoreEmployeeId
   );
   if (emp) return "employee";
   const staff = loadHrStaff().find(
@@ -118,20 +119,23 @@ export default function AccountsPage() {
 
   const persistEmployees = (next: StoredEmployee[]) => {
     setEmployees(next);
-    saveEmployees(next);
+    if (!saveEmployees(next)) {
+      toast.message("حساب الدخول اتحفظ. قائمة الموظفين كبيرة وممكن التخزين المحلي يكون ممتلئ.");
+    }
   };
   const persistStaff = (next: HrStaffRecord[]) => {
     setStaff(next);
     saveHrStaff(next);
   };
 
+  const portalIds = useMemo(() => new Set(loadPortalLogins().map((x) => x.employeeId)), [employees]);
   const withLogin = useMemo(
-    () => employees.filter((e) => e.loginEmail?.trim() && e.loginPassword),
-    [employees]
+    () => employees.filter((e) => accountHasLogin(e) || portalIds.has(e.id)),
+    [employees, portalIds]
   );
   const withoutLogin = useMemo(
-    () => employees.filter((e) => !e.loginEmail?.trim() || !e.loginPassword),
-    [employees]
+    () => employees.filter((e) => !accountHasLogin(e) && !portalIds.has(e.id)),
+    [employees, portalIds]
   );
 
   const openEmpAccount = (row?: StoredEmployee) => {
@@ -147,9 +151,9 @@ export default function AccountsPage() {
       toast.error("اختر موظفاً");
       return;
     }
-    const email = empEmail.trim();
+    const email = normalizeLoginId(empEmail);
     if (!email) {
-      toast.error("أدخل بريد الدخول");
+      toast.error("أدخل بريد الدخول أو كود الموظف");
       return;
     }
     const used = emailUsed(email, { ignoreEmployeeId: empTargetId });
@@ -168,20 +172,37 @@ export default function AccountsPage() {
       toast.error("أدخل كلمة المرور للحساب الجديد");
       return;
     }
-    const hash = pwd ? await hashAccountPassword(pwd) : current.loginPasswordHash;
-    persistEmployees(
-      employees.map((x) =>
-        x.id === empTargetId
-          ? {
-              ...x,
-              loginEmail: email,
-              loginPassword: pwd ? undefined : x.loginPassword,
-              loginPasswordHash: hash,
-            }
-          : x
-      )
+    let hash = current.loginPasswordHash;
+    if (pwd) {
+      try {
+        hash = await hashAccountPassword(pwd);
+      } catch {
+        toast.error("تعذر حفظ كلمة المرور على هذا المتصفح");
+        return;
+      }
+    }
+    if (!hash) {
+      toast.error("أدخل كلمة المرور للحساب الجديد");
+      return;
+    }
+    const next = employees.map((x) =>
+      x.id === empTargetId
+        ? {
+            ...x,
+            loginEmail: email,
+            loginPassword: undefined,
+            loginPasswordHash: hash,
+          }
+        : x,
     );
-    toast.success("تم حفظ حساب بوابة الموظف");
+    upsertPortalLogin({
+      employeeId: empTargetId,
+      employeeName: current.name,
+      loginEmail: email,
+      loginPasswordHash: hash,
+    });
+    persistEmployees(next);
+    toast.success("تم حفظ حساب بوابة الموظف — ادخل بالبريد أو كود الموظف وكلمة المرور");
     setEmpDialog(false);
   };
 
@@ -391,7 +412,7 @@ export default function AccountsPage() {
                       </tr>
                     ) : (
                       employees.map((row) => {
-                        const ok = Boolean(row.loginEmail?.trim() && row.loginPassword);
+                        const ok = accountHasLogin(row);
                         return (
                           <tr key={row.id} className="border-t">
                             <td className="p-2">{row.name}</td>
@@ -458,9 +479,12 @@ export default function AccountsPage() {
             <div>
               <Label>بريد الدخول</Label>
               <Input
-                type="email"
+                type="text"
+                inputMode="email"
                 dir="ltr"
                 className="font-mono"
+                autoComplete="username"
+                placeholder="email@company.com أو EMP-011"
                 value={empEmail}
                 onChange={(e) => setEmpEmail(e.target.value)}
               />
@@ -470,7 +494,7 @@ export default function AccountsPage() {
               <Input
                 type="password"
                 dir="ltr"
-                placeholder={employees.find((x) => x.id === empTargetId)?.loginPassword ? "فارغ = الإبقاء" : ""}
+                placeholder={accountHasLogin(employees.find((x) => x.id === empTargetId)) ? "فارغ = الإبقاء" : ""}
                 value={empPassword}
                 onChange={(e) => setEmpPassword(e.target.value)}
               />
@@ -561,9 +585,10 @@ export default function AccountsPage() {
         description="سيتم حذف بريد الدخول وكلمة المرور. بيانات الموظف تبقى كما هي."
         onConfirm={() => {
           if (empClear) {
+            removePortalLogin(empClear.id);
             persistEmployees(
               employees.map((x) =>
-                x.id === empClear.id ? { ...x, loginEmail: undefined, loginPassword: undefined } : x
+                x.id === empClear.id ? { ...x, loginEmail: undefined, loginPassword: undefined, loginPasswordHash: undefined } : x
               )
             );
             toast.success("تم إيقاف حساب الدخول");

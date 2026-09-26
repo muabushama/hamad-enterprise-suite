@@ -165,6 +165,8 @@ export function IslamSalarySheet({
   monthLabel,
   year,
   useGrid,
+  periodKey,
+  onSheetReset,
 }: {
   rows: PayrollStoredRow[];
   onPatch: (id: string, patch: Partial<PayrollStoredRow>) => void;
@@ -175,6 +177,8 @@ export function IslamSalarySheet({
   monthLabel: string;
   year: number;
   useGrid?: boolean;
+  periodKey?: string;
+  onSheetReset?: () => void;
 }) {
   const { isEmployeePortal } = useAuth();
   const [labels, setLabels] = useState(loadSalaryColumnLabels);
@@ -241,6 +245,8 @@ export function IslamSalarySheet({
           onSelect={onSelect}
           monthLabel={monthLabel}
           year={year}
+          periodKey={periodKey}
+          onSheetReset={onSheetReset}
         />
         {!isEmployeePortal ? <OvertimeHelper /> : null}
       </div>

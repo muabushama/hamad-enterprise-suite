@@ -1,6 +1,7 @@
 import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees } from "@/lib/employeesStorage";
 import { loadHrStaff, saveHrStaff } from "@/lib/hrStaffStorage";
 import { hashAccountPassword } from "@/lib/demoAuth";
+import { hydratePortalLoginsFromEmployees } from "@/lib/portalLogins";
 
 /**
  * ترحيل كلمات المرور المخزَّنة نصّاً إلى بصمات.
@@ -21,6 +22,7 @@ export async function migratePlaintextPasswords(): Promise<number> {
     })
   );
   if (migrated > 0) saveEmployees(nextEmployees);
+  hydratePortalLoginsFromEmployees(nextEmployees);
 
   const staff = loadHrStaff();
   let staffMigrated = 0;

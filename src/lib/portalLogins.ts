@@ -1,0 +1,98 @@
+import { hashAccountPassword, matchesAccountPassword, normalizeLoginId, type DemoSession } from "@/lib/demoAuth";
+import type { StoredEmployee } from "@/lib/employeesStorage";
+
+const KEY = "erp_portal_logins_v1";
+
+export type PortalLogin = {
+  employeeId: string;
+  employeeName: string;
+  loginEmail: string;
+  loginPasswordHash: string;
+};
+
+export { normalizeLoginId };
+
+export function loadPortalLogins(): PortalLogin[] {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as PortalLogin[];
+    return Array.isArray(parsed) ? parsed.filter((x) => x?.employeeId && x.loginEmail && x.loginPasswordHash) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePortalLogins(rows: PortalLogin[]): boolean {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(rows));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function upsertPortalLogin(row: PortalLogin): boolean {
+  const email = normalizeLoginId(row.loginEmail);
+  const next = loadPortalLogins().filter(
+    (x) => x.employeeId !== row.employeeId && normalizeLoginId(x.loginEmail) !== email,
+  );
+  next.unshift({ ...row, loginEmail: email });
+  return savePortalLogins(next);
+}
+
+export function removePortalLogin(employeeId: string) {
+  savePortalLogins(loadPortalLogins().filter((x) => x.employeeId !== employeeId));
+}
+
+export function syncPortalLoginFromEmployee(emp: StoredEmployee, hash?: string) {
+  const loginEmail = normalizeLoginId(emp.loginEmail || "");
+  const loginPasswordHash = hash || emp.loginPasswordHash || "";
+  if (!loginEmail || !loginPasswordHash) return;
+  upsertPortalLogin({
+    employeeId: emp.id,
+    employeeName: emp.name,
+    loginEmail,
+    loginPasswordHash,
+  });
+}
+
+export async function tryPortalEmployeeLogin(email: string, password: string): Promise<DemoSession | null> {
+  const needle = normalizeLoginId(email);
+  if (!needle || !password) return null;
+  const rows = loadPortalLogins();
+  const hit = rows.find(
+    (x) => normalizeLoginId(x.loginEmail) === needle || normalizeLoginId(x.employeeId) === needle,
+  );
+  if (!hit) return null;
+  if (!(await matchesAccountPassword(password, { loginPasswordHash: hit.loginPasswordHash }))) return null;
+  return {
+    email: hit.loginEmail,
+    mode: "employee",
+    employeeId: hit.employeeId,
+    employeeName: hit.employeeName,
+  };
+}
+
+export function hydratePortalLoginsFromEmployees(employees: StoredEmployee[]) {
+  for (const emp of employees) {
+    syncPortalLoginFromEmployee(emp);
+  }
+}
+
+export function hasLocalEmployeeIdentity(email: string, employees: StoredEmployee[]): boolean {
+  const needle = normalizeLoginId(email);
+  if (!needle) return false;
+  if (loadPortalLogins().some((x) => normalizeLoginId(x.loginEmail) === needle || normalizeLoginId(x.employeeId) === needle)) {
+    return true;
+  }
+  return employees.some(
+    (x) =>
+      normalizeLoginId(x.loginEmail || "") === needle ||
+      normalizeLoginId(x.id) === needle,
+  );
+}
+
+export async function hashPortalPassword(password: string) {
+  return hashAccountPassword(password);
+}

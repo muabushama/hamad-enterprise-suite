@@ -40,6 +40,7 @@ const EXCLUDED_KEYS = new Set([
   "erp_demo_data_enabled",
   "erp_client_ready_v2",
   "erp_low_stock_notified_v1",
+  "erp_ai_learning_v1",
 ]);
 
 type SyncMeta = Record<string, number>;
@@ -143,7 +144,20 @@ function readOutbox(): Record<string, PendingChange> {
 }
 
 function writeOutbox(outbox: Record<string, PendingChange>) {
-  Storage.prototype.setItem.call(localStorage, OUTBOX_KEY, JSON.stringify(outbox));
+  try {
+    const keys = Object.keys(outbox);
+    const trimmed =
+      keys.length > 40
+        ? Object.fromEntries(keys.slice(-40).map((key) => [key, outbox[key]]))
+        : outbox;
+    Storage.prototype.setItem.call(localStorage, OUTBOX_KEY, JSON.stringify(trimmed));
+  } catch {
+    try {
+      Storage.prototype.removeItem.call(localStorage, OUTBOX_KEY);
+    } catch {
+      /* quota already exhausted */
+    }
+  }
 }
 
 function persistSet(key: string, value: string, updatedAtMs: number) {

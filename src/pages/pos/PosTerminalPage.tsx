@@ -47,12 +47,14 @@ import { resolveProductWarehouseName } from "@/lib/productWarehouse";
 import {
   POS_PAYMENT_LABELS,
   POS_WALK_IN_ID,
+  POS_INVOICES_UPDATED_EVENT,
   ensurePosWalkInCustomer,
   loadPosInvoiceRows,
-  savePosInvoiceRows,
+  posInvoiceAmount,
   upsertPosInvoiceDoc,
   type PosPaymentMethod,
 } from "@/lib/posInvoicesStorage";
+import { localIsoDate } from "@/lib/invoiceFormUtils";
 import type { SalesInvoiceRow } from "@/lib/salesInvoicesStorage";
 
 function defaultBranchName() {
@@ -64,7 +66,7 @@ function defaultBranchName() {
 }
 
 function todayIso() {
-  return new Date().toISOString().split("T")[0];
+  return localIsoDate();
 }
 
 function printPosReceipt(inv: SalesInvoiceRow) {
@@ -134,14 +136,13 @@ export default function PosTerminalPage() {
   );
   const warehouseOptions = useMemo(() => loadWarehouses().map((w) => w.name), []);
 
-  const walkIn = useMemo(() => ensurePosWalkInCustomer(), []);
   const [customers, setCustomers] = useState<Customer[]>(() => listSalesParties());
   const [invoices, setInvoices] = useState<SalesInvoiceRow[]>(() => loadPosInvoiceRows());
 
   const [branch, setBranch] = useState(defaultBranchName);
   const [warehouse, setWarehouse] = useState("");
   const [saleType, setSaleType] = useState(retailType);
-  const [customerId, setCustomerId] = useState(walkIn.id);
+  const [customerId, setCustomerId] = useState(() => ensurePosWalkInCustomer()?.id || "");
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -172,14 +173,18 @@ export default function PosTerminalPage() {
   const paidTowardInvoice = Math.min(tenderedNum, totals.total);
   const creditAmount = Math.max(0, totals.total - paidTowardInvoice);
 
-  const todayRows = invoices.filter((r) => r.date === todayIso());
-  const todayTotal = todayRows.reduce((s, r) => s + (Number(String(r.amount).replace(/,/g, "")) || 0), 0);
+  const todayRows = invoices.filter((r) => String(r.date || "").slice(0, 10) === todayIso());
+  const todayTotal = todayRows.reduce((s, r) => s + posInvoiceAmount(r), 0);
   const todayCash = todayRows.reduce((s, r) => s + (Number(r.paidAmount) || 0), 0);
-  const todayCredit = todayRows.reduce((s, r) => s + (Number(r.creditAmount) || 0), 0);
-
+  const todayCredit = todayRows.reduce(
+    (s, r) => s + (Number(r.creditAmount) || Math.max(0, posInvoiceAmount(r) - (Number(r.paidAmount) || 0))),
+    0,
+  );
   useEffect(() => {
-    savePosInvoiceRows(invoices);
-  }, [invoices]);
+    const refresh = () => setInvoices(loadPosInvoiceRows());
+    window.addEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+  }, []);
 
   useEffect(() => {
     return () => releaseSessionHolds(holdSessionId);
@@ -436,6 +441,32 @@ export default function PosTerminalPage() {
         <StatCard title="المحصّل اليوم" value={`${Math.round(todayCash).toLocaleString("ar-EG")} ج.م`} icon={Banknote} iconColor="bg-success/10 text-success" />
         <StatCard title="آجل اليوم" value={`${Math.round(todayCredit).toLocaleString("ar-EG")} ج.م`} change="عملاء نقاط البيع" changeType="neutral" icon={Users} iconColor="bg-primary/10 text-primary" onClick={() => navigate("/sales/pos/customers")} />
       </div>
+
+      <Card>
+        <CardContent className="p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-bold">عمليات اليوم</p>
+            <Button variant="ghost" size="sm" type="button" onClick={() => navigate("/sales/pos/invoices")}>
+              عرض الكل
+            </Button>
+          </div>
+          {todayRows.length === 0 ? (
+            <p className="text-xs text-muted-foreground">لا توجد عمليات اليوم بعد — تظهر هنا فور إتمام البيع.</p>
+          ) : (
+            <div className="max-h-40 space-y-1 overflow-auto text-xs">
+              {todayRows.slice(0, 12).map((r) => (
+                <div key={r.id} className="flex items-center justify-between gap-2 rounded-md border px-2 py-1">
+                  <span className="truncate font-semibold">{r.customer}</span>
+                  <span className="shrink-0">{Math.round(posInvoiceAmount(r)).toLocaleString("ar-EG")} ج.م</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {(Number(r.creditAmount) || 0) > 0 ? `آجل ${Math.round(Number(r.creditAmount)).toLocaleString("ar-EG")}` : "مدفوعة"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">

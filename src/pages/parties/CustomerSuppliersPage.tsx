@@ -261,7 +261,10 @@ export default function CustomerSuppliersPage() {
               </Select>
             </div>
             <div><Label>حد ائتماني</Label><Input value={form.creditLimit} onChange={(e) => set("creditLimit", e.target.value)} /></div>
-            <div><Label>رصيد افتتاحي كعميل</Label><Input type="number" value={form.openingBalanceCustomer} onChange={(e) => set("openingBalanceCustomer", e.target.value)} /></div>
+            <div>
+              <Label>رصيد افتتاحي كعميل (له)</Label>
+              <Input type="number" value={form.openingBalanceCustomer} onChange={(e) => set("openingBalanceCustomer", e.target.value)} />
+            </div>
             <div><Label>رصيد افتتاحي كمورد</Label><Input type="number" value={form.openingBalanceSupplier} onChange={(e) => set("openingBalanceSupplier", e.target.value)} /></div>
             <div className="sm:col-span-3"><Label>العنوان</Label><Input value={form.address1} onChange={(e) => set("address1", e.target.value)} /></div>
             <div className="sm:col-span-3">

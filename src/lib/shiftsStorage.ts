@@ -29,16 +29,29 @@ export function loadShifts(fallback: WorkShift[] = DEFAULT_SHIFTS): WorkShift[] 
   }
 }
 
-export function saveShifts(rows: WorkShift[]) {
+export function saveShifts(rows: WorkShift[]): boolean {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(rows));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function upsertShift(row: WorkShift): boolean {
+  const rows = loadShifts(DEFAULT_SHIFTS);
+  const idx = rows.findIndex((s) => s.id === row.id);
+  if (idx >= 0) rows[idx] = { ...rows[idx], ...row };
+  else rows.push(row);
+  return saveShifts(rows);
 }
 
 export function nextShiftId(rows: WorkShift[]): string {
-  let max = 0;
-  for (const r of rows) {
-    const m = /^SH-(\d+)$/i.exec(r.id);
-    if (m) max = Math.max(max, parseInt(m[1], 10));
+  const used = new Set(rows.map((r) => r.id));
+  let id = `SH-${Date.now().toString(36)}`;
+  while (used.has(id)) {
+    id = `SH-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   }
-  return `SH-${max + 1}`;
+  return id;
 }

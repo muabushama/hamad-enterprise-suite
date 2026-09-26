@@ -56,19 +56,58 @@ export async function verifyOwnerPassword(password: string): Promise<boolean> {
  */
 const ACCOUNT_PASSWORD_SALT = "eltemna-erp-account-v1";
 
-export async function hashAccountPassword(password: string): Promise<string> {
-  return sha256Hex(`${ACCOUNT_PASSWORD_SALT}:${password}`);
+function fallbackAccountHash(value: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < value.length; i += 1) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const parts: string[] = [];
+  let x = h >>> 0;
+  for (let i = 0; i < 8; i += 1) {
+    x = Math.imul(x ^ (x >>> 16), 2246822507) >>> 0;
+    parts.push(x.toString(16).padStart(8, "0"));
+  }
+  return `fnv1:${parts.join("")}`;
 }
 
-/** يقبل البصمة، ويقبل النص الصريح للصفوف غير المرحَّلة حتى لا يُحبس أحد خارج النظام. */
+export async function hashAccountPassword(password: string): Promise<string> {
+  const salted = `${ACCOUNT_PASSWORD_SALT}:${password}`;
+  try {
+    if (crypto?.subtle?.digest) return await sha256Hex(salted);
+  } catch {
+    /* some WebViews lack SubtleCrypto */
+  }
+  return fallbackAccountHash(salted);
+}
+
+export function normalizeLoginId(value: string): string {
+  return String(value || "")
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+export function accountHasLogin(
+  row: { loginEmail?: string; loginPassword?: string; loginPasswordHash?: string } | undefined,
+): boolean {
+  if (!normalizeLoginId(row?.loginEmail || "")) return false;
+  return Boolean(row.loginPasswordHash || row.loginPassword);
+}
+
+/** يقبل البصمة أولًا، ويقبل النص الصريح للصفوف غير المرحَّلة. */
 export async function matchesAccountPassword(
   input: string,
   row: { loginPasswordHash?: string; loginPassword?: string },
 ): Promise<boolean> {
   if (row.loginPasswordHash) {
-    return timingSafeEqual(await hashAccountPassword(input), row.loginPasswordHash);
+    try {
+      if (timingSafeEqual(await hashAccountPassword(input), row.loginPasswordHash)) return true;
+    } catch {
+      /* fall through to plaintext */
+    }
   }
-  return !!row.loginPassword && row.loginPassword === input;
+  return Boolean(row.loginPassword && row.loginPassword === input);
 }
 
 /** اسم قديم للتوافق — نفس بريد المدير */
@@ -102,8 +141,10 @@ export async function tryDemoEmployeeLogin(
   password: string,
   employees: EmployeeLoginRow[]
 ): Promise<DemoSession | null> {
-  const e = email.trim().toLowerCase();
-  const candidates = employees.filter((x) => x.loginEmail?.trim().toLowerCase() === e);
+  const e = normalizeLoginId(email);
+  const candidates = employees.filter(
+    (x) => normalizeLoginId(x.loginEmail || "") === e || normalizeLoginId(x.id) === e,
+  );
   for (const emp of candidates) {
     if (await matchesAccountPassword(password, emp)) {
       return {
@@ -139,8 +180,8 @@ export async function tryDemoHrLogin(
   password: string,
   hrStaff: HrStaffLoginRow[]
 ): Promise<DemoSession | null> {
-  const e = email.trim().toLowerCase();
-  const candidates = hrStaff.filter((x) => x.loginEmail.trim().toLowerCase() === e);
+  const e = normalizeLoginId(email);
+  const candidates = hrStaff.filter((x) => normalizeLoginId(x.loginEmail) === e);
   for (const row of candidates) {
     if (await matchesAccountPassword(password, row)) {
       return {

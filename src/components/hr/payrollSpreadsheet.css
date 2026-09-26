@@ -42,3 +42,19 @@
 .payroll-spreadsheet .jexcel > tbody > tr.selected > td {
   background: #eff6ff;
 }
+
+.payroll-spreadsheet td.formula-target-cell {
+  outline: 2px solid #2563eb !important;
+  outline-offset: -2px;
+  background: #dbeafe !important;
+}
+
+/* وضع الإشارة: الدوس على الخلايا بيضيف مراجع للمعادلة */
+.payroll-spreadsheet.is-point-mode .jexcel > tbody > tr > td {
+  cursor: cell;
+}
+
+.payroll-spreadsheet.is-point-mode .jexcel > tbody > tr > td.highlight {
+  outline: 1px dashed #2563eb;
+  outline-offset: -1px;
+}

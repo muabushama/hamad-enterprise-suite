@@ -1,6 +1,13 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { n } from "@/lib/islamPayrollEngine";
-import { recomputeNet, type PayrollStoredRow } from "@/lib/payrollStorage";
+import {
+  clearPayrollSheet,
+  loadPayroll,
+  loadPayrollSheetRemoved,
+  recomputeNet,
+  restorePayrollSheetRows,
+  type PayrollStoredRow,
+} from "@/lib/payrollStorage";
 import {
   defaultPayrollSheetColumns,
   excelColumnLetter,
@@ -15,6 +22,22 @@ import {
   statutoryFormulaFor,
   unhidePayrollSheetColumns,
   valueOverrideKey,
+  columnFormulaPreview,
+  columnFormulaToExcel,
+  parseColumnFormula,
+  stringifyColumnFormula,
+  withColumnFormula,
+  shiftExcelFormulaRows,
+  shiftExcelFormulaCols,
+  excelColumnIndex,
+  appendFormulaAddress,
+  appendFormulaOperator,
+  formulaForApplyScope,
+  repairStuckCellRefs,
+  isValidExcelFormula,
+  appendFormulaToken,
+  excelRangeRef,
+  formulaReferencesCoords,
 } from "@/lib/payrollSheetLayout";
 import { mergeImportedPayrollSheet, payrollSheetToAoA, createBlankPayrollRow } from "@/lib/payrollSheetIo";
 
@@ -138,6 +161,119 @@ describe("payroll spreadsheet layout", () => {
     expect(cleared?.extra?.[valueOverrideKey("totalExtra")]).toBeUndefined();
     const restored = recomputeNet({ ...row, ...cleared, extra: cleared?.extra });
     expect(n(restored.totalExtra)).toBe(n(row.totalExtra));
+  });
+
+  it("builds a column formula from names and expands it per row", () => {
+    const cols = defaultPayrollSheetColumns();
+    const tokens = parseColumnFormula("baseSalary|+|incentiveFixed|-|withdrawals");
+    expect(columnFormulaPreview(tokens, cols)).toContain("+");
+    const row2 = columnFormulaToExcel(tokens, cols, 2);
+    const row3 = columnFormulaToExcel(tokens, cols, 3);
+    expect(row2?.startsWith("=")).toBe(true);
+    expect(row2).toContain("2");
+    expect(row3).toContain("3");
+    expect(row2).not.toBe(row3);
+    const saved = withColumnFormula(cols, "net", stringifyColumnFormula(tokens));
+    expect(saved.find((col) => col.key === "net")?.columnFormula).toBe("baseSalary|+|incentiveFixed|-|withdrawals");
+    const shown = payrollCellValue(sampleRow(), saved.find((col) => col.key === "net")!, saved, 1);
+    expect(shown.startsWith("=")).toBe(true);
+    expect(shown).toContain("2");
+  });
+
+  it("shifts excel formula rows like fill-down", () => {
+    expect(shiftExcelFormulaRows("=E2+F2", 2, 5)).toBe("=E5+F5");
+    expect(shiftExcelFormulaRows("=$E$2+F2", 2, 4)).toBe("=$E$2+F4");
+    expect(shiftExcelFormulaRows("=SUM(A1:A3)", 1, 2)).toBe("=SUM(A2:A4)");
+  });
+
+  it("builds a formula from clicked cells and operator buttons only", () => {
+    expect(appendFormulaAddress("", "D5")).toBe("=D5");
+    expect(appendFormulaAddress("=D5", "E5")).toBe("=E5");
+    expect(appendFormulaOperator("=E5", "+")).toBe("=E5+");
+    expect(appendFormulaAddress("=E5+", "F5")).toBe("=E5+F5");
+    expect(appendFormulaOperator("=E5+", "-")).toBe("=E5-");
+    expect(appendFormulaOperator("=E5+F5", "%")).toBe("=E5+F5%");
+    expect(appendFormulaOperator("=", "+")).toBe("=");
+    expect(appendFormulaOperator("=", "-")).toBe("=-");
+    expect(excelColumnIndex("A")).toBe(0);
+    expect(excelColumnIndex("Z")).toBe(25);
+    expect(excelColumnIndex("AA")).toBe(26);
+    expect(shiftExcelFormulaCols("=E5+F5", 3, 4)).toBe("=F5+G5");
+    expect(shiftExcelFormulaCols("=$E5+F5", 3, 5)).toBe("=$E5+H5");
+    expect(formulaForApplyScope("=E5+F5", { x: 3, y: 4 }, { x: 3, y: 6 }, "column")).toBe("=E7+F7");
+    expect(formulaForApplyScope("=E5+F5", { x: 3, y: 4 }, { x: 5, y: 4 }, "row")).toBe("=G5+H5");
+    expect(formulaForApplyScope("=E5+F5", { x: 3, y: 4 }, { x: 8, y: 9 }, "cell")).toBe("=E5+F5");
+    expect(appendFormulaAddress("=AJ1", "AY1")).toBe("=AY1");
+    expect(appendFormulaAddress("=AJ1+", "AY1")).toBe("=AJ1+AY1");
+    expect(repairStuckCellRefs("=AJ1AY1")).toBe("=AJ1+AY1");
+    expect(isValidExcelFormula("=AJ1AY1")).toBe(true);
+    expect(isValidExcelFormula("=AJ1+")).toBe(false);
+    expect(isValidExcelFormula("=AB")).toBe(false);
+  });
+
+  it("accepts excel functions and ranges like excel does", () => {
+    expect(isValidExcelFormula("=SUM(E2:H2)")).toBe(true);
+    expect(isValidExcelFormula("=ROUND(AVERAGE(E2:E9),2)")).toBe(true);
+    expect(isValidExcelFormula('=IF(E2>F2,"زيادة","نقص")')).toBe(true);
+    expect(isValidExcelFormula("=SUM(E2:H2")).toBe(false);
+    expect(isValidExcelFormula('=IF(E2>1,"ناقص)')).toBe(false);
+    expect(isValidExcelFormula("=SUM(E2:H2)+")).toBe(false);
+    expect(isValidExcelFormula("=")).toBe(false);
+  });
+
+  it("keeps function names intact when filling formulas down or across", () => {
+    expect(shiftExcelFormulaRows("=LOG10(A1)", 1, 2)).toBe("=LOG10(A2)");
+    expect(shiftExcelFormulaCols("=LOG10(A1)", 0, 1)).toBe("=LOG10(B1)");
+    expect(shiftExcelFormulaRows('=IF(A1>0,"A1","B2")', 1, 3)).toBe('=IF(A3>0,"A1","B2")');
+    expect(shiftExcelFormulaRows("=SUM(E2:H2)", 2, 7)).toBe("=SUM(E7:H7)");
+  });
+
+  it("adds ranges and function tokens to the formula bar", () => {
+    expect(excelRangeRef({ x: 4, y: 1 }, { x: 4, y: 1 })).toBe("E2");
+    expect(excelRangeRef({ x: 4, y: 1 }, { x: 7, y: 1 })).toBe("E2:H2");
+    expect(excelRangeRef({ x: 7, y: 5 }, { x: 4, y: 1 })).toBe("E2:H6");
+    expect(appendFormulaToken("", "SUM(")).toBe("=SUM(");
+    expect(appendFormulaAddress("=SUM(", "E2:H2")).toBe("=SUM(E2:H2");
+    expect(appendFormulaAddress("=SUM(E2:H2", "E2:G2")).toBe("=SUM(E2:G2");
+    expect(appendFormulaToken("=SUM(E2:H2", ")")).toBe("=SUM(E2:H2)");
+  });
+
+  it("detects self reference inside ranges", () => {
+    expect(formulaReferencesCoords("=SUM(E2:H2)", 5, 1)).toBe(true);
+    expect(formulaReferencesCoords("=SUM(E2:H2)", 5, 2)).toBe(false);
+    expect(formulaReferencesCoords("=E2+F2", 4, 1)).toBe(true);
+    expect(formulaReferencesCoords('=IF(A1>0,"E2","x")', 4, 1)).toBe(false);
+  });
+
+  it("replaces the whole sheet from an uploaded file's headers", () => {
+    savePayrollSheetLayout(defaultPayrollSheetColumns());
+    const aoa = [
+      ["الكود", "الاسم", "الراتب الأساسي للعامل (صافي)", "بند خاص"],
+      ["501", "موظف جديد", "5000", "abc"],
+      ["502", "موظف تاني", "6000", "xyz"],
+    ];
+    const merged = mergeImportedPayrollSheet([sampleRow()], loadPayrollSheetLayout(), aoa, "replace");
+    expect(merged.rows).toHaveLength(2);
+    expect(merged.rows.some((r) => r.id === "EMP-1")).toBe(false);
+    const visible = merged.columns.filter((c) => !c.hidden).map((c) => c.label);
+    expect(visible.slice(0, 4)).toEqual(["الكود", "الاسم", "الراتب الأساسي للعامل (صافي)", "بند خاص"]);
+    expect(merged.columns.some((c) => c.key === "net" && c.hidden)).toBe(true);
+    expect(merged.rows[0].baseSalary).toBe("5000");
+  });
+
+  it("clears the whole period sheet and can restore employee rows", () => {
+    localStorage.setItem(
+      "erp_employees_v1",
+      JSON.stringify([{ id: "EMP-9", name: "موظف تجربة", code: "909", baseSalary: "4000", status: "active" }]),
+    );
+    const key = "2026-01";
+    expect(loadPayroll(key).some((r) => r.id === "EMP-9")).toBe(true);
+    clearPayrollSheet(key);
+    expect(loadPayrollSheetRemoved(key)).toContain("EMP-9");
+    expect(loadPayroll(key)).toHaveLength(0);
+    expect(loadPayroll("2026-02").some((r) => r.id === "EMP-9")).toBe(true);
+    restorePayrollSheetRows(key);
+    expect(loadPayroll(key).some((r) => r.id === "EMP-9")).toBe(true);
   });
 
   it("creates a blank extra sheet row with a unique payrow id", () => {

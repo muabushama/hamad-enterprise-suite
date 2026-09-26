@@ -23,6 +23,59 @@ import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup
 import { applyPayrollValueOverrides } from "@/lib/payrollSheetLayout";
 
 const KEY = "erp_payroll_v1";
+const SHEET_REMOVED_KEY = "erp_payroll_sheet_removed_v1";
+
+type RemovedMap = Record<string, string[]>;
+
+function readRemovedMap(): RemovedMap {
+  try {
+    const raw = localStorage.getItem(SHEET_REMOVED_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as RemovedMap;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: RemovedMap = {};
+    for (const [key, ids] of Object.entries(parsed)) {
+      if (Array.isArray(ids)) out[key] = ids.map(String).filter(Boolean);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeRemovedMap(map: RemovedMap) {
+  markSystemDataActive();
+  localStorage.setItem(SHEET_REMOVED_KEY, JSON.stringify(map));
+}
+
+/** صفوف اتشالت من شيت الفترة — تمنع رجوعها من ملف الموظفين */
+export function loadPayrollSheetRemoved(periodKey: string): string[] {
+  return readRemovedMap()[periodKey] || [];
+}
+
+export function markPayrollRowsRemoved(periodKey: string, ids: string[]) {
+  if (!periodKey || !ids.length) return;
+  const map = readRemovedMap();
+  map[periodKey] = [...new Set([...(map[periodKey] || []), ...ids.filter(Boolean)])];
+  writeRemovedMap(map);
+}
+
+export function restorePayrollSheetRows(periodKey: string) {
+  const map = readRemovedMap();
+  if (!map[periodKey]) return;
+  delete map[periodKey];
+  writeRemovedMap(map);
+}
+
+/** يفضّي شيت الفترة بالكامل — استعدادًا لرفع شيت بديل */
+export function clearPayrollSheet(periodKey?: string): number {
+  const key = periodKey || currentPeriodKey();
+  const existing = loadPayroll(key);
+  const ids = existing.filter((r) => !isPayrollDemoId(r.id) && !r.isDemo).map((r) => r.id);
+  markPayrollRowsRemoved(key, ids);
+  savePayroll([], key);
+  return ids.length;
+}
 
 /** تفاصيل استحقاقات واستقطاعات الراتب */
 export type PayrollStoredRow = {
@@ -447,20 +500,38 @@ export function loadPayroll(periodKey?: string): PayrollStoredRow[] {
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
     const byId = new Map(stored.map((r) => [r.id, r]));
     const empIds = new Set(employees.map((e) => e.id));
-    const real = employees.map((e) => {
-      const prev = byId.get(e.id);
-      return recomputeNet(rowFromEmployee(e, prev), key);
-    });
+    const removed = new Set(loadPayrollSheetRemoved(key));
+    const real = employees
+      .filter((e) => !removed.has(e.id))
+      .map((e) => {
+        const prev = byId.get(e.id);
+        return recomputeNet(rowFromEmployee(e, prev), key);
+      });
     const imported = stored
-      .filter((r) => !empIds.has(r.id) && !isPayrollDemoId(r.id) && !r.isDemo)
+      .filter((r) => !empIds.has(r.id) && !removed.has(r.id) && !isPayrollDemoId(r.id) && !r.isDemo)
       .map((r) => recomputeNet({ ...r, periodKey: key }, key));
     const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
-    return [...real, ...imported, ...demo];
+    return withDebtInstallments([...real, ...imported, ...demo], key);
   } catch {
     const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
     const base = isSeedDataDisabled() ? [] : seed.map((r) => recomputeNet(r, key));
-    return [...base, ...demo];
+    return withDebtInstallments([...base, ...demo], key);
   }
+}
+
+/** يثبت قسط السلفة على صفوف الكشف من جداول السداد المعتمدة */
+export function withDebtInstallments(rows: PayrollStoredRow[], periodKey: string): PayrollStoredRow[] {
+  const run = loadPayrollRun(periodKey);
+  if (run && isPayrollLocked(run.status)) return rows;
+  let changed = false;
+  const next = rows.map((r) => {
+    if (isPayrollDemoId(r.id) || r.isDemo) return r;
+    const debt = debtInstallmentForPeriod(r.id, periodKey, r.name);
+    if (Math.abs(n(r.debtRepayment) - debt) < 0.005) return r;
+    changed = true;
+    return recomputeNet({ ...r, debtRepayment: fmt(debt) }, periodKey);
+  });
+  return changed ? next : rows;
 }
 
 export function savePayroll(rows: PayrollStoredRow[], periodKey?: string) {
@@ -472,7 +543,8 @@ export function savePayroll(rows: PayrollStoredRow[], periodKey?: string) {
   }
   const existing = loadPayrollRun(key);
   const locked = existing ? isPayrollLocked(existing.status) : false;
-  const nextRows = locked ? realRows : realRows.map((r) => recomputeNet({ ...r, periodKey: key }, key));
+  const withDebts = locked ? realRows : withDebtInstallments(realRows, key);
+  const nextRows = locked ? withDebts : withDebts.map((r) => recomputeNet({ ...r, periodKey: key }, key));
   const run: PayrollRun = {
     periodKey: key,
     status: existing?.status || "draft",
@@ -489,11 +561,17 @@ export function savePayroll(rows: PayrollStoredRow[], periodKey?: string) {
   }
 }
 
+export function notifyPayrollAdvancesChanged() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("erp-cloud-data-updated"));
+  window.dispatchEvent(new Event("erp-payroll-advances-updated"));
+}
+
 export function syncPayrollFromHr(periodKey: string): PayrollStoredRow[] {
   const perf = new Map(summarizeByEmployee(periodKey).map((s) => [s.employeeId, s]));
   const rows = loadPayroll(periodKey).map((r) => {
     const att = attendanceSummaryForPeriod(r.id, periodKey);
-    const debt = debtInstallmentForPeriod(r.id, periodKey);
+    const debt = debtInstallmentForPeriod(r.id, periodKey, r.name);
     const p = perf.get(r.id);
     return recomputeNet(
       {
@@ -502,7 +580,7 @@ export function syncPayrollFromHr(periodKey: string): PayrollStoredRow[] {
         actualWorkDays: String(att.actualWorkDays),
         overtimeHours: n(r.overtimeHours) > 0 ? r.overtimeHours : fmt(att.overtimeHours),
         latenessDeduction: n(r.latenessDeduction) > 0 ? r.latenessDeduction : fmt(att.timeExcessValue),
-        debtRepayment: n(r.debtRepayment) > 0 ? r.debtRepayment : fmt(debt),
+        debtRepayment: fmt(debt),
         bonuses: p ? fmt(p.bonuses) : r.bonuses,
         grants: p ? fmt(p.grants) : r.grants,
         incentiveFixed: p ? fmt(p.incentives) : r.incentiveFixed,
@@ -511,6 +589,15 @@ export function syncPayrollFromHr(periodKey: string): PayrollStoredRow[] {
       periodKey,
     );
   });
+  savePayroll(rows, periodKey);
+  return rows;
+}
+
+/** يحدّث قسط السلفة/المديونية على كشف الفترة من جداول السداد المعتمدة */
+export function applyDebtInstallmentsToPayroll(periodKey: string): PayrollStoredRow[] {
+  const run = loadPayrollRun(periodKey);
+  if (run && isPayrollLocked(run.status)) return loadPayroll(periodKey);
+  const rows = withDebtInstallments(loadPayroll(periodKey), periodKey);
   savePayroll(rows, periodKey);
   return rows;
 }

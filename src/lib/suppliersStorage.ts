@@ -1,5 +1,6 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadCatalog } from "@/lib/productCatalogStorage";
+import { fromEGP, toEGP } from "@/lib/currencyRatesStorage";
 
 const KEY = "erp_suppliers_v1";
 
@@ -137,6 +138,16 @@ export function getSupplierOpening(s: Supplier): number {
   const legacyBalance = parseOpeningAmount(s.balance);
   if (opening !== null && Math.abs(opening) > 0.001) return opening;
   return legacyBalance ?? opening ?? 0;
+}
+
+/** الافتتاحي بالجنيه — عشان الدفتر لا يخلط دولار بجنيه */
+export function getSupplierOpeningEgp(s: Supplier): number {
+  return toEGP(getSupplierOpening(s), s.currency || "EGP");
+}
+
+export function convertSupplierOpening(amount: number, fromCurrency: string, toCurrency: string): number {
+  if ((fromCurrency || "EGP") === (toCurrency || "EGP")) return amount;
+  return fromEGP(toEGP(amount, fromCurrency || "EGP"), toCurrency || "EGP");
 }
 
 export function normalizeSupplierCodePrefix(raw: string): string {

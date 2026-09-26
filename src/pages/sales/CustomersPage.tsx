@@ -18,19 +18,19 @@ import {
   loadCustomers,
   saveCustomers,
   nextCustomerId,
-  getCustomerOpening,
   getCustomerWallet,
   getCustomerAccountSummary,
+  customerArOpening,
   emptyCustomerCustomSlots,
 } from "@/lib/customersStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { partyLiveBalance } from "@/lib/partyLedger";
 import {
-  createCustomerReceiptJournal,
   reassignJournalParty,
   JOURNAL_UPDATED_EVENT,
   getJournalEntries,
 } from "@/lib/journalEntries";
+import { applyStandaloneCustomerPayment } from "@/lib/partyPayments";
 import { formatCurrency } from "@/lib/accounts";
 import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
 import { openGoogleMaps, toGoogleMapsUrl } from "@/lib/mapsLocation";
@@ -126,7 +126,7 @@ export default function CustomersPage() {
   const liveBalances = useMemo(() => {
     const map: Record<string, number> = {};
     for (const c of customers) {
-      map[c.id] = partyLiveBalance("customer", c.id, getCustomerOpening(c));
+      map[c.id] = partyLiveBalance("customer", c.id, customerArOpening(c));
     }
     return map;
   }, [customers, ledgerTick]);
@@ -573,7 +573,11 @@ export default function CustomersPage() {
                 </Select>
               </div>
               <div><Label>الحد الائتماني</Label><Input type="number" value={form.creditLimit} onChange={e => set("creditLimit", e.target.value)} /></div>
-              <div><Label>الرصيد الافتتاحي</Label><Input type="number" value={form.openingBalance} onChange={e => set("openingBalance", e.target.value)} /></div>
+              <div>
+                <Label>الرصيد الافتتاحي (له)</Label>
+                <Input type="number" value={form.openingBalance} onChange={e => set("openingBalance", e.target.value)} />
+                <p className="mt-1 text-[11px] text-muted-foreground">المبلغ الموجب رصيد للعميل (ليه) وليس دين عليه</p>
+              </div>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-3">
@@ -691,20 +695,25 @@ export default function CustomersPage() {
               const amount = Number(collectForm.amount);
               if (!amount || amount <= 0) { toast.error("أدخل مبلغاً صحيحاً"); return; }
               try {
-                createCustomerReceiptJournal({
+                const result = applyStandaloneCustomerPayment({
                   customer: { id: collectCustomer.id, name: collectCustomer.name },
                   amount,
                   payTo: collectForm.payTo,
                   statement: collectForm.note || `تحصيل من ${collectCustomer.name}`,
                 });
+                setCustomers(loadCustomers());
+                setLedgerTick((t) => t + 1);
+                setCollectOpen(false);
+                setCollectCustomer(null);
+                toast.success(
+                  result.walletCredit > 0
+                    ? `تم التحصيل — ${result.appliedToInvoices.toLocaleString("ar-EG")} على الفواتير و ${result.walletCredit.toLocaleString("ar-EG")} للمحفظة`
+                    : "تم التحصيل وتحديث عليه/له والمحفظة"
+                );
               } catch (err) {
                 toast.error((err as Error).message);
                 return;
               }
-              setLedgerTick((t) => t + 1);
-              setCollectOpen(false);
-              setCollectCustomer(null);
-              toast.success("تم التحصيل وتخفيض رصيد العميل");
             }}>تسجيل التحصيل</Button>
           </DialogFooter>
         </DialogContent>

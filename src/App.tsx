@@ -158,8 +158,11 @@ function RoleRouteGuard({ children }: { children: ReactNode }) {
     );
   }
   if (isEmployeePortal) {
+    if (location.pathname === "/") {
+      return <Navigate to="/home" replace />;
+    }
     if (!pathAllowed(location.pathname, EMPLOYEE_PORTAL_PATHS)) {
-      return <Navigate to="/hr/attendance" replace />;
+      return <Navigate to="/home" replace />;
     }
     return <>{children}</>;
   }

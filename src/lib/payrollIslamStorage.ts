@@ -493,6 +493,12 @@ export type EmployeeDebt = {
   startDate: string;
   endDate: string;
   notes?: string;
+  /** فترات المرتب اللي اتثبت فيها القسط (معتمد/مدفوع) */
+  settledPeriods?: string[];
+  deductFromSalary?: boolean;
+  deductMode?: "amount" | "percent";
+  percentOfSalary?: string;
+  salaryBase?: string;
 };
 
 export function loadEmployeeDebts(): EmployeeDebt[] {
@@ -511,26 +517,58 @@ export function loadEmployeeDebts(): EmployeeDebt[] {
 
 function recomputeDebt(d: EmployeeDebt): EmployeeDebt {
   const remaining = Math.max(0, n(d.total) - n(d.paid));
-  return { ...d, remaining: fmtMoney(remaining) };
+  return {
+    ...d,
+    remaining: fmtMoney(remaining),
+    settledPeriods: Array.isArray(d.settledPeriods) ? d.settledPeriods : [],
+  };
 }
 
 export function saveEmployeeDebts(rows: EmployeeDebt[]) {
   const demo = rows.filter((r) => isPayrollDemoId(r.employeeId));
   if (demo.length > 0) setDemoDebts(demo);
   const real = rows.filter((r) => !isPayrollDemoId(r.employeeId)).map(recomputeDebt);
-  if (real.length > 0) markSystemDataActive();
+  markSystemDataActive();
   localStorage.setItem(DEBTS_KEY, JSON.stringify(real));
 }
 
-export function debtInstallmentForPeriod(employeeId: string, periodKey: string): number {
+function debtMatchesEmployee(d: EmployeeDebt, employeeId: string, employeeName?: string) {
+  if (d.employeeId && d.employeeId === employeeId) return true;
+  if (employeeName && d.employeeName && d.employeeName.trim() === employeeName.trim()) return true;
+  return false;
+}
+
+export function employeeSalaryAmount(employeeId: string, employeeName?: string): number {
+  const list = loadEmployees(DEFAULT_EMPLOYEES);
+  const emp =
+    list.find((e) => e.id === employeeId) ||
+    (employeeName ? list.find((e) => e.name.trim() === employeeName.trim()) : undefined);
+  return n(emp?.salary);
+}
+
+export function resolveDebtInstallment(d: EmployeeDebt, salary?: number): number {
+  if (d.deductFromSalary === false) return 0;
+  const remaining = Math.max(0, n(d.remaining));
+  if (remaining <= 0) return 0;
+  if (d.deductMode === "percent" && n(d.percentOfSalary) > 0) {
+    const base = salary && salary > 0 ? salary : n(d.salaryBase) || employeeSalaryAmount(d.employeeId, d.employeeName);
+    return Math.min(Math.round(((base * n(d.percentOfSalary)) / 100) * 100) / 100, remaining);
+  }
+  return Math.min(n(d.monthlyInstallment), remaining);
+}
+
+export function debtInstallmentForPeriod(employeeId: string, periodKey: string, employeeName?: string): number {
   const [y, m] = periodKey.split("-").map(Number);
+  if (!y || !m) return 0;
   const periodStart = `${periodKey}-01`;
   const lastDay = new Date(y, m, 0).getDate();
   const periodEnd = `${periodKey}-${String(lastDay).padStart(2, "0")}`;
+  const salary = employeeSalaryAmount(employeeId, employeeName);
   return loadEmployeeDebts()
-    .filter((d) => d.employeeId === employeeId && n(d.remaining) > 0)
+    .filter((d) => debtMatchesEmployee(d, employeeId, employeeName) && n(d.remaining) > 0)
+    .filter((d) => !(d.settledPeriods || []).includes(periodKey))
     .filter((d) => (!d.startDate || d.startDate <= periodEnd) && (!d.endDate || d.endDate >= periodStart))
-    .reduce((s, d) => s + Math.min(n(d.monthlyInstallment), n(d.remaining)), 0);
+    .reduce((s, d) => s + resolveDebtInstallment(d, salary), 0);
 }
 
 export function applyDebtPayment(employeeId: string, amount: number) {
@@ -541,6 +579,25 @@ export function applyDebtPayment(employeeId: string, amount: number) {
     const pay = Math.min(left, n(d.remaining));
     left -= pay;
     return recomputeDebt({ ...d, paid: fmtMoney(n(d.paid) + pay) });
+  });
+  saveEmployeeDebts(next);
+}
+
+/** يثبت قسط الفترة على المديونية وينقص المتبقي بعد اعتماد/صرف الكشف */
+export function settleDebtPeriod(employeeId: string, periodKey: string, amount: number, employeeName?: string) {
+  if (amount <= 0 || !periodKey) return;
+  let left = amount;
+  const next = loadEmployeeDebts().map((d) => {
+    if (!debtMatchesEmployee(d, employeeId, employeeName) || left <= 0) return d;
+    if ((d.settledPeriods || []).includes(periodKey)) return d;
+    const pay = Math.min(left, resolveDebtInstallment(d, employeeSalaryAmount(employeeId, employeeName)), n(d.remaining));
+    if (pay <= 0) return d;
+    left -= pay;
+    return recomputeDebt({
+      ...d,
+      paid: fmtMoney(n(d.paid) + pay),
+      settledPeriods: [...(d.settledPeriods || []), periodKey],
+    });
   });
   saveEmployeeDebts(next);
 }

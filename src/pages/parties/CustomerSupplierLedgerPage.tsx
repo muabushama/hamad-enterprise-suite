@@ -34,13 +34,13 @@ export default function CustomerSupplierLedgerPage() {
 
   const customerRows = ledgers
     ? [
-        { id: "open-c", date: "—", reference: "رصيد افتتاحي", statement: "كعميل", debit: ledgers.customerOpening > 0 ? ledgers.customerOpening : 0, credit: ledgers.customerOpening < 0 ? -ledgers.customerOpening : 0, balance: ledgers.customerOpening },
+        { id: "open-c", date: "—", reference: "رصيد افتتاحي", statement: "كعميل (له)", debit: ledgers.customerOpening < 0 ? -ledgers.customerOpening : 0, credit: ledgers.customerOpening > 0 ? ledgers.customerOpening : 0, balance: -ledgers.customerOpening },
         ...ledgers.asCustomer.rows,
       ]
     : [];
   const supplierRows = ledgers
     ? [
-        { id: "open-s", date: "—", reference: "رصيد افتتاحي", statement: "كمورد", debit: ledgers.supplierOpening > 0 ? ledgers.supplierOpening : 0, credit: ledgers.supplierOpening < 0 ? -ledgers.supplierOpening : 0, balance: ledgers.supplierOpening },
+        { id: "open-s", date: "—", reference: "رصيد افتتاحي", statement: "كمورد", debit: ledgers.supplierOpening < 0 ? -ledgers.supplierOpening : 0, credit: ledgers.supplierOpening > 0 ? ledgers.supplierOpening : 0, balance: ledgers.supplierOpening },
         ...ledgers.asSupplier.rows,
       ]
     : [];

@@ -181,9 +181,14 @@ export function loadEmployees(fallback: StoredEmployee[]): StoredEmployee[] {
   }
 }
 
-export function saveEmployees(data: StoredEmployee[]) {
+export function saveEmployees(data: StoredEmployee[]): boolean {
   if (data.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(data));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** أماكن العمل المعتمدة — يدمج القائمة الجديدة مع الحقول القديمة */

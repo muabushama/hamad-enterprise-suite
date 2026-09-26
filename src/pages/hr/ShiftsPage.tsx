@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
@@ -6,18 +6,43 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { DEFAULT_SHIFTS, loadShifts, saveShifts, type WorkShift } from "@/lib/shiftsStorage";
+
+function shiftWindow(s: WorkShift) {
+  const first = `${s.startTime} — ${s.endTime}`;
+  if (s.split && s.startTime2 && s.endTime2) return `${first} / ${s.startTime2} — ${s.endTime2}`;
+  return first;
+}
 
 export default function ShiftsPage() {
   const navigate = useNavigate();
   const [rows, setRows] = useState<WorkShift[]>(() => loadShifts(DEFAULT_SHIFTS));
 
+  const reload = useCallback(() => {
+    setRows(loadShifts(DEFAULT_SHIFTS));
+  }, []);
+
   useEffect(() => {
-    saveShifts(rows);
-  }, [rows]);
+    reload();
+    const onVis = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, reload);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, reload);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [reload]);
 
   const remove = (id: string) => {
-    setRows((prev) => prev.filter((x) => x.id !== id));
+    const next = loadShifts(DEFAULT_SHIFTS).filter((x) => x.id !== id);
+    if (!saveShifts(next)) {
+      toast.error("تعذر حذف الشيفت");
+      return;
+    }
+    setRows(next);
     toast.success("تم حذف الشيفت");
   };
 
@@ -52,13 +77,16 @@ export default function ShiftsPage() {
         </Button>
       </div>
       <div className="space-y-3">
+        {rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">لا يوجد شيفتات بعد. أضف شيفت جديد.</p>
+        ) : null}
         {rows.map((s) => (
           <Card key={s.id}>
             <CardContent className="pt-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-medium">{s.name}</p>
                 <p className="text-sm text-muted-foreground" dir="ltr">
-                  {s.startTime} — {s.endTime}
+                  {shiftWindow(s)}
                 </p>
               </div>
               <div className="flex gap-1">

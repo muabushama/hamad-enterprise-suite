@@ -22,7 +22,8 @@ export default function CustomerLedgerPage() {
 
   const customer = useMemo(() => loadCustomers().find((c) => c.id === id), [id, tick]);
   const opening = customer ? getCustomerOpening(customer) : 0;
-  const ledger = useMemo(() => buildPartyLedger("customer", id || "", opening), [id, opening, tick]);
+  const arOpening = -opening;
+  const ledger = useMemo(() => buildPartyLedger("customer", id || "", arOpening), [id, arOpening, tick]);
   const summary = useMemo(
     () => (customer ? getCustomerAccountSummary(customer, ledger.closing) : null),
     [customer, ledger.closing]
@@ -38,7 +39,7 @@ export default function CustomerLedgerPage() {
   ];
 
   const rows = [
-    { id: "open", date: "—", reference: "رصيد افتتاحي", statement: "رصيد أول المدة", debit: opening > 0 ? opening : 0, credit: opening < 0 ? -opening : 0, balance: opening },
+    { id: "open", date: "—", reference: "رصيد افتتاحي", statement: "رصيد أول المدة (له)", debit: opening < 0 ? -opening : 0, credit: opening > 0 ? opening : 0, balance: arOpening },
     ...ledger.rows,
   ];
 

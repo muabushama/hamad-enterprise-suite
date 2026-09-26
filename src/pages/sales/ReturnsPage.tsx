@@ -14,6 +14,7 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { loadCustomers } from "@/lib/customersStorage";
 import { createSalesReturnJournal } from "@/lib/journalEntries";
+import { applySalesReturnToInvoice } from "@/lib/invoiceOutstanding";
 import { loadSalesReturns, saveSalesReturns } from "@/lib/commercialStorage";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import {
@@ -262,7 +263,7 @@ export default function ReturnsPage() {
         stocked += 1;
       }
 
-      markInvoiceReturned(inv, id);
+      applySalesReturnToInvoice(inv.id, id, amountNum);
     } catch (err) {
       toast.error((err as Error).message);
       return;

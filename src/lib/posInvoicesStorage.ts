@@ -11,7 +11,27 @@ import {
 
 const KEY = "erp_pos_invoice_rows_v1";
 
+export const POS_INVOICES_UPDATED_EVENT = "erp-pos-invoices-updated";
+
+function notifyPosInvoicesUpdated() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(POS_INVOICES_UPDATED_EVENT));
+}
+
 export const POS_WALK_IN_ID = "POS-WALKIN";
+const WALK_IN_REMOVED_KEY = "erp_pos_walkin_removed_v1";
+
+export function isPosWalkInRemoved(): boolean {
+  try {
+    return localStorage.getItem(WALK_IN_REMOVED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markPosWalkInRemoved() {
+  localStorage.setItem(WALK_IN_REMOVED_KEY, "1");
+}
 
 export type PosInvoiceRow = SalesInvoiceRow;
 
@@ -23,10 +43,11 @@ export const POS_PAYMENT_LABELS: Record<PosPaymentMethod, string> = {
   bank: "تحويل بنكي",
 };
 
-export function ensurePosWalkInCustomer(): Customer {
+export function ensurePosWalkInCustomer(): Customer | null {
   const all = loadCustomers();
   const existing = all.find((c) => c.id === POS_WALK_IN_ID);
   if (existing) return existing;
+  if (isPosWalkInRemoved()) return null;
   const row: Customer = {
     id: POS_WALK_IN_ID,
     name: "عميل نقدي — نقطة البيع",
@@ -59,12 +80,26 @@ export function loadPosInvoiceRows(): PosInvoiceRow[] {
 
 export function savePosInvoiceRows(rows: PosInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(
-    KEY,
-    JSON.stringify(rows.map((r) => ({ ...r, channel: "pos" as const })))
-  );
+  const next = JSON.stringify(rows.map((r) => ({ ...r, channel: "pos" as const })));
+  if (localStorage.getItem(KEY) === next) return;
+  localStorage.setItem(KEY, next);
+  notifyPosInvoicesUpdated();
 }
 
 export function upsertPosInvoiceDoc(row: PosInvoiceRow) {
   upsertSalesInvoiceDoc({ ...row, channel: "pos" });
+  const rows = loadPosInvoiceRows();
+  const next = [row, ...rows.filter((r) => r.id !== row.id)];
+  savePosInvoiceRows(next);
+}
+
+export function posInvoiceAmount(row: Pick<PosInvoiceRow, "amount" | "subtotal" | "discount" | "tax">): number {
+  const raw = String(row.amount ?? "")
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٬،,]/g, "")
+    .replace(/[^\d.-]/g, "");
+  const parsed = Number(raw);
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  return Math.max(0, (Number(row.subtotal) || 0) + (Number(row.tax) || 0) - (Number(row.discount) || 0));
 }

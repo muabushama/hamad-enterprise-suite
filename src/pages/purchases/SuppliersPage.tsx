@@ -18,7 +18,8 @@ import {
   loadSuppliers,
   saveSuppliers,
   nextSupplierId,
-  getSupplierOpening,
+  getSupplierOpeningEgp,
+  convertSupplierOpening,
   isSupplierCodePrefixTaken,
   normalizeSupplierCodePrefix,
   peekSupplierProductCode,
@@ -26,7 +27,7 @@ import {
 } from "@/lib/suppliersStorage";
 import { partyLiveBalance } from "@/lib/partyLedger";
 import { formatCurrency } from "@/lib/accounts";
-import { currencySelectOptions, getExchangeRate } from "@/lib/currencyRatesStorage";
+import { currencySelectOptions, fromEGP, getExchangeRate } from "@/lib/currencyRatesStorage";
 import { openGoogleMaps, toGoogleMapsUrl } from "@/lib/mapsLocation";
 import { MapLocationPicker } from "@/components/MapLocationPicker";
 import { loadBrands } from "@/lib/productMetaStorage";
@@ -94,7 +95,7 @@ export default function SuppliersPage() {
   const liveBalances = useMemo(() => {
     const map: Record<string, number> = {};
     for (const s of suppliers) {
-      map[s.id] = partyLiveBalance("supplier", s.id, getSupplierOpening(s));
+      map[s.id] = partyLiveBalance("supplier", s.id, getSupplierOpeningEgp(s));
     }
     return map;
   }, [suppliers]);
@@ -103,7 +104,9 @@ export default function SuppliersPage() {
     () =>
       suppliers.map((s) => ({
         ...s,
-        balance: formatCurrency(liveBalances[s.id] ?? 0).replace(" ج.م", ""),
+        balance: fromEGP(liveBalances[s.id] ?? 0, s.currency || "EGP").toLocaleString("en-US", {
+          maximumFractionDigits: 2,
+        }),
       })),
     [suppliers, liveBalances]
   );
@@ -204,7 +207,8 @@ export default function SuppliersPage() {
       toast.error("كود المورد مستخدم لمورد آخر — اختار كود مختلف");
       return;
     }
-    const openingBalance = form.openingBalance || "0";
+    const openingNum = Math.max(0, parseNum(form.openingBalance));
+    const openingBalance = String(openingNum);
     const openingBalanceDisplay = formatOpeningBalance(openingBalance);
     const cleanCustom = customFields.filter((c) => c.label.trim() || c.value.trim());
     const payload = {
@@ -446,7 +450,13 @@ export default function SuppliersPage() {
               </div>
               <div>
                 <Label>العملة</Label>
-                <Select value={form.currency} onValueChange={(v) => set("currency", v)}>
+                <Select
+                  value={form.currency}
+                  onValueChange={(v) => {
+                    const converted = convertSupplierOpening(parseNum(form.openingBalance), form.currency || "EGP", v);
+                    setForm((f) => ({ ...f, currency: v, openingBalance: converted ? String(Number(converted.toFixed(4))) : f.openingBalance }));
+                  }}
+                >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {currencyOptions.map((c) => (

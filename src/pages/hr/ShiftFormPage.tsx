@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { FormCard } from "@/components/FormCard";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { DEFAULT_SHIFTS, loadShifts, saveShifts, nextShiftId } from "@/lib/shiftsStorage";
+import { DEFAULT_SHIFTS, loadShifts, nextShiftId, upsertShift } from "@/lib/shiftsStorage";
 
 function formatShiftClock(value: string) {
   const [hRaw, mRaw] = (value || "").split(":");
@@ -70,22 +70,22 @@ export default function ShiftFormPage() {
       return;
     }
     const rows = loadShifts(DEFAULT_SHIFTS);
-    const payload = {
+    const id = isNew ? nextShiftId(rows) : shiftId;
+    if (!id) return;
+    const ok = upsertShift({
+      id,
       name: name.trim(),
       startTime,
       endTime,
       split,
       startTime2: split ? startTime2 : undefined,
       endTime2: split ? endTime2 : undefined,
-    };
-    if (isNew) {
-      const id = nextShiftId(rows);
-      saveShifts([...rows, { id, ...payload }]);
-      toast.success("تم إضافة الشيفت");
-    } else if (shiftId) {
-      saveShifts(rows.map((s) => (s.id === shiftId ? { ...s, ...payload } : s)));
-      toast.success("تم حفظ الشيفت");
+    });
+    if (!ok) {
+      toast.error("تعذر حفظ الشيفت. حرّر مساحة التخزين وحاول مرة ثانية");
+      return;
     }
+    toast.success(isNew ? "تم إضافة الشيفت" : "تم حفظ الشيفت");
     navigate("/hr/employees/shifts");
   };
 
@@ -105,7 +105,7 @@ export default function ShiftFormPage() {
         <h1 className="text-2xl font-bold tracking-tight">{isNew ? "شيفت جديد" : "تعديل الشيفت"}</h1>
         <p className="text-sm text-muted-foreground mt-1">يُربط ببطاقة الموظف من نموذج الموظف.</p>
       </div>
-      <FormCard title="بيانات الشيفت">
+      <FormCard title="بيانات الشيفت" defaultOpen>
           <div>
             <Label>الاسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: الشيفت الصباحي" />
@@ -114,12 +114,12 @@ export default function ShiftFormPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>{split ? "بداية الفترة الأولى" : "بداية الدوام"}</Label>
-              <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+              <Input type="time" dir="ltr" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
               <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(startTime)}</p>
             </div>
             <div>
               <Label>{split ? "نهاية الفترة الأولى" : "نهاية الدوام"}</Label>
-              <Input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+              <Input type="time" dir="ltr" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
               <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(endTime)}</p>
             </div>
           </div>
@@ -134,17 +134,17 @@ export default function ShiftFormPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>بداية الفترة الثانية</Label>
-                <Input type="time" value={startTime2} onChange={(e) => setStartTime2(e.target.value)} />
+                <Input type="time" dir="ltr" value={startTime2} onChange={(e) => setStartTime2(e.target.value)} />
                 <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(startTime2)}</p>
               </div>
               <div>
                 <Label>نهاية الفترة الثانية</Label>
-                <Input type="time" value={endTime2} onChange={(e) => setEndTime2(e.target.value)} />
+                <Input type="time" dir="ltr" value={endTime2} onChange={(e) => setEndTime2(e.target.value)} />
                 <p className="text-[11px] text-muted-foreground mt-1">{formatShiftClock(endTime2)}</p>
               </div>
             </div>
           )}
-          <Button onClick={handleSave}>حفظ</Button>
+          <Button type="button" onClick={handleSave}>حفظ</Button>
       </FormCard>
     </div>
   );

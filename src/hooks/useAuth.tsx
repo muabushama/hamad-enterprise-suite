@@ -7,9 +7,11 @@ import {
   tryDemoAdminLogin,
   tryDemoHrLogin,
   tryDemoEmployeeLogin,
+  normalizeLoginId,
   type DemoSession,
 } from "@/lib/demoAuth";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { hasLocalEmployeeIdentity, tryPortalEmployeeLogin } from "@/lib/portalLogins";
 import { loadHrStaff, staffPermissionsOf } from "@/lib/hrStaffStorage";
 import {
   allPermissionsGranted,
@@ -97,22 +99,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string) => {
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (!error && data.session) {
-      writeDemoSession(null);
-      setDemoSession(null);
+    const employees = loadEmployees(DEFAULT_EMPLOYEES);
+    const hrList = loadHrStaff();
+    const localDemo =
+      (await tryDemoAdminLogin(email, password)) ??
+      (await tryDemoHrLogin(email, password, hrList)) ??
+      (await tryPortalEmployeeLogin(email, password)) ??
+      (await tryDemoEmployeeLogin(email, password, employees));
+    if (localDemo) {
+      writeDemoSession(localDemo);
+      setDemoSession(localDemo);
       return { error: null };
     }
 
-    const employees = loadEmployees(DEFAULT_EMPLOYEES);
-    const hrList = loadHrStaff();
-    const adminDemo = await tryDemoAdminLogin(email, password);
-    const hrDemo = await tryDemoHrLogin(email, password, hrList);
-    const empDemo = await tryDemoEmployeeLogin(email, password, employees);
-    const demo = adminDemo ?? hrDemo ?? empDemo;
-    if (demo) {
-      writeDemoSession(demo);
-      setDemoSession(demo);
+    if (hasLocalEmployeeIdentity(email, employees)) {
+      return {
+        error: new Error("كلمة المرور غير صحيحة لحساب الموظف. استخدم نفس البريد أو كود الموظف المحفوظ مع كلمة المرور."),
+      };
+    }
+
+    let data: { session?: unknown } | null = null;
+    let error: Error | null = null;
+    try {
+      const result = await supabase.auth.signInWithPassword({ email, password });
+      data = result.data;
+      error = result.error;
+    } catch (caught) {
+      error = caught instanceof Error ? caught : new Error("تعذر الاتصال بخادم الدخول");
+    }
+    if (!error && data?.session) {
+      const emp = employees.find(
+        (x) => normalizeLoginId(x.loginEmail || "") === normalizeLoginId(email),
+      );
+      if (emp) {
+        const demo = {
+          email: emp.loginEmail || email,
+          mode: "employee" as const,
+          employeeId: emp.id,
+          employeeName: emp.name,
+        };
+        writeDemoSession(demo);
+        setDemoSession(demo);
+      } else {
+        writeDemoSession(null);
+        setDemoSession(null);
+      }
       return { error: null };
     }
 
@@ -132,10 +163,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     demoSession?.mode === "admin" || roles.includes("admin");
   const isHrStaff =
     demoSession?.mode === "hr" || roles.includes("hr");
+  const matchedEmployee =
+    !isAdmin && !isHrStaff
+      ? loadEmployees(DEFAULT_EMPLOYEES).find((x) => {
+          const mail = normalizeLoginId(user?.email || demoSession?.email || "");
+          return !!mail && normalizeLoginId(x.loginEmail || "") === mail;
+        })
+      : undefined;
   const isEmployee =
-    demoSession?.mode === "employee" || roles.includes("employee");
+    demoSession?.mode === "employee" || roles.includes("employee") || Boolean(matchedEmployee);
   const isEmployeePortal =
     demoSession?.mode === "employee" ||
+    Boolean(matchedEmployee) ||
     (roles.includes("employee") && !isAdmin && !isHrStaff);
   const isHrPortal = isHrStaff && !isAdmin;
   const isManager = isAdmin || isHrStaff;
@@ -143,9 +182,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const employeeId =
     demoSession?.mode === "employee"
       ? demoSession.employeeId
-      : (user?.user_metadata as { employee_id?: string } | undefined)?.employee_id;
+      : (user?.user_metadata as { employee_id?: string } | undefined)?.employee_id ||
+        matchedEmployee?.id;
 
-  const employeeName = demoSession?.mode === "employee" ? demoSession.employeeName : undefined;
+  const employeeName =
+    demoSession?.mode === "employee" ? demoSession.employeeName : matchedEmployee?.name;
   const hrStaffId =
     demoSession?.mode === "hr"
       ? demoSession.hrStaffId

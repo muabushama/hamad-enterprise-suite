@@ -64,7 +64,7 @@ import {
   upsertSalesInvoiceDoc,
   type SalesInvoiceRow,
 } from "@/lib/salesInvoicesStorage";
-import { loadPosInvoiceRows, savePosInvoiceRows, upsertPosInvoiceDoc, POS_PAYMENT_LABELS, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
+import { loadPosInvoiceRows, savePosInvoiceRows, upsertPosInvoiceDoc, POS_PAYMENT_LABELS, POS_INVOICES_UPDATED_EVENT, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
 import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
@@ -342,7 +342,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     if (!c) return null;
     try {
       const opening = getCustomerOpening(c);
-      const live = partyLiveBalance("customer", c.id, opening);
+      const live = partyLiveBalance("customer", c.id, -opening);
       const summary = getCustomerAccountSummary(c, live);
       const ledger = buildPartyLedger("customer", c.id, opening);
       const lastReceipt = [...ledger.rows].reverse().find((r) => r.refType === "receipt");
@@ -366,7 +366,11 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       setInvoices(isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows());
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+    };
   }, [isPos]);
 
   useEffect(() => {

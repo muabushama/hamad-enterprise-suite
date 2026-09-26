@@ -1,5 +1,5 @@
 import { loadCustomers, getCustomerOpening, type Customer } from "@/lib/customersStorage";
-import { loadSuppliers, getSupplierOpening, type Supplier } from "@/lib/suppliersStorage";
+import { loadSuppliers, getSupplierOpeningEgp, type Supplier } from "@/lib/suppliersStorage";
 import { loadCustomerSuppliers, type CustomerSupplier } from "@/lib/customerSuppliersStorage";
 
 export function customerSupplierAsCustomer(row: CustomerSupplier): Customer {
@@ -108,6 +108,10 @@ export function salesPartyOpening(id: string): number {
   return c ? getCustomerOpening(c) : 0;
 }
 
+export function salesPartyArOpening(id: string): number {
+  return -salesPartyOpening(id);
+}
+
 export function listPurchaseParties(): Supplier[] {
   const suppliers = loadSuppliers();
   const extras = loadCustomerSuppliers().map(customerSupplierAsSupplier);
@@ -121,7 +125,7 @@ export function findPurchaseParty(id: string): Supplier | undefined {
 
 export function purchasePartyOpening(id: string): number {
   const s = findPurchaseParty(id);
-  return s ? getSupplierOpening(s) : 0;
+  return s ? getSupplierOpeningEgp(s) : 0;
 }
 
 export function isCustomerSupplierId(id: string): boolean {
