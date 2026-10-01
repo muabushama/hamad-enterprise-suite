@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { FormCard } from "@/components/FormCard";
+import { useMemo, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -12,11 +12,18 @@ import { Link } from "react-router-dom";
 import {
   MEASUREMENT_SOURCE_LABEL,
   ORIENTATION_CODES,
+  boxCbm,
   resolveProductBox,
   type CatalogProduct,
   type ProductMeasurementSource,
 } from "@/lib/productCatalogStorage";
-import { fmtCbm, fmtMeters } from "@/lib/container/units";
+import {
+  formatCmInput,
+  fmtCbm,
+  fmtDimsCm,
+  parseCmInputToMm,
+  parsePlainNumber,
+} from "@/lib/container/units";
 
 const ORIENTATION_LABEL: Record<string, string> = {
   LWH: "طول × عرض × ارتفاع (الأصلي)",
@@ -26,6 +33,107 @@ const ORIENTATION_LABEL: Record<string, string> = {
   HLW: "ارتفاع × طول × عرض",
   HWL: "ارتفاع × عرض × طول",
 };
+
+/**
+ * خانة رقمية كنص LTR — type=number في صفحات RTL يبلع التركيز بعد أول رقم.
+ * المسودة تفضل ظاهرة طول ما الخانة فوكس حتى لو الأب أعاد الرسم.
+ */
+function DraftField({
+  label,
+  disabled,
+  display,
+  onText,
+}: {
+  label: string;
+  disabled?: boolean;
+  display: string;
+  onText: (raw: string) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(display);
+
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs">{label}</Label>
+      <Input
+        type="text"
+        inputMode="decimal"
+        dir="ltr"
+        autoComplete="off"
+        className="h-9"
+        disabled={disabled}
+        value={focused ? draft : display}
+        onFocus={() => {
+          setDraft(display);
+          setFocused(true);
+        }}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setDraft(raw);
+          onText(raw);
+        }}
+      />
+    </div>
+  );
+}
+
+function CmField({
+  label,
+  mm,
+  onMmChange,
+  disabled,
+}: {
+  label: string;
+  mm?: number;
+  onMmChange: (v: number | undefined) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <DraftField
+      label={label}
+      disabled={disabled}
+      display={formatCmInput(mm)}
+      onText={(raw) => onMmChange(parseCmInputToMm(raw))}
+    />
+  );
+}
+
+function QtyField({
+  label,
+  value,
+  onChange,
+  disabled,
+  integer,
+}: {
+  label: string;
+  value?: number;
+  onChange: (v: number | undefined) => void;
+  disabled?: boolean;
+  integer?: boolean;
+}) {
+  const display =
+    value == null || !Number.isFinite(value)
+      ? ""
+      : integer
+        ? String(Math.round(value))
+        : String(value);
+  return (
+    <DraftField
+      label={label}
+      disabled={disabled}
+      display={display}
+      onText={(raw) => {
+        const n = parsePlainNumber(raw);
+        if (n == null) {
+          onChange(undefined);
+          return;
+        }
+        onChange(integer ? Math.round(n) : n);
+      }}
+    />
+  );
+}
 
 /** قسم بيانات الشحن والتحميل داخل نموذج المنتج — يغذّي محرك تحميل الحاويات */
 export function ProductShippingFields({
@@ -37,7 +145,6 @@ export function ProductShippingFields({
 }) {
   const box = useMemo(() => resolveProductBox(product), [product]);
   const set = (patch: Partial<CatalogProduct>) => onChange({ ...product, ...patch });
-  const numOrUndef = (v: string) => (v === "" ? undefined : Math.max(0, Number(v)));
 
   const orientations = product.allowedOrientations ?? [];
   const toggleOrientation = (code: string) => {
@@ -48,7 +155,11 @@ export function ProductShippingFields({
   };
 
   return (
-    <FormCard title="بيانات الشحن والتحميل">
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-lg font-extrabold text-zinc-950 dark:text-white">بيانات الشحن والتحميل</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={box.estimated ? "destructive" : "secondary"} className="text-[11px] font-bold">
             {box.estimated ? "أبعاد تقديرية" : "أبعاد مضبوطة"}
@@ -58,29 +169,28 @@ export function ProductShippingFields({
           </Button>
         </div>
         <p className="text-sm font-bold text-zinc-900 dark:text-white">
-          الأبعاد بالمليمتر لعبوة الشحن (الكرتونة) وليس القطعة. محرك تحميل الحاويات يستخدم هذه القيم
-          مباشرة — لو تُركت فارغة، تُستنتج من الأبعاد القديمة أو CBM وتُعلَّم كتقديرية.
+          الأبعاد بالسنتيمتر لعبوة الشحن (الكرتونة) وليس القطعة. المحرك يحوّلها إلى مليمتر (1 سم = 10 مم)
+          — لو تُركت فارغة، تُستنتج من الأبعاد القديمة أو CBM وتُعلَّم كتقديرية.
         </p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field
-            label="طول العبوة (mm)"
-            value={product.packLengthMm}
-            onChange={(v) => set({ packLengthMm: v })}
+          <CmField
+            label="طول العبوة (سم)"
+            mm={product.packLengthMm}
+            onMmChange={(v) => set({ packLengthMm: v })}
           />
-          <Field
-            label="عرض العبوة (mm)"
-            value={product.packWidthMm}
-            onChange={(v) => set({ packWidthMm: v })}
+          <CmField
+            label="عرض العبوة (سم)"
+            mm={product.packWidthMm}
+            onMmChange={(v) => set({ packWidthMm: v })}
           />
-          <Field
-            label="ارتفاع العبوة (mm)"
-            value={product.packHeightMm}
-            onChange={(v) => set({ packHeightMm: v })}
+          <CmField
+            label="ارتفاع العبوة (سم)"
+            mm={product.packHeightMm}
+            onMmChange={(v) => set({ packHeightMm: v })}
           />
-          <Field
+          <QtyField
             label="وزن العبوة (كجم)"
             value={product.packWeightKg}
-            step="0.1"
             onChange={(v) => set({ packWeightKg: v })}
           />
         </div>
@@ -88,30 +198,29 @@ export function ProductShippingFields({
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-2 text-xs">
           <Info className="h-3.5 w-3.5 text-muted-foreground" />
           <span>
-            المستخدم في المحرك: {fmtMeters(box.lengthMm)} × {fmtMeters(box.widthMm)} ×{" "}
-            {fmtMeters(box.heightMm)} · {fmtCbm((box.lengthMm / 1000) * (box.widthMm / 1000) * (box.heightMm / 1000))} ·{" "}
+            المستخدم في المحرك: {fmtDimsCm(box.lengthMm, box.widthMm, box.heightMm)} · {fmtCbm(boxCbm(box))} ·{" "}
             {box.weightKg} كجم
           </span>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field
+          <QtyField
             label="عدد القطع في العبوة"
             value={product.piecesPerCarton}
+            integer
             onChange={(v) => set({ piecesPerCarton: v })}
           />
-          <Field
-            label="أقصى ارتفاع تكديس (mm)"
-            value={product.maxStackHeightMm}
-            onChange={(v) => set({ maxStackHeightMm: v })}
+          <CmField
+            label="أقصى ارتفاع تكديس (سم)"
+            mm={product.maxStackHeightMm}
+            onMmChange={(v) => set({ maxStackHeightMm: v })}
             disabled={product.stackable === false}
           />
-          <Field
+          <QtyField
             label="أقصى وزن فوق العبوة (كجم)"
             value={product.maxWeightAboveKg}
-            step="0.5"
-            onChange={(v) => set({ maxWeightAboveKg: v })}
             disabled={product.stackable === false}
+            onChange={(v) => set({ maxWeightAboveKg: v })}
           />
           <div className="space-y-1.5">
             <Label className="text-xs">مصدر القياس</Label>
@@ -186,48 +295,21 @@ export function ProductShippingFields({
         )}
 
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
+          <QtyField
             label="ثقة القياس (%)"
             value={product.measurementConfidence}
+            integer
             onChange={(v) => set({ measurementConfidence: v })}
           />
-          <Field
-            label="هامش الخطأ (mm)"
-            value={product.measurementErrorMm}
-            onChange={(v) => set({ measurementErrorMm: v })}
+          <CmField
+            label="هامش الخطأ (سم)"
+            mm={product.measurementErrorMm}
+            onMmChange={(v) => set({ measurementErrorMm: v })}
           />
         </div>
-    </FormCard>
+      </CardContent>
+    </Card>
   );
-
-  function Field({
-    label,
-    value,
-    onChange: onFieldChange,
-    step,
-    disabled,
-  }: {
-    label: string;
-    value?: number;
-    onChange: (v: number | undefined) => void;
-    step?: string;
-    disabled?: boolean;
-  }) {
-    return (
-      <div className="space-y-1.5">
-        <Label className="text-xs">{label}</Label>
-        <Input
-          type="number"
-          min={0}
-          step={step ?? "1"}
-          className="h-9"
-          disabled={disabled}
-          value={value ?? ""}
-          onChange={(e) => onFieldChange(numOrUndef(e.target.value))}
-        />
-      </div>
-    );
-  }
 }
 
 function Toggle({

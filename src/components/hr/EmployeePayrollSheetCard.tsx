@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { currentPeriodKey } from "@/lib/payrollStorage";
+import { currentPeriodKey, ERP_PAYROLL_CHANGED_EVENT, subscribePayrollLive } from "@/lib/payrollStorage";
 import type { PayrollStoredRow } from "@/lib/payrollStorage";
 import {
   loadSalaryColumnLabels,
@@ -12,10 +12,17 @@ import {
   SALARY_COMPUTED_FIELDS,
   SALARY_EDITABLE_FIELDS,
 } from "@/lib/payrollColumnLabels";
-import { isPayrollComputedKey, payrollPatchFromCell } from "@/lib/payrollSheetLayout";
-import { loadEmployeePayrollRow, patchPayrollEmployeeRow } from "@/lib/payrollEmployeeSync";
+import {
+  isPayrollComputedKey,
+  payrollCellDisplayValue,
+  payrollPatchFromCell,
+  visiblePayrollSheetColumns,
+  type PayrollSheetColumn,
+} from "@/lib/payrollSheetLayout";
+import { patchPayrollEmployeeRow, payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 
 const ALL_FIELDS = [...SALARY_EDITABLE_FIELDS, ...SALARY_COMPUTED_FIELDS] as const;
+const CORE_FIELD_KEYS = new Set<string>(ALL_FIELDS);
 
 function SheetFieldInput({
   value,
@@ -55,6 +62,14 @@ function SheetFieldInput({
   );
 }
 
+function fieldColumn(field: string, labels: Record<string, string>): PayrollSheetColumn {
+  return {
+    key: field,
+    label: salaryColumnLabel(field, labels),
+    computed: isPayrollComputedKey(field),
+  };
+}
+
 export function EmployeePayrollSheetCard({
   employeeId,
   canEdit,
@@ -65,18 +80,38 @@ export function EmployeePayrollSheetCard({
   onLinkedChange?: () => void;
 }) {
   const periodKey = currentPeriodKey();
-  const [row, setRow] = useState<PayrollStoredRow | undefined>(() => loadEmployeePayrollRow(employeeId, periodKey));
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [row, setRow] = useState<PayrollStoredRow | undefined>(() => payslipRowForEmployee(employeeId, periodKey));
   const [labels, setLabels] = useState(loadSalaryColumnLabels);
+  const [sheetCols, setSheetCols] = useState(visiblePayrollSheetColumns);
+
+  const reload = () => {
+    setRow(payslipRowForEmployee(employeeId, periodKey));
+    setLabels(loadSalaryColumnLabels());
+    setSheetCols(visiblePayrollSheetColumns());
+  };
 
   useEffect(() => {
+    reload();
     const refresh = () => {
       const el = document.activeElement;
-      if (el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
-      setRow(loadEmployeePayrollRow(employeeId, periodKey));
-      setLabels(loadSalaryColumnLabels());
+      if (el instanceof HTMLElement && cardRef.current?.contains(el) && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        return;
+      }
+      reload();
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const unsubLive = subscribePayrollLive(refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      unsubLive();
+    };
   }, [employeeId, periodKey]);
 
   const monthLabel = useMemo(() => {
@@ -97,13 +132,9 @@ export function EmployeePayrollSheetCard({
     );
   }
 
-  const patch = (field: keyof PayrollStoredRow, value: string) => {
+  const patch = (col: PayrollSheetColumn, value: string) => {
     if (!canEdit || !row) return;
-    const nextPatch = payrollPatchFromCell(row, {
-      key: String(field),
-      label: String(field),
-      computed: isPayrollComputedKey(String(field)),
-    }, value);
+    const nextPatch = payrollPatchFromCell(row, col, value);
     if (!nextPatch) return;
     const next = patchPayrollEmployeeRow(employeeId, nextPatch, periodKey);
     if (next) setRow(next);
@@ -111,7 +142,7 @@ export function EmployeePayrollSheetCard({
   };
 
   return (
-    <Card>
+    <Card ref={cardRef}>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="text-lg">صف كشف المرتبات — {monthLabel}</CardTitle>
         <Link to="/hr/payroll" className="text-xs text-primary hover:underline">
@@ -120,20 +151,34 @@ export function EmployeePayrollSheetCard({
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-2">
         {ALL_FIELDS.map((field) => {
-          const value = String((row[field as keyof PayrollStoredRow] as string | undefined) ?? "");
+          const col = sheetCols.find((c) => c.key === field) || fieldColumn(field, labels);
           return (
             <div key={field}>
-              <Label className="text-xs">{salaryColumnLabel(field, labels)}</Label>
+              <Label className="text-xs">{col.label || salaryColumnLabel(field, labels)}</Label>
               <SheetFieldInput
-                value={value}
+                value={payrollCellDisplayValue(row, col, sheetCols)}
                 readOnly={!canEdit}
                 onCommit={(v) => {
-                  if (canEdit) patch(field as keyof PayrollStoredRow, v);
+                  if (canEdit) patch(col, v);
                 }}
               />
             </div>
           );
         })}
+        {sheetCols
+          .filter((col) => col.custom && !CORE_FIELD_KEYS.has(col.key))
+          .map((col) => (
+            <div key={col.key}>
+              <Label className="text-xs">{col.label || col.key}</Label>
+              <SheetFieldInput
+                value={payrollCellDisplayValue(row, col, sheetCols)}
+                readOnly={!canEdit}
+                onCommit={(v) => {
+                  if (canEdit) patch(col, v);
+                }}
+              />
+            </div>
+          ))}
       </CardContent>
     </Card>
   );

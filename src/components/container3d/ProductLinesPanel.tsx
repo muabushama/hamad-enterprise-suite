@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlertTriangle, ArrowUpNarrowWide, Search, Trash2 } from "lucide-react";
 import type { ShipmentLine } from "@/lib/container/engineTypes";
 import { productColor } from "@/components/container3d/palette";
-import { fmtCbm, fmtKg, fmtNum } from "@/lib/container/units";
+import { fmtCbm, fmtDimsCm, fmtKg, fmtNum } from "@/lib/container/units";
 import { unitCbm } from "@/lib/container/shipmentMath";
 
 type Props = {
@@ -106,7 +106,7 @@ export function ProductLinesPanel({
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{l.name}</p>
                       <p className="text-[11px] text-muted-foreground" dir="ltr">
-                        {l.sku} · {Math.round(l.lengthMm)}×{Math.round(l.widthMm)}×{Math.round(l.heightMm)} mm
+                        {l.sku} · {fmtDimsCm(l.lengthMm, l.widthMm, l.heightMm)}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
                         {fmtKg(l.weightKg)} / قطعة · {fmtCbm(unitCbm(l))} · إجمالي {fmtKg(l.qty * l.weightKg)}

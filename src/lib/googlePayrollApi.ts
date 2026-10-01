@@ -1,0 +1,135 @@
+import { ERP_CLOUD_ORIGIN } from "@/lib/cloudEndpoints";
+import { supabase } from "@/integrations/supabase/client";
+
+export type GoogleConnectionStatus = {
+  configured: boolean;
+  connected: boolean;
+  email?: string;
+  accountName?: string;
+  connectedAt?: string;
+  error?: string;
+};
+
+export type GoogleSheetValues = {
+  spreadsheetId: string;
+  spreadsheetUrl?: string;
+  title?: string;
+  modifiedTime?: string;
+  sheets: Array<{
+    title: string;
+    headers: string[];
+    keyRow?: string[];
+    rows: Array<Array<{ input: string; formula?: string; effective?: string }>>;
+  }>;
+};
+
+type ApiOk<T> = { ok: true } & T;
+type ApiErr = { ok: false; error: string; configured?: boolean };
+
+async function endpoint(): Promise<string> {
+  if (ERP_CLOUD_ORIGIN) return `${ERP_CLOUD_ORIGIN}/api/google-payroll`;
+  const url = import.meta.env.VITE_SUPABASE_URL;
+  if (url) return `${String(url).replace(/\/$/, "")}/functions/v1/google-payroll`;
+  return "/api/google-payroll";
+}
+
+function anonKey() {
+  return String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
+}
+
+export async function googlePayrollRequest<T>(action: string, body: Record<string, unknown> = {}): Promise<ApiOk<T> | ApiErr> {
+  try {
+    const url = `${await endpoint()}?action=${encodeURIComponent(action)}`;
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const key = anonKey();
+    if (key) headers.Authorization = `Bearer ${key}`;
+    headers.apikey = key;
+    const workspace = import.meta.env.VITE_ERP_WORKSPACE_ID || "eltemna-group";
+    const res = await fetch(url, {
+      method: action === "oauth_callback" ? "GET" : "POST",
+      headers,
+      body: JSON.stringify({ workspace, ...body }),
+    });
+    const data = (await res.json()) as ApiOk<T> | ApiErr;
+    if (!res.ok && !("ok" in data)) return { ok: false, error: `HTTP ${res.status}` };
+    return data;
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "تعذر الاتصال بخدمة Google" };
+  }
+}
+
+export async function googleConnectionStatus(): Promise<GoogleConnectionStatus> {
+  const res = await googlePayrollRequest<GoogleConnectionStatus>("status");
+  if (!res.ok) return { configured: res.configured !== false, connected: false, error: res.error };
+  return res;
+}
+
+export async function startGoogleOAuth(returnTo: string) {
+  return googlePayrollRequest<{ url: string }>("oauth_start", { returnTo });
+}
+
+export async function disconnectGoogleAccount() {
+  return googlePayrollRequest("disconnect");
+}
+
+export async function createGooglePayrollSpreadsheet(input: {
+  title: string;
+  values: string[][] | Array<Array<string | number>>;
+  locale?: string;
+}) {
+  return googlePayrollRequest<{ spreadsheetId: string; spreadsheetUrl: string }>("sheets_create", input);
+}
+
+export async function readGooglePayrollSpreadsheet(spreadsheetId: string, tab?: string) {
+  return googlePayrollRequest<GoogleSheetValues>("sheets_get", { spreadsheetId, tab });
+}
+
+/** نداء رخيص لمعرفة إن الشيت اتعدل — بديل القراءة الكاملة في التسميع الحي */
+export async function googleSheetModifiedTime(spreadsheetId: string) {
+  return googlePayrollRequest<{ spreadsheetId: string; modifiedTime?: string; title?: string }>("sheets_meta", {
+    spreadsheetId,
+  });
+}
+
+export async function writeGooglePayrollSpreadsheet(input: {
+  spreadsheetId: string;
+  values: string[][] | Array<Array<string | number>>;
+  tab?: string;
+  lock?: boolean;
+}) {
+  return googlePayrollRequest("sheets_update", input);
+}
+
+export async function duplicateGooglePayrollSpreadsheet(spreadsheetId: string, title: string) {
+  return googlePayrollRequest<{ spreadsheetId: string; spreadsheetUrl: string }>("sheets_duplicate", {
+    spreadsheetId,
+    title,
+  });
+}
+
+export function googleSheetsOpenUrl(spreadsheetId: string) {
+  return `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`;
+}
+
+/** يقبل اللينك الكامل أو الـ ID */
+export function parseGoogleSpreadsheetId(input: string): string {
+  const raw = String(input || "").trim().replace(/^['"]|['"]$/g, "");
+  if (!raw) return "";
+  const fromPath = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/i);
+  if (fromPath?.[1]) return fromPath[1];
+  const fromOpen = raw.match(/[?&]id=([a-zA-Z0-9-_]+)/i);
+  if (fromOpen?.[1]) return fromOpen[1];
+  const fromDocs = raw.match(/docs\.google\.com\/open\?id=([a-zA-Z0-9-_]+)/i);
+  if (fromDocs?.[1]) return fromDocs[1];
+  if (/^[a-zA-Z0-9-_]{20,}$/.test(raw)) return raw;
+  return "";
+}
+
+export async function supabaseSessionHint() {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return Boolean(data.session);
+  } catch {
+    return false;
+  }
+}

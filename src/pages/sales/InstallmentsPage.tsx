@@ -17,10 +17,13 @@ import {
   loadCustomers,
   saveCustomers,
   nextCustomerId,
+  adjustCustomerWallet,
   type Customer,
 } from "@/lib/customersStorage";
 import { usePersistentRows } from "@/hooks/usePersistentRows";
-import { createCustomerReceiptJournal, createSalesInvoiceJournal } from "@/lib/journalEntries";
+import { createCustomerAdvanceJournal, createCustomerReceiptJournal, createSalesInvoiceJournal } from "@/lib/journalEntries";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, splitPayment, type OverpaymentChoice } from "@/lib/overpaymentDecision";
 
 const initialInstallments: Array<{
   id: string;
@@ -44,6 +47,7 @@ export default function InstallmentsPage() {
   const [items, setItems] = usePersistentRows("erp_installments_v1", initialInstallments);
   const [viewItem, setViewItem] = useState<any>(null);
   const [open, setOpen] = useState(false);
+  const [paying, setPaying] = useState(false);
   const [form, setForm] = useState({
     customerId: "",
     customer: "",
@@ -60,6 +64,7 @@ export default function InstallmentsPage() {
   const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "", category: "جملة" });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<any>(null);
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number } | null>(null);
 
   const columns = [
     { key: "id", label: "رقم القسط" },
@@ -76,15 +81,24 @@ export default function InstallmentsPage() {
     )}
   ];
 
-  const handleSave = () => {
+  const handleSave = (overpayChoice?: OverpaymentChoice) => {
     const customer = customers.find((c) => c.id === form.customerId);
     if (!customer) { toast.error("اختر العميل من القائمة"); return; }
     const totalAmount = Number(form.totalAmount) || 0;
-    const downPayment = Number(form.downPayment) || 0;
+    const downPaymentRaw = Number(form.downPayment) || 0;
+    if (needsOverpaymentDecision(downPaymentRaw, totalAmount) && !overpayChoice) {
+      setOverpayAsk({ paid: downPaymentRaw, due: totalAmount });
+      return;
+    }
+    const choice = overpayChoice || "ignore";
+    const { applied, overpay } = splitPayment(downPaymentRaw, totalAmount);
+    const credit = choice === "wallet" ? overpay : 0;
+    const downPayment = applied;
     const installmentCount = Number(form.installmentCount) || 12;
     const interestRate = Number(form.interestRate) || 0;
-    const remaining = totalAmount - downPayment;
-    const monthlyAmount = Math.round(remaining * (1 + interestRate / 100) / installmentCount);
+    const remaining = Math.max(0, totalAmount - downPayment);
+    const monthlyAmount =
+      remaining <= 0 ? 0 : Math.round(remaining * (1 + interestRate / 100) / installmentCount);
     const startDate = form.startDate || new Date().toISOString().split("T")[0];
     const newId = `INS-${String(items.length + 1).padStart(3, "0")}`;
     const linkedInvoice = form.invoiceId?.trim();
@@ -112,6 +126,16 @@ export default function InstallmentsPage() {
           statement: `مقدم أقساط ${newId}`,
         });
       }
+      if (credit > 0) {
+        createCustomerAdvanceJournal({
+          customer: { id: customer.id, name: customer.name },
+          amount: credit,
+          payTo: "bank",
+          date: startDate,
+          statement: `فائض مقدم أقساط ${newId}`,
+        });
+        adjustCustomerWallet(customer.id, credit);
+      }
     } catch (err) {
       toast.error((err as Error).message);
       return;
@@ -128,25 +152,36 @@ export default function InstallmentsPage() {
       installmentCount,
       monthlyAmount,
       interestRate,
-      paidCount: 0,
+      paidCount: remaining <= 0 ? installmentCount : 0,
       startDate,
-      nextDue: new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
-      status: "active",
+      nextDue: remaining <= 0 ? "" : new Date(Date.now() + 30 * 86400000).toISOString().split("T")[0],
+      status: remaining <= 0 ? "completed" : "active",
     }, ...items]);
+    setOverpayAsk(null);
     setOpen(false);
-    toast.success(`تم إنشاء جدول أقساط: ${installmentCount} قسط × ${monthlyAmount.toLocaleString()} ج.م${downPayment > 0 ? " وتم تسجيل المقدم" : ""}`);
+    toast.success(
+      credit > 0
+        ? `تم إنشاء الجدول وإضافة ${credit.toLocaleString()} ج.م لرصيد العميل`
+        : `تم إنشاء جدول أقساط: ${installmentCount} قسط × ${monthlyAmount.toLocaleString()} ج.م${downPayment > 0 ? " وتم تسجيل المقدم" : ""}`
+    );
   };
 
   const payInstallment = (row: typeof items[0]) => {
+    if (paying) return;
     if (row.status === "completed" || row.paidCount >= row.installmentCount) {
       toast.info("جميع الأقساط مسددة");
       return;
     }
     const customer = customers.find((c) => c.id === row.customerId || c.name === row.customer);
     if (!customer) {
-      toast.error("العميل غير موجود في القائمة");
+      toast.error(`العميل «${row.customer}» غير موجود في قائمة العملاء — أضفه أو صحّح اسمه قبل تسجيل القسط`);
       return;
     }
+    if (!(row.monthlyAmount > 0)) {
+      toast.error("قيمة القسط صفر — صحّح الإجمالي أو عدد الأقساط أولاً");
+      return;
+    }
+    setPaying(true);
     try {
       createCustomerReceiptJournal({
         customer: { id: customer.id, name: customer.name },
@@ -156,6 +191,7 @@ export default function InstallmentsPage() {
         date: new Date().toISOString().split("T")[0],
       });
     } catch (err) {
+      setPaying(false);
       toast.error((err as Error).message);
       return;
     }
@@ -171,6 +207,9 @@ export default function InstallmentsPage() {
           : i
       )
     );
+    // الديالوج كان بيفضل مفتوح على نسخة قديمة من الصف فيبان إن مفيش حاجة اتسجّلت
+    setViewItem(null);
+    setPaying(false);
     toast.success(`تم تسجيل قسط ${nextPaid} بمبلغ ${row.monthlyAmount.toLocaleString()} ج.م`);
   };
 
@@ -216,7 +255,7 @@ export default function InstallmentsPage() {
           )}
           {viewItem && viewItem.status !== "completed" && viewItem.paidCount < viewItem.installmentCount && (
             <DialogFooter>
-              <Button onClick={() => payInstallment(viewItem)}>
+              <Button type="button" disabled={paying} onClick={() => payInstallment(viewItem)}>
                 <Wallet className="h-4 w-4 ml-1" />
                 تسجيل قسط ({viewItem.monthlyAmount.toLocaleString()} ج.م)
               </Button>
@@ -300,6 +339,16 @@ export default function InstallmentsPage() {
             setDeleteItem(null);
           }
         }}
+      />
+
+      <OverpaymentDialog
+        open={!!overpayAsk}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid || 0}
+        due={overpayAsk?.due || 0}
+        partyName={form.customer}
+        partyKind="customer"
+        onChoose={(choice) => handleSave(choice)}
       />
     </div>
   );

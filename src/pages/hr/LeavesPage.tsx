@@ -404,16 +404,8 @@ export default function LeavesPage() {
               <span className="font-bold">{myBalance.opening}</span> يوم
             </div>
             <div>
-              <span className="text-muted-foreground">تراكم ({myBalance.monthsServed} شهر × 1.25): </span>
-              <span className="font-bold">{myBalance.accrued.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
-            </div>
-            <div>
               <span className="text-muted-foreground">مسحوب: </span>
               <span className="font-bold">{myBalance.used}</span> يوم
-            </div>
-            <div>
-              <span className="text-muted-foreground">المتبقي: </span>
-              <span className="font-bold text-primary">{myBalance.remaining.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
             </div>
           </CardContent>
         </Card>

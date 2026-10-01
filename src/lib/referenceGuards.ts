@@ -41,8 +41,6 @@ export function employeeDeleteBlockers(employeeId: string): string[] {
   const idMatch = (field: string) => (r: Row) => r[field] === employeeId;
   return [
     describe("سجل حضور", countMatching("erp_attendance_v2", idMatch("employeeId"))),
-    describe("صف مرتبات", countMatching("erp_payroll_v1", idMatch("id"))),
-    describe("صف في دورات المرتبات", countMatching("erp_payroll_runs_v1", idMatch("id"))),
     describe("طلب إجازة", countMatching("erp_leaves_v1", idMatch("employeeId"))),
     describe("مهمة", countMatching("erp_hr_tasks_v1", idMatch("employeeId"))),
     describe("تقييم أداء", countMatching("erp_hr_kpi_reviews_v1", idMatch("employeeId"))),

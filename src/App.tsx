@@ -62,6 +62,7 @@ import DepartmentsPage from "./pages/hr/DepartmentsPage";
 import AttendancePage from "./pages/hr/AttendancePage";
 import AttendanceTodayPage from "./pages/hr/AttendanceTodayPage";
 import PayrollPage from "./pages/hr/PayrollPage";
+import PayrollGooglePage from "./pages/hr/PayrollGooglePage";
 import PayrollCommissionPage from "./pages/hr/PayrollCommissionPage";
 import PayrollAnnualPage from "./pages/hr/PayrollAnnualPage";
 import PayrollReportsPage from "./pages/hr/PayrollReportsPage";
@@ -325,6 +326,7 @@ function ProtectedRoutes() {
         <Route path="/hr/payroll/commission" element={<PayrollCommissionPage />} />
         <Route path="/hr/payroll/annual" element={<PayrollAnnualPage />} />
         <Route path="/hr/payroll/reports" element={<PayrollReportsPage />} />
+        <Route path="/hr/payroll-2" element={<PayrollGooglePage />} />
         <Route path="/hr/payroll" element={<PayrollPage />} />
         <Route path="/hr/leaves" element={<LeavesPage />} />
         <Route path="/hr/tasks/new" element={<TaskFormPage />} />

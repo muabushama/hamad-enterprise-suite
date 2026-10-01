@@ -1,10 +1,23 @@
 /** دمج مزامنة المصفوفات: اتحاد بالإضافة + شواهد حذف حتى لا ترجع الصفوف المحذوفة. */
 
 export const ERP_SYNC_TOMBSTONE_KEY = "erp_sync_tombstones_v1";
+/** قائمة الحذف في الشيت — آخر كتابة تكسب، وإلا الاسترجاع بيرجع من السحابة */
+export const PAYROLL_SHEET_REMOVED_SYNC_KEY = "erp_payroll_sheet_removed_v1";
 
 export type TombstoneMap = Record<string, Record<string, number>>;
 
 const LOGIN_FIELDS = ["loginEmail", "loginPassword", "loginPasswordHash"] as const;
+
+export function payrollRemovedUpdatedAt(raw?: string | null): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw) as { updatedAtMs?: unknown };
+    const ts = Number(parsed?.updatedAtMs);
+    return Number.isFinite(ts) ? ts : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export function isAbsentSyncValue(value?: string | null): boolean {
   if (value == null) return true;
@@ -116,18 +129,50 @@ export function applyTombstonesToValue(storageKey: string, raw: string, tombston
   }
 }
 
-function mergeRecord(localRow: Record<string, unknown>, cloudRow: Record<string, unknown>): Record<string, unknown> {
-  const merged = { ...localRow, ...cloudRow };
+export type MergePreferred = "left" | "right";
+
+function rowUpdatedAtMs(row: Record<string, unknown>): number {
+  const ts = Number(row.updatedAtMs);
+  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+function rowWithoutStamp(row: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...row };
+  delete next.updatedAtMs;
+  return next;
+}
+
+/** Newer `updatedAtMs` wins. Unstamped rows fall back to `preferred`. */
+function mergeRecord(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+  preferred: MergePreferred = "right",
+): Record<string, unknown> {
+  const leftTs = rowUpdatedAtMs(left);
+  const rightTs = rowUpdatedAtMs(right);
+  let newer = right;
+  let older = left;
+  if (leftTs > rightTs) {
+    newer = left;
+    older = right;
+  } else if (rightTs > leftTs) {
+    newer = right;
+    older = left;
+  } else if (preferred === "left") {
+    newer = left;
+    older = right;
+  }
+  const merged = { ...older, ...newer };
   for (const field of LOGIN_FIELDS) {
-    const left = String(localRow[field] ?? "").trim();
-    const right = String(cloudRow[field] ?? "").trim();
-    if (!right && left) merged[field] = localRow[field];
+    const newerVal = String(newer[field] ?? "").trim();
+    const olderVal = String(older[field] ?? "").trim();
+    if (!newerVal && olderVal) merged[field] = older[field];
   }
   for (const field of ["imageUrl", "imageUrl2"] as const) {
-    const left = String(localRow[field] || "");
-    const right = String(cloudRow[field] || "");
-    if (right.startsWith("http")) merged[field] = right;
-    else if (left.startsWith("http") && right.startsWith("data:")) merged[field] = left;
+    const newerImg = String(newer[field] || "");
+    const olderImg = String(older[field] || "");
+    if (newerImg.startsWith("http")) merged[field] = newerImg;
+    else if (olderImg.startsWith("http") && newerImg.startsWith("data:")) merged[field] = olderImg;
   }
   return merged;
 }
@@ -136,14 +181,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function mergeArrays(a: unknown[], b: unknown[]): unknown[] {
+function mergeArrays(a: unknown[], b: unknown[], preferred: MergePreferred = "right"): unknown[] {
   const map = new Map<string, unknown>();
   a.forEach((item, index) => map.set(syncItemKey(item, index), item));
   b.forEach((item, index) => {
     const key = syncItemKey(item, index);
     const prev = map.get(key);
-    if (prev && typeof prev === "object" && item && typeof item === "object") {
-      map.set(key, mergeRecord(prev as Record<string, unknown>, item as Record<string, unknown>));
+    if (prev && typeof prev === "object" && !Array.isArray(prev) && item && typeof item === "object" && !Array.isArray(item)) {
+      map.set(key, mergeRecord(prev as Record<string, unknown>, item as Record<string, unknown>, preferred));
+    } else if (prev && preferred === "left") {
+      map.set(key, prev);
     } else {
       map.set(key, item);
     }
@@ -151,14 +198,68 @@ function mergeArrays(a: unknown[], b: unknown[]): unknown[] {
   return [...map.values()];
 }
 
+export function stampChangedArrayItems(
+  previousRaw: string | null | undefined,
+  nextRaw: string,
+  ts = Date.now(),
+): string {
+  try {
+    const next = JSON.parse(nextRaw) as unknown;
+    if (!Array.isArray(next) || !next.some((item) => item && typeof item === "object" && !Array.isArray(item))) {
+      return nextRaw;
+    }
+    let previous: unknown[] = [];
+    if (previousRaw && !isAbsentSyncValue(previousRaw)) {
+      const parsed = JSON.parse(previousRaw) as unknown;
+      if (Array.isArray(parsed)) previous = parsed;
+    }
+    const prevMap = new Map<string, unknown>();
+    previous.forEach((item, index) => prevMap.set(syncItemKey(item, index), item));
+    let mutated = false;
+    const stamped = next.map((item, index) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const row = item as Record<string, unknown>;
+      const prev = prevMap.get(syncItemKey(item, index));
+      if (!prev || typeof prev !== "object" || Array.isArray(prev)) {
+        if (rowUpdatedAtMs(row)) return item;
+        mutated = true;
+        return { ...row, updatedAtMs: ts };
+      }
+      const prevRow = prev as Record<string, unknown>;
+      if (JSON.stringify(rowWithoutStamp(prevRow)) === JSON.stringify(rowWithoutStamp(row))) {
+        return item;
+      }
+      mutated = true;
+      return { ...row, updatedAtMs: ts };
+    });
+    return mutated ? JSON.stringify(stamped) : nextRaw;
+  } catch {
+    return nextRaw;
+  }
+}
+
 export function mergeSyncValues(
   local: string | null | undefined,
   cloud: string | null | undefined,
   storageKey: string,
-  tombstones: TombstoneMap
+  tombstones: TombstoneMap,
+  preferred: MergePreferred = "right",
 ): string | null {
   if (storageKey === ERP_SYNC_TOMBSTONE_KEY) {
     return stringifyTombstoneMap(mergeTombstoneMaps(parseTombstoneMap(local), parseTombstoneMap(cloud)));
+  }
+  if (storageKey === PAYROLL_SHEET_REMOVED_SYNC_KEY) {
+    const leftTs = payrollRemovedUpdatedAt(local);
+    const rightTs = payrollRemovedUpdatedAt(cloud);
+    if (leftTs || rightTs) {
+      const winner = leftTs >= rightTs ? local : cloud;
+      return isAbsentSyncValue(winner) ? null : String(winner);
+    }
+    const winner = preferred === "left" ? local : cloud;
+    if (isAbsentSyncValue(winner)) {
+      return preferred === "left" ? (isAbsentSyncValue(cloud) ? null : String(cloud)) : local == null ? null : String(local);
+    }
+    return String(winner);
   }
   if (isAbsentSyncValue(cloud)) {
     return local == null ? null : applyTombstonesToValue(storageKey, local, tombstones);
@@ -170,7 +271,7 @@ export function mergeSyncValues(
     const a = JSON.parse(local as string) as unknown;
     const b = JSON.parse(cloud as string) as unknown;
     if (Array.isArray(a) && Array.isArray(b)) {
-      return applyTombstonesToValue(storageKey, JSON.stringify(mergeArrays(a, b)), tombstones);
+      return applyTombstonesToValue(storageKey, JSON.stringify(mergeArrays(a, b, preferred)), tombstones);
     }
     if (isPlainObject(a) && isPlainObject(b)) {
       const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -180,20 +281,27 @@ export function mergeSyncValues(
         const rv = b[key];
         if (lv === undefined) out[key] = rv;
         else if (rv === undefined) out[key] = lv;
-        else if (Array.isArray(lv) && Array.isArray(rv)) out[key] = mergeArrays(lv, rv);
+        else if (Array.isArray(lv) && Array.isArray(rv)) out[key] = mergeArrays(lv, rv, preferred);
         else if (isPlainObject(lv) && isPlainObject(rv)) {
-          const nested = mergeSyncValues(JSON.stringify(lv), JSON.stringify(rv), `${storageKey}::${key}`, tombstones);
-          out[key] = nested != null ? JSON.parse(nested) : rv;
+          const nested = mergeSyncValues(
+            JSON.stringify(lv),
+            JSON.stringify(rv),
+            `${storageKey}::${key}`,
+            tombstones,
+            preferred,
+          );
+          out[key] = nested != null ? JSON.parse(nested) : preferred === "left" ? lv : rv;
         } else {
-          out[key] = rv;
+          out[key] = preferred === "left" ? lv : rv;
         }
       }
       return applyTombstonesToValue(storageKey, JSON.stringify(out), tombstones);
     }
   } catch {
-    /* scalar / non-JSON: last cloud write wins */
+    /* scalar / non-JSON: last write on the preferred side wins */
   }
-  return applyTombstonesToValue(storageKey, String(cloud), tombstones);
+  const fallback = preferred === "left" && local != null ? String(local) : String(cloud);
+  return applyTombstonesToValue(storageKey, fallback, tombstones);
 }
 
 export function prepareStoredArrayValue(
@@ -205,7 +313,8 @@ export function prepareStoredArrayValue(
 ): { value: string; tombstones: TombstoneMap; tombstonesChanged: boolean } {
   const extra = diffRemovedItemIds(storageKey, previousRaw, nextRaw, ts);
   const merged = mergeTombstoneMaps(tombstones, extra);
-  const value = applyTombstonesToValue(storageKey, nextRaw, merged);
+  const filtered = applyTombstonesToValue(storageKey, nextRaw, merged);
+  const value = stampChangedArrayItems(previousRaw, filtered, ts);
   return {
     value,
     tombstones: merged,

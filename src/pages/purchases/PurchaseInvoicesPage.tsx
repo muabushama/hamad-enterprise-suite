@@ -19,7 +19,7 @@ import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { PurchaseInvoiceReviewDialog } from "@/components/PurchaseInvoiceReviewDialog";
 import { Badge } from "@/components/ui/badge";
-import { createPurchaseInvoiceJournal, createPurchaseReturnJournal, upsertSupplierPaymentJournal, repostPurchaseInvoiceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { createPurchaseInvoiceJournal, createPurchaseReturnJournal, upsertSupplierPaymentJournal, createSupplierAdvanceJournal, repostPurchaseInvoiceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
 import { dispenseStock, reverseStockByRef } from "@/lib/stockMovementsStorage";
 import { applyPurchaseInvoiceStock, replacePurchaseInvoiceStock } from "@/lib/invoiceStockOps";
 import { downloadExcelTable } from "@/lib/excelExport";
@@ -43,7 +43,13 @@ import {
   type AssemblyLine,
 } from "@/lib/productCatalogStorage";
 import { NamedPricesEditor } from "@/components/NamedPricesEditor";
-import { loadSuppliers } from "@/lib/suppliersStorage";
+import { loadSuppliers, adjustSupplierWallet } from "@/lib/suppliersStorage";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import {
+  needsOverpaymentDecision,
+  splitPayment,
+  type OverpaymentChoice,
+} from "@/lib/overpaymentDecision";
 import { listPurchaseParties, findPurchaseParty, purchasePartyOpening } from "@/lib/partyOptions";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { MapLocationPicker } from "@/components/MapLocationPicker";
@@ -257,6 +263,12 @@ function askSupplierProductCode(productName: string, supplierName: string, exist
   );
   if (!code?.trim()) return null;
   return code.trim();
+}
+
+/** سعر مكتوب فعلاً — الصفر قيمة مقصودة، والفاضي/NaN هو اللي يرجع للافتراضي */
+function hasPriceValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === "") return false;
+  return Number.isFinite(Number(value));
 }
 
 function itemToInvoiceLine(l: ItemLine): InvoiceLine {
@@ -552,6 +564,7 @@ export default function PurchaseInvoicesPage() {
   const [reviewInv, setReviewInv] = useState<PurchaseInvoiceRow | null>(null);
   const [payRow, setPayRow] = useState<PurchaseInvoiceRow | null>(null);
   const [payForm, setPayForm] = useState({ amount: "", payFrom: "bank" as "cash" | "bank" });
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number } | null>(null);
   const [returnRow, setReturnRow] = useState<PurchaseInvoiceRow | null>(null);
   const [returnForm, setReturnForm] = useState({ amount: "", tax: "", statement: "" });
   const [returnLines, setReturnLines] = useState<ItemLine[]>([]);
@@ -721,11 +734,11 @@ export default function PurchaseInvoicesPage() {
     setLines((p) => [
       ...p,
       {
+        ...fromCat,
         id: lid(),
         name: fromCat.name || i.name,
         qty: 1,
-        unitPrice: fromCat.unitPrice || i.unitPrice || 0,
-        ...fromCat,
+        unitPrice: hasPriceValue(fromCat.unitPrice) ? Number(fromCat.unitPrice) : i.unitPrice ?? 0,
         supplierProductCode,
         ...deferredPlacement(),
       },
@@ -994,16 +1007,23 @@ export default function PurchaseInvoicesPage() {
     if (isFormRoute) navigate("/purchases/invoices");
   };
 
-  const doPay = () => {
-    if (!payRow) return;
-    const amount = Number(payForm.amount);
-    if (!Number.isFinite(amount) || amount <= 0) { toast.error("أدخل مبلغ السداد"); return; }
+  const payMath = (row: PurchaseInvoiceRow, amount: number) => {
     const total = Math.max(
       0,
-      payRow.subtotalEGP - (Number(payRow.discountEGP) || Number(payRow.discount) || 0)
+      row.subtotalEGP - (Number(row.discountEGP) || Number(row.discount) || 0)
     );
-    const prevPaid = Number(payRow.paidAmount) || (payRow.status === "paid" ? total : 0);
-    const newPaid = Math.min(total, prevPaid + amount);
+    const prevPaid = Number(row.paidAmount) || (row.status === "paid" ? total : 0);
+    const due = Math.max(0, total - prevPaid);
+    return { total, prevPaid, due, ...splitPayment(amount, due) };
+  };
+
+  const runPay = (choice: OverpaymentChoice) => {
+    if (!payRow) return;
+    const amount = Number(payForm.amount);
+    const { total, prevPaid, applied, overpay } = payMath(payRow, amount);
+    // الفائض كان بيتقص صامتاً — دلوقتي يا يتسجّل رصيداً مقدّماً عند المورد يا يُهمَل بقرار المستخدم
+    const credited = choice === "wallet" ? overpay : 0;
+    const newPaid = prevPaid + applied;
     try {
       upsertSupplierPaymentJournal({
         supplier: { id: payRow.supplierId, name: payRow.supplier },
@@ -1012,18 +1032,44 @@ export default function PurchaseInvoicesPage() {
         reference: `PAY-${payRow.id}`,
         statement: `سداد فاتورة ${payRow.id}`,
       });
+      if (credited > 0) {
+        createSupplierAdvanceJournal({
+          supplier: { id: payRow.supplierId, name: payRow.supplier },
+          amount: credited,
+          payFrom: payForm.payFrom,
+          statement: `فائض سداد فاتورة ${payRow.id}`,
+        });
+      }
     } catch (err) {
       toast.error((err as Error).message);
       return;
     }
+    if (credited > 0) adjustSupplierWallet(payRow.supplierId, credited);
     const status = newPaid + 0.001 >= total ? "paid" : "partial";
     setInvoices(
       invoices.map((inv) =>
         inv.id === payRow.id ? { ...inv, status, paidAmount: newPaid } : inv
       )
     );
-    toast.success("تم تسجيل سداد المورد وخصمه من الخزينة/البنك");
+    toast.success(
+      credited > 0
+        ? `تم السداد — ${applied.toLocaleString("ar-EG")} على الفاتورة و ${credited.toLocaleString("ar-EG")} رصيد مقدّم عند المورد`
+        : "تم تسجيل سداد المورد وخصمه من الخزينة/البنك"
+    );
+    setOverpayAsk(null);
     setPayRow(null);
+  };
+
+  const doPay = () => {
+    if (!payRow) return;
+    const amount = Number(payForm.amount);
+    if (!Number.isFinite(amount) || amount <= 0) { toast.error("أدخل مبلغ السداد"); return; }
+    const { due } = payMath(payRow, amount);
+    if (needsOverpaymentDecision(amount, due)) {
+      setOverpayAsk({ paid: amount, due });
+      return;
+    }
+    runPay("wallet");
   };
 
   const doReturn = () => {
@@ -1181,11 +1227,12 @@ export default function PurchaseInvoicesPage() {
       : undefined;
     const filled = cat ? fillLineFromProduct(cat, sid, suppliers) : {};
     const item: ItemLine = {
+      ...filled,
       id: line.id || lid(),
       name: line.name,
       qty: line.qty || 1,
-      unitPrice: line.price || filled.unitPrice || 0,
-      ...filled,
+      // السعر اللي كتبه المستخدم أولوية على سعر الكتالوج — والصفر سعر مقصود مش قيمة فاضية
+      unitPrice: hasPriceValue(line.price) ? Number(line.price) : filled.unitPrice ?? 0,
       sku: line.sku || filled.sku,
       productId: line.productId || filled.productId,
       unit: line.unit || filled.unit,
@@ -2775,6 +2822,16 @@ export default function PurchaseInvoicesPage() {
           <DialogFooter><Button onClick={doPay}>تسجيل السداد</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={payRow?.supplier}
+        partyKind="supplier"
+        onChoose={runPay}
+      />
 
       {/* مرتجع مشتريات */}
       <Dialog open={!!returnRow} onOpenChange={(v) => { if (!v) { setReturnRow(null); setReturnLines([]); } }}>

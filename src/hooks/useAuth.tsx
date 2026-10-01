@@ -12,6 +12,7 @@ import {
 } from "@/lib/demoAuth";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
 import { hasLocalEmployeeIdentity, tryPortalEmployeeLogin } from "@/lib/portalLogins";
+import { employeeMatchesPayrollCode } from "@/lib/payrollRowMatch";
 import { loadHrStaff, staffPermissionsOf } from "@/lib/hrStaffStorage";
 import {
   allPermissionsGranted,
@@ -60,11 +61,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [demoSession, setDemoSession] = useState<DemoSession | null>(() => readDemoSession());
 
   const fetchRoles = async (userId: string) => {
-    const { data } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId);
-    setRoles(data?.map((r) => r.role) || []);
+    try {
+      const { data, error } = await supabase.from("user_roles").select("role").eq("user_id", userId);
+      if (error) {
+        setRoles([]);
+        return;
+      }
+      setRoles(data?.map((r) => r.role) || []);
+    } catch {
+      setRoles([]);
+    }
   };
 
   useEffect(() => {
@@ -153,7 +159,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     writeDemoSession(null);
     setDemoSession(null);
-    await supabase.auth.signOut();
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      /* new or empty Supabase project should not block local logout */
+    }
     setUser(null);
     setSession(null);
     setRoles([]);
@@ -167,7 +177,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     !isAdmin && !isHrStaff
       ? loadEmployees(DEFAULT_EMPLOYEES).find((x) => {
           const mail = normalizeLoginId(user?.email || demoSession?.email || "");
-          return !!mail && normalizeLoginId(x.loginEmail || "") === mail;
+          if (!mail) return false;
+          return (
+            normalizeLoginId(x.loginEmail || "") === mail ||
+            normalizeLoginId(x.id) === mail ||
+            employeeMatchesPayrollCode(x, mail)
+          );
         })
       : undefined;
   const isEmployee =

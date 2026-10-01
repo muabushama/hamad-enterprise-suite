@@ -82,7 +82,25 @@ export function n(s?: string | number | null): number {
 }
 
 export function fmtMoney(v: number, digits = 2): string {
+  if (!Number.isFinite(v)) return "0";
   return v.toLocaleString("ar-EG", { minimumFractionDigits: 0, maximumFractionDigits: digits });
+}
+
+/** رقم خام للشيت/التخزين — من غير فاصل آلاف ولا NaN عشان معادلات إكسل تفضل تشتغل */
+export function fmtSheetNumber(v: number, digits = 2): string {
+  if (!Number.isFinite(v)) return "0";
+  const rounded = Number(v.toFixed(digits));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** رقم خام صالح لـ JSON/Google Sheets — يرفض الأكواد زي 015 و EMP-1 */
+export function parsePayrollJsonNumber(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  const t = String(raw ?? "").trim();
+  if (!t || t.startsWith("=")) return null;
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
 }
 
 export function clampNonNegative(v: number): number {

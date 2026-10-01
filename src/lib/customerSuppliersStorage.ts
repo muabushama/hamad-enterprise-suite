@@ -31,6 +31,10 @@ export type CustomerSupplier = {
   creditLimit?: string;
   openingBalanceCustomer?: string;
   openingBalanceSupplier?: string;
+  /** فائض تحصيل كعميل */
+  walletBalanceCustomer?: number;
+  /** فائض سداد كمورد */
+  walletBalanceSupplier?: number;
   country?: string;
   nation?: string;
   city?: string;

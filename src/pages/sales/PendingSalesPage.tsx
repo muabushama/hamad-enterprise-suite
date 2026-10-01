@@ -267,6 +267,7 @@ export default function PendingSalesPage() {
               onFallbackAmountChange={(v) => setForm({ ...form, amount: v })}
               customerId={form.customerId}
               customerName={form.customer}
+              enforceStock
             />
             <div><Label>بيان</Label><Input value={form.statement} onChange={(e) => setForm({ ...form, statement: e.target.value })} /></div>
           </div>

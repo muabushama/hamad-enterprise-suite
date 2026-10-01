@@ -218,8 +218,8 @@ export class ErpSyncWorkspace extends DurableObject<Env> {
     );
   }
 
-  getRows(since = 0): SyncRow[] {
-    this.ensureDemoCleanup();
+  getRows(since = 0, readOnly = false): SyncRow[] {
+    if (!readOnly) this.ensureDemoCleanup();
     const tombstones = this.readTombstones();
     return this.ctx.storage.sql
       .exec<SyncRow>(
@@ -383,7 +383,8 @@ async function handleSync(request: Request, env: Env, url: URL): Promise<Respons
       return json({ ok: true, backend: "cloudflare-do", updated_at_ms: await stub.getVersion() });
     }
     const since = Number(url.searchParams.get("since")) || 0;
-    return json({ ok: true, backend: "cloudflare-do", keys: await stub.getRows(since), server_time: Date.now() });
+    const readOnly = url.searchParams.get("export") === "1" || url.searchParams.get("readonly") === "1";
+    return json({ ok: true, backend: "cloudflare-do", keys: await stub.getRows(since, readOnly), server_time: Date.now() });
   }
   if (request.method === "POST" || request.method === "PUT") {
     const body = await request.json<Record<string, unknown>>();

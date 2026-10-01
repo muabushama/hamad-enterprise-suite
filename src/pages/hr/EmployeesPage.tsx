@@ -6,7 +6,6 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Eye, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { employeeDeleteBlockers } from "@/lib/referenceGuards";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
@@ -15,7 +14,9 @@ import {
   DEFAULT_EMPLOYEES,
   type StoredEmployee,
 } from "@/lib/employeesStorage";
-import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { removeEmployeePayrollRow } from "@/lib/payrollEmployeeSync";
+import { ERP_CLOUD_SYNC_EVENT, flushCloudSyncNow, pushEmptyHrKeys } from "@/lib/cloudSync";
+import { wipeHrOperationalData } from "@/lib/systemDataBackup";
 import { useAuth } from "@/hooks/useAuth";
 
 export default function EmployeesPage() {
@@ -26,6 +27,28 @@ export default function EmployeesPage() {
   );
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<StoredEmployee | null>(null);
+  const [wipingHr, setWipingHr] = useState(false);
+
+  const wipeHrForCleanTrial = async () => {
+    if (
+      !window.confirm(
+        "تصفير كل بيانات الموارد البشرية؟\nهيتشال الموظفون والحضور والإجازات والمرتبات 1 و2.\nربط Google وحسابات الدخول الإدارية تفضل.",
+      )
+    ) {
+      return;
+    }
+    setWipingHr(true);
+    try {
+      wipeHrOperationalData();
+      await pushEmptyHrKeys();
+      await flushCloudSyncNow();
+      toast.success("اتصفّرت بيانات الموارد البشرية. الصفحة هتتحدث…");
+      setTimeout(() => window.location.reload(), 800);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تصفير بيانات الموارد البشرية");
+      setWipingHr(false);
+    }
+  };
 
   useEffect(() => {
     const reload = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));
@@ -135,6 +158,11 @@ export default function EmployeesPage() {
             حسابات وصلاحيات الدخول
           </Button>
         )}
+        {isAdmin ? (
+          <Button variant="destructive" size="sm" onClick={() => void wipeHrForCleanTrial()} disabled={wipingHr}>
+            {wipingHr ? "جارٍ التصفير…" : "تصفير بيانات الموارد البشرية"}
+          </Button>
+        ) : null}
       </div>
       <DataTable
         columns={columns}
@@ -145,23 +173,19 @@ export default function EmployeesPage() {
       <DeleteConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="تأكيد الحذف"
-        description="هل أنت متأكد من حذف هذا العنصر؟"
+        title="حذف الموظف"
+        description="هيتم حذف الموظف من القائمة، ويتشال صفّه من شيت المرتبات عن طريق الكود بتاعه."
         onConfirm={() => {
           if (!deleteItem) return;
-          // الحذف يترك سجلات حضور ومرتبات وإجازات ومهام تشير لموظف غير موجود
-          const blockers = employeeDeleteBlockers(deleteItem.id);
-          if (blockers.length > 0) {
-            toast.error(
-              `لا يمكن حذف «${deleteItem.name}» — مرتبط بـ ${blockers.join("، ")}. غيّر حالته إلى «غير نشط» بدلاً من الحذف.`
-            );
+          removeEmployeePayrollRow(deleteItem);
+          const next = employees.filter((item) => item.id !== deleteItem.id);
+          setEmployees(next);
+          if (!saveEmployees(next)) {
+            toast.error("الموظف اتشال من الشيت، لكن حفظ القائمة فشل لأن التخزين المحلي ممتلئ.");
             setDeleteItem(null);
             return;
           }
-          const next = employees.filter((item) => item.id !== deleteItem.id);
-          setEmployees(next);
-          saveEmployees(next);
-          toast.success("تم الحذف بنجاح");
+          toast.success("تم حذف الموظف وصفه من شيت المرتبات");
           setDeleteItem(null);
         }}
       />

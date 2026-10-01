@@ -8,7 +8,7 @@ import { printTable } from "@/lib/printUtils";
 import { loadSuppliers, getSupplierOpening, getSupplierOpeningEgp } from "@/lib/suppliersStorage";
 import { fromEGP } from "@/lib/currencyRatesStorage";
 import { buildPartyLedger } from "@/lib/partyLedger";
-import { formatCurrency } from "@/lib/accounts";
+import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 
 export default function SupplierLedgerPage() {
   const { id } = useParams();
@@ -18,6 +18,8 @@ export default function SupplierLedgerPage() {
   const ledger = useMemo(() => buildPartyLedger("supplier", id || "", openingEgp), [id, openingEgp]);
   const currency = supplier?.currency || "EGP";
   const closingFx = fromEGP(ledger.closing, currency);
+  const openingView = supplierBalanceView(opening);
+  const closingView = supplierBalanceView(closingFx);
 
   const columns = [
     { key: "date", label: "التاريخ" },
@@ -25,7 +27,20 @@ export default function SupplierLedgerPage() {
     { key: "statement", label: "البيان" },
     { key: "debit", label: "مدين", render: (v: number) => (v ? v.toLocaleString("ar-EG") : "—") },
     { key: "credit", label: "دائن", render: (v: number) => (v ? v.toLocaleString("ar-EG") : "—") },
-    { key: "balance", label: "الرصيد", render: (v: number) => <span className="font-semibold">{formatCurrency(v).replace(" ج.م", "")}</span> },
+    {
+      key: "balance",
+      label: "الرصيد",
+      // رصيد المورد الموجب يعني مستحق له — نعرضه موجباً بكلمة «له»
+      render: (v: number) => {
+        const view = supplierBalanceView(v, "");
+        return (
+          <span className={view.className}>
+            {view.amount.toLocaleString("ar-EG")}
+            {view.label !== "—" ? ` ${view.label}` : ""}
+          </span>
+        );
+      },
+    },
   ];
 
   const rows = [
@@ -41,8 +56,18 @@ export default function SupplierLedgerPage() {
         onPrint={() => printTable({ title: `دفتر أستاذ ${supplier?.name || id}`, columns, data: rows })}
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <StatCard title="الرصيد الافتتاحي" value={`${opening.toLocaleString("en-US")} ${currency}`} icon={Wallet} iconColor="bg-info/10 text-info" />
-        <StatCard title="الرصيد الحالي (مستحق للمورد)" value={`${closingFx.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency}`} icon={Wallet} iconColor="bg-primary/10 text-primary" />
+        <StatCard
+          title={`الرصيد الافتتاحي (${openingView.label})`}
+          value={`${openingView.amount.toLocaleString("en-US")} ${currency}`}
+          icon={Wallet}
+          iconColor="bg-info/10 text-info"
+        />
+        <StatCard
+          title={`الرصيد الحالي (${closingView.label})`}
+          value={`${closingView.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${currency}`}
+          icon={Wallet}
+          iconColor="bg-primary/10 text-primary"
+        />
       </div>
       <DataTable columns={columns} data={rows} />
     </div>

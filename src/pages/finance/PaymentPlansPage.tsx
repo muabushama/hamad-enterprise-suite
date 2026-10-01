@@ -22,6 +22,9 @@ import {
 import { listSalesParties, listPurchaseParties } from "@/lib/partyOptions";
 import { applyInvoicePayment, outstandingInvoicesForParty } from "@/lib/invoiceOutstanding";
 import { createCustomerReceiptJournal, createSupplierPaymentJournal } from "@/lib/journalEntries";
+import { creditPartyOverpay } from "@/lib/partyPayments";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, type OverpaymentChoice } from "@/lib/overpaymentDecision";
 
 function instId() {
   return `PI-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -42,6 +45,13 @@ export default function PaymentPlansPage() {
     customDates: "",
   });
   const [payAmount, setPayAmount] = useState("");
+  const [overpayAsk, setOverpayAsk] = useState<{
+    plan: PaymentPlan;
+    inst: PaymentInstallment;
+    raw: string;
+    paid: number;
+    due: number;
+  } | null>(null);
 
   useEffect(() => {
     savePaymentPlans(plans);
@@ -104,10 +114,22 @@ export default function PaymentPlansPage() {
     toast.success("تم إنشاء خطة الدفعات");
   };
 
-  const markPaid = (plan: PaymentPlan, inst: PaymentInstallment, raw?: string) => {
+  const markPaid = (
+    plan: PaymentPlan,
+    inst: PaymentInstallment,
+    raw?: string,
+    overpayChoice?: OverpaymentChoice
+  ) => {
     if (inst.status === "paid") return;
     const remain = Math.max(0, inst.amount - (inst.paidAmount || 0));
-    const amount = Math.min(remain, Number(raw || remain) || remain);
+    const requested = Number(raw || remain) || remain;
+    // الزيادة فوق قيمة الدفعة كانت تُقص صامتة — المستخدم يقرر
+    if (needsOverpaymentDecision(requested, remain) && !overpayChoice) {
+      setOverpayAsk({ plan, inst, raw: raw || "", paid: requested, due: remain });
+      return;
+    }
+    const amount = Math.min(remain, requested);
+    const overpay = overpayChoice === "wallet" ? Math.max(0, Math.round(requested - remain)) : 0;
     if (amount <= 0) {
       toast.error("أدخل مبلغ السداد");
       return;
@@ -132,6 +154,15 @@ export default function PaymentPlansPage() {
       if (plan.invoiceId && plan.invoiceKind && !plan.openAccount) {
         applyInvoicePayment(plan.invoiceKind, plan.invoiceId, amount);
       }
+      if (overpay > 0) {
+        creditPartyOverpay({
+          partyKind: plan.partyKind === "supplier" ? "supplier" : "customer",
+          party: { id: plan.partyId, name: plan.partyName },
+          amount: overpay,
+          channel: "bank",
+          statement: `فائض دفعة خطة ${plan.id}`,
+        });
+      }
     } catch (err) {
       toast.error((err as Error).message);
       return;
@@ -149,7 +180,14 @@ export default function PaymentPlansPage() {
     setPlans(nextPlans);
     setView(nextPlans.find((p) => p.id === plan.id) || null);
     setPayAmount("");
-    toast.success(nextInst.status === "paid" ? "تم سداد الدفعة بالكامل" : `تحصيل جزئي ${amount.toLocaleString("ar-EG")}`);
+    setOverpayAsk(null);
+    toast.success(
+      overpay > 0
+        ? `تم السداد و ${overpay.toLocaleString("ar-EG")} ج.م فائض أُضيف لرصيد «${plan.partyName}»`
+        : nextInst.status === "paid"
+          ? "تم سداد الدفعة بالكامل"
+          : `تحصيل جزئي ${amount.toLocaleString("ar-EG")}`
+    );
   };
 
   const columns = [
@@ -272,6 +310,21 @@ export default function PaymentPlansPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={overpayAsk?.plan.partyName}
+        partyKind={overpayAsk?.plan.partyKind === "supplier" ? "supplier" : "customer"}
+        onChoose={(choice) => {
+          if (!overpayAsk) return;
+          const { plan, inst, raw } = overpayAsk;
+          setOverpayAsk(null);
+          markPaid(plan, inst, raw, choice);
+        }}
+      />
     </div>
   );
 }

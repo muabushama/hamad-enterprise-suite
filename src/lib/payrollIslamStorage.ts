@@ -11,6 +11,7 @@ import {
   type TaxBracket,
   type WorkDaysMode,
 } from "@/lib/islamPayrollEngine";
+import { compactPayrollRunsValue } from "@/lib/localStorageQuota";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import type { PayrollStoredRow } from "@/lib/payrollStorage";
 import {
@@ -129,7 +130,7 @@ function loadAllRuns(): Record<string, PayrollRun> {
 
 function saveAllRuns(runs: Record<string, PayrollRun>) {
   markSystemDataActive();
-  localStorage.setItem(RUNS_KEY, JSON.stringify(runs));
+  localStorage.setItem(RUNS_KEY, compactPayrollRunsValue(JSON.stringify(runs)));
 }
 
 function migrateLegacyPayroll(): Record<string, PayrollRun> | null {
@@ -191,7 +192,8 @@ export function transitionPayrollRun(
     draft: ["review", "cancelled"],
     review: ["approved", "draft", "cancelled"],
     approved: ["paid", "review"],
-    paid: [],
+    // إعادة فتح المصروف للأدمن فقط — القيود المحاسبية تبقى كما هي
+    paid: ["review"],
     cancelled: ["draft"],
   };
   if (!allowed[existing.status].includes(next)) {

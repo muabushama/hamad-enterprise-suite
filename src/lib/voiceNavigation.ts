@@ -39,6 +39,7 @@ export const VOICE_NAV_TARGETS: VoiceNavTarget[] = [
   { title: "الموظفين", path: "/hr/employees", keywords: ["الموظفين", "موظفين", "employees", "hr employees"] },
   { title: "الحضور والانصراف", path: "/hr/attendance", keywords: ["الحضور", "الانصراف", "attendance"] },
   { title: "الرواتب", path: "/hr/payroll", keywords: ["الرواتب", "رواتب", "راتب", "مرتبات", "كشف مرتبات", "payroll"] },
+  { title: "رفع شيت المرتبات", path: "/hr/payroll-2", keywords: ["رفع شيت المرتبات", "رفع شيت", "مرتبات 2", "المرتبات والموظفين 2", "google sheets", "جوجل شيت"] },
   { title: "الإجازات", path: "/hr/leaves", keywords: ["الإجازات", "اجازات", "leaves"] },
   { title: "المهام", path: "/hr/tasks", keywords: ["المهام", "مهام", "tasks"] },
   { title: "الرسائل", path: "/messages", keywords: ["الرسائل", "رسائل", "محادثات", "شات", "chat", "messages"] },

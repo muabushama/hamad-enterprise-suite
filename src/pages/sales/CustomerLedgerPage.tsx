@@ -8,6 +8,7 @@ import { printTable } from "@/lib/printUtils";
 import { loadCustomers, getCustomerOpening, getCustomerAccountSummary, getCustomerWallet } from "@/lib/customersStorage";
 import { buildPartyLedger } from "@/lib/partyLedger";
 import { formatCurrency } from "@/lib/accounts";
+import { openingBalanceView, partyBalanceView } from "@/lib/partyBalanceDisplay";
 import { JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
 
 export default function CustomerLedgerPage() {
@@ -23,6 +24,7 @@ export default function CustomerLedgerPage() {
   const customer = useMemo(() => loadCustomers().find((c) => c.id === id), [id, tick]);
   const opening = customer ? getCustomerOpening(customer) : 0;
   const arOpening = -opening;
+  const openingView = openingBalanceView(opening);
   const ledger = useMemo(() => buildPartyLedger("customer", id || "", arOpening), [id, arOpening, tick]);
   const summary = useMemo(
     () => (customer ? getCustomerAccountSummary(customer, ledger.closing) : null),
@@ -35,7 +37,20 @@ export default function CustomerLedgerPage() {
     { key: "statement", label: "البيان" },
     { key: "debit", label: "مدين (عليه)", render: (v: number) => (v ? v.toLocaleString("ar-EG") : "—") },
     { key: "credit", label: "دائن (له)", render: (v: number) => (v ? v.toLocaleString("ar-EG") : "—") },
-    { key: "balance", label: "الرصيد", render: (v: number) => <span className="font-semibold">{formatCurrency(v).replace(" ج.م", "")}</span> },
+    {
+      key: "balance",
+      label: "الرصيد",
+      // الرصيد ما بيظهرش بالسالب — الاتجاه بالكلمة واللون
+      render: (v: number) => {
+        const view = partyBalanceView(v, "");
+        return (
+          <span className={view.className}>
+            {view.amount.toLocaleString("ar-EG")}
+            {view.label !== "—" ? ` ${view.label}` : ""}
+          </span>
+        );
+      },
+    },
   ];
 
   const rows = [
@@ -51,7 +66,12 @@ export default function CustomerLedgerPage() {
         onPrint={() => printTable({ title: `دفتر أستاذ ${customer?.name || id}`, columns, data: rows })}
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="الرصيد الافتتاحي" value={formatCurrency(opening)} icon={Wallet} iconColor="bg-info/10 text-info" />
+        <StatCard
+          title={`الرصيد الافتتاحي (${openingView.label})`}
+          value={formatCurrency(openingView.amount)}
+          icon={Wallet}
+          iconColor="bg-info/10 text-info"
+        />
         <StatCard
           title="عليه (مستحق من العميل)"
           value={formatCurrency(summary?.owedByCustomer ?? 0)}

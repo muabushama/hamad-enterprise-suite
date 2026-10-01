@@ -36,3 +36,5 @@ dist-ssr
 # Local caches
 .wrangler
 .dev.vars
+.supabase-db-password
+supabase/.temp/

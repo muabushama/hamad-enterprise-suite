@@ -1,6 +1,7 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadCatalog } from "@/lib/productCatalogStorage";
 import { fromEGP, toEGP } from "@/lib/currencyRatesStorage";
+import { adjustHybridSupplierWallet } from "@/lib/hybridPartyWallet";
 
 const KEY = "erp_suppliers_v1";
 
@@ -28,6 +29,8 @@ export type Supplier = {
   taxNumber?: string;
   commercialReg?: string;
   openingBalance?: string;
+  /** رصيد مقدّم عند المورد (فائض سداد) — يُخصم من فواتير لاحقة */
+  walletBalance?: number;
   /** كاش | آجل */
   dealMethod?: string;
   /** شهري | يومي */
@@ -94,12 +97,16 @@ export function saveSuppliers(rows: Supplier[]) {
   localStorage.setItem(KEY, JSON.stringify(rows));
 }
 
-export function nextSupplierId(rows: Supplier[]): string {
+export function nextSupplierId(rows: Supplier[], reservedIds: string[] = []): string {
   let max = 0;
-  for (const r of rows) {
-    const m = /^SUP-(\d+)$/i.exec(r.id);
+  const consider = (id: string | undefined) => {
+    if (!id) return;
+    const m = /^SUP-(\d+)$/i.exec(id);
     if (m) max = Math.max(max, parseInt(m[1], 10));
-  }
+  };
+  for (const r of rows) consider(r.id);
+  for (const id of reservedIds) consider(id);
+  for (const seed of DEFAULT_SUPPLIERS) consider(seed.id);
   return `SUP-${String(max + 1).padStart(3, "0")}`;
 }
 
@@ -116,12 +123,7 @@ function parseOpeningAmount(value: string | undefined): number | null {
 
 function normalizeSuppliers(rows: Supplier[]): Supplier[] {
   return rows.map((s) => {
-    const opening = parseOpeningAmount(s.openingBalance);
-    const balance = parseOpeningAmount(s.balance);
-    let next = s;
-    if ((opening === null || Math.abs(opening) <= 0.001) && balance !== null && Math.abs(balance) > 0.001) {
-      next = { ...s, openingBalance: String(balance) };
-    }
+    let next: Supplier = { ...s, walletBalance: Math.max(0, Number(s.walletBalance) || 0) };
     if (next.codePrefix?.trim()) {
       next = {
         ...next,
@@ -134,15 +136,35 @@ function normalizeSuppliers(rows: Supplier[]): Supplier[] {
 }
 
 export function getSupplierOpening(s: Supplier): number {
-  const opening = parseOpeningAmount(s.openingBalance);
-  const legacyBalance = parseOpeningAmount(s.balance);
-  if (opening !== null && Math.abs(opening) > 0.001) return opening;
-  return legacyBalance ?? opening ?? 0;
+  return parseOpeningAmount(s.openingBalance) ?? 0;
 }
 
 /** الافتتاحي بالجنيه — عشان الدفتر لا يخلط دولار بجنيه */
 export function getSupplierOpeningEgp(s: Supplier): number {
   return toEGP(getSupplierOpening(s), s.currency || "EGP");
+}
+
+/** رصيد مقدّم عند المورد (فائض سداد) — مرآة محفظة العميل */
+export function getSupplierWallet(s: Supplier): number {
+  return Math.max(0, Number(s.walletBalance) || 0);
+}
+
+/** إضافة/خصم من رصيد المورد المقدّم — يرجّع الرصيد بعد التعديل */
+export function adjustSupplierWallet(supplierId: string, delta: number): number {
+  const rows = loadSuppliers();
+  const hit = rows.some((s) => s.id === supplierId);
+  if (!hit) {
+    const hybrid = adjustHybridSupplierWallet(supplierId, delta);
+    return hybrid ?? 0;
+  }
+  let nextWallet = 0;
+  const next = rows.map((s) => {
+    if (s.id !== supplierId) return s;
+    nextWallet = Math.max(0, Math.round((Number(s.walletBalance) || 0) + delta));
+    return { ...s, walletBalance: nextWallet };
+  });
+  saveSuppliers(next);
+  return nextWallet;
 }
 
 export function convertSupplierOpening(amount: number, fromCurrency: string, toCurrency: string): number {

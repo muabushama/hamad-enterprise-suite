@@ -15,17 +15,17 @@ import {
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { toast } from "sonner";
-import { getAvailableQty } from "@/lib/stockMovementsStorage";
-
-function availableQtyFor(p: CatalogProduct): number {
-  const keys = [p.warehouseSku, p.sku, p.id].map((x) => String(x || "").trim()).filter(Boolean);
-  let qty = 0;
-  for (const key of keys) {
-    qty = Math.max(qty, getAvailableQty(key));
-  }
-  if (qty > 0) return qty;
-  return Math.max(0, Number(p.openingQty) || 0);
-}
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { loadWarehouses } from "@/lib/warehouses";
+import {
+  buildInventoryReport,
+  inventoryByWarehouse,
+  LOW_STOCK_DEFAULT,
+  type InventoryFilters,
+  type InventoryReportRow,
+} from "@/lib/inventoryReport";
 
 const VIEW_KEY = "erp_products_all_view_v1";
 type ViewMode = "table" | "cards";
@@ -50,6 +50,9 @@ export default function AllProductsPage() {
   const [tick, setTick] = useState(0);
   const [deleteItem, setDeleteItem] = useState<CatalogProduct | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => loadViewMode());
+  const [filters, setFilters] = useState<InventoryFilters>({ stockState: "all" });
+  const setFilter = <K extends keyof InventoryFilters>(key: K, value: InventoryFilters[K]) =>
+    setFilters((prev) => ({ ...prev, [key]: value }));
 
   useEffect(() => {
     setTick((t) => t + 1);
@@ -73,7 +76,34 @@ export default function AllProductsPage() {
     }
   }, [viewMode]);
 
-  const rows = useMemo(() => loadCatalog(DEFAULT_CATALOG), [tick]);
+  const catalog = useMemo(() => loadCatalog(DEFAULT_CATALOG), [tick]);
+  const report = useMemo(() => buildInventoryReport(filters, catalog), [filters, catalog]);
+  const reportById = useMemo(
+    () => new Map(report.rows.map((r) => [r.id, r] as const)),
+    [report.rows]
+  );
+  const rows = useMemo(
+    () => catalog.filter((p) => reportById.has(p.id)),
+    [catalog, reportById]
+  );
+  const warehouseTotals = useMemo(() => inventoryByWarehouse(report.rows), [report.rows]);
+  const warehouseOptions = useMemo(() => loadWarehouses(), [tick]);
+  const brandOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of catalog) {
+      const b = p.brandPath || p.brand;
+      if (b) set.add(b);
+    }
+    return [...set].sort();
+  }, [catalog]);
+  const originOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of catalog) if (p.originCountry) set.add(p.originCountry);
+    return [...set].sort();
+  }, [catalog]);
+
+  const viewFor = (row: CatalogProduct): InventoryReportRow | undefined => reportById.get(row.id);
+  const availableQtyFor = (row: CatalogProduct) => viewFor(row)?.availableQty ?? 0;
 
   const openCard = (row: CatalogProduct) => navigate(`/products/${row.id}/card`);
   const openEdit = (row: CatalogProduct) => navigate(`/products/${row.id}/edit`);
@@ -115,8 +145,55 @@ export default function AllProductsPage() {
     { key: "sku", label: "كود المنتج" },
     {
       key: "availableQty",
-      label: "الكمية المتاحة",
-      render: (_: unknown, row: CatalogProduct) => availableQtyFor(row).toLocaleString("ar-EG"),
+      label: "المتاح للبيع",
+      render: (_: unknown, row: CatalogProduct) => {
+        const v = viewFor(row);
+        const available = v?.availableQty ?? 0;
+        return (
+          <span
+            className={
+              available <= 0
+                ? "font-semibold text-destructive"
+                : available <= LOW_STOCK_DEFAULT
+                  ? "font-semibold text-warning"
+                  : "font-semibold"
+            }
+          >
+            {available.toLocaleString("ar-EG")}
+            {v?.heldQty ? (
+              <span className="text-[11px] text-muted-foreground"> (محجوز {v.heldQty})</span>
+            ) : null}
+          </span>
+        );
+      },
+    },
+    {
+      key: "openingQty",
+      label: "الافتتاحي",
+      render: (_: unknown, row: CatalogProduct) => (viewFor(row)?.openingQty ?? 0).toLocaleString("ar-EG"),
+    },
+    {
+      key: "costValue",
+      label: "قيمة المخزون (تكلفة)",
+      render: (_: unknown, row: CatalogProduct) => (viewFor(row)?.costValue ?? 0).toLocaleString("ar-EG"),
+    },
+    {
+      key: "saleValue",
+      label: "قيمة المخزون (بيع)",
+      render: (_: unknown, row: CatalogProduct) => (viewFor(row)?.saleValue ?? 0).toLocaleString("ar-EG"),
+    },
+    {
+      key: "warehouses",
+      label: "توزيع المخازن",
+      render: (_: unknown, row: CatalogProduct) => {
+        const slices = viewFor(row)?.warehouses || [];
+        if (!slices.length) return "—";
+        return (
+          <span className="text-xs">
+            {slices.map((w) => `${w.warehouseName}: ${w.qty.toLocaleString("ar-EG")}`).join(" · ")}
+          </span>
+        );
+      },
     },
     {
       key: "brandPath",
@@ -153,9 +230,112 @@ export default function AllProductsPage() {
         onPrint={() => printTable({ title: "جميع المنتجات", columns, data: rows })}
       />
 
+      <div className="grid gap-3 rounded-xl border bg-card p-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="sm:col-span-2 lg:col-span-1">
+          <Label className="text-xs">بحث</Label>
+          <Input
+            value={filters.search || ""}
+            onChange={(e) => setFilter("search", e.target.value)}
+            placeholder="اسم أو كود أو علامة"
+          />
+        </div>
+        <div>
+          <Label className="text-xs">حالة المخزون</Label>
+          <Select
+            value={filters.stockState || "all"}
+            onValueChange={(v) => setFilter("stockState", v as InventoryFilters["stockState"])}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">الكل</SelectItem>
+              <SelectItem value="in">متوفر</SelectItem>
+              <SelectItem value="low">منخفض ({LOW_STOCK_DEFAULT} أو أقل)</SelectItem>
+              <SelectItem value="out">نافد</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">المخزن</Label>
+          <Select
+            value={filters.warehouseId || "all"}
+            onValueChange={(v) => setFilter("warehouseId", v === "all" ? undefined : v)}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل المخازن</SelectItem>
+              {warehouseOptions.map((w) => (
+                <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">العلامة</Label>
+          <Select
+            value={filters.brand || "all"}
+            onValueChange={(v) => setFilter("brand", v === "all" ? undefined : v)}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل العلامات</SelectItem>
+              {brandOptions.map((b) => (
+                <SelectItem key={b} value={b}>{b}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">بلد المنشأ</Label>
+          <Select
+            value={filters.originCountry || "all"}
+            onValueChange={(v) => setFilter("originCountry", v === "all" ? undefined : v)}
+          >
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل البلدان</SelectItem>
+              {originOptions.map((o) => (
+                <SelectItem key={o} value={o}>{o}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {[
+          { label: "منتجات", value: report.totals.products.toLocaleString("ar-EG") },
+          { label: "الكمية الفعلية", value: report.totals.qty.toLocaleString("ar-EG") },
+          { label: "المتاح للبيع", value: report.totals.availableQty.toLocaleString("ar-EG") },
+          { label: "الافتتاحي", value: report.totals.openingQty.toLocaleString("ar-EG") },
+          { label: "قيمة التكلفة", value: `${report.totals.costValue.toLocaleString("ar-EG")} ج.م` },
+          { label: "قيمة البيع", value: `${report.totals.saleValue.toLocaleString("ar-EG")} ج.م` },
+        ].map((card) => (
+          <div key={card.label} className="rounded-lg border bg-card p-3">
+            <div className="text-xs text-muted-foreground">{card.label}</div>
+            <div className="text-lg font-bold">{card.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {warehouseTotals.length > 0 ? (
+        <div className="flex flex-wrap gap-2 text-xs">
+          {warehouseTotals.map((w) => (
+            <span key={w.warehouseId} className="rounded-full border bg-muted/40 px-3 py-1">
+              {w.warehouseName}: {w.qty.toLocaleString("ar-EG")}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
           {rows.length.toLocaleString("ar-EG")} منتج
+          {report.totals.outOfStock > 0
+            ? ` · ${report.totals.outOfStock.toLocaleString("ar-EG")} نافد`
+            : ""}
+          {report.totals.lowStock > 0
+            ? ` · ${report.totals.lowStock.toLocaleString("ar-EG")} منخفض`
+            : ""}
         </p>
         <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
           <Button

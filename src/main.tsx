@@ -107,7 +107,6 @@ function bootLocalData() {
 
 // المزامنة قد تجلب نسخة تالفة من جهاز آخر بعد الإقلاع
 window.addEventListener("erp-cloud-data-updated", () => {
-  runSalaryRepair();
   clearIslamSheetSeed();
   void migratePlaintextPasswords().catch(() => undefined);
 });

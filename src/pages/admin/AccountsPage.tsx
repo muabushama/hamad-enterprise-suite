@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,6 +16,9 @@ import { toast } from "sonner";
 import { OWNER_ADMIN_EMAIL, accountHasLogin, hashAccountPassword } from "@/lib/demoAuth";
 import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { loadPortalLogins, normalizeLoginId, removePortalLogin, upsertPortalLogin } from "@/lib/portalLogins";
+import { employeeAccountLabel } from "@/lib/payrollEmployeeEnsure";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { ERP_PAYROLL_CHANGED_EVENT, subscribePayrollLive } from "@/lib/payrollStorage";
 import { loadHrStaff, saveHrStaff, type HrStaffRecord } from "@/lib/hrStaffStorage";
 import {
   PERMISSION_GROUPS,
@@ -105,6 +108,18 @@ export default function AccountsPage() {
   const [employees, setEmployees] = useState<StoredEmployee[]>(() => loadEmployees(DEFAULT_EMPLOYEES));
   const [staff, setStaff] = useState<HrStaffRecord[]>(() => loadHrStaff());
 
+  useEffect(() => {
+    const refresh = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    const unsub = subscribePayrollLive(refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      unsub();
+    };
+  }, []);
+
   const [empDialog, setEmpDialog] = useState(false);
   const [empTargetId, setEmpTargetId] = useState("");
   const [empEmail, setEmpEmail] = useState("");
@@ -141,7 +156,7 @@ export default function AccountsPage() {
   const openEmpAccount = (row?: StoredEmployee) => {
     const first = row ?? withoutLogin[0];
     setEmpTargetId(first?.id ?? "");
-    setEmpEmail(row?.loginEmail ?? first?.loginEmail ?? "");
+    setEmpEmail(row?.loginEmail || first?.loginEmail || first?.salaryCode || first?.id || "");
     setEmpPassword("");
     setEmpDialog(true);
   };
@@ -415,7 +430,7 @@ export default function AccountsPage() {
                         const ok = accountHasLogin(row);
                         return (
                           <tr key={row.id} className="border-t">
-                            <td className="p-2">{row.name}</td>
+                            <td className="p-2">{employeeAccountLabel(row)}</td>
                             <td className="p-2 text-muted-foreground">{row.department}</td>
                             <td className="p-2 font-mono text-xs" dir="ltr">
                               {row.loginEmail || "—"}
@@ -463,14 +478,21 @@ export default function AccountsPage() {
           <div className="space-y-3 py-2">
             <div>
               <Label>الموظف</Label>
-              <Select value={empTargetId} onValueChange={setEmpTargetId}>
+              <Select
+                value={empTargetId}
+                onValueChange={(id) => {
+                  setEmpTargetId(id);
+                  const picked = employees.find((x) => x.id === id);
+                  if (picked) setEmpEmail(picked.loginEmail || picked.salaryCode || picked.id);
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="اختر موظفاً" />
                 </SelectTrigger>
                 <SelectContent className="max-h-72">
                   {employees.map((e) => (
                     <SelectItem key={e.id} value={e.id}>
-                      {e.name} — {e.id}
+                      {employeeAccountLabel(e)}
                     </SelectItem>
                   ))}
                 </SelectContent>

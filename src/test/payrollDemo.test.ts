@@ -46,9 +46,28 @@ describe("بيانات المرتبات التجريبية", () => {
 
   it("مسح التجريبي يزيل الصفوف التجريبية فقط", () => {
     seedPayrollDemoData(PERIOD);
+    savePayroll(
+      [
+        {
+          id: "EMP-REAL",
+          name: "موظف حقيقي",
+          code: "100",
+          baseSalary: "4000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "4000",
+        },
+      ],
+      PERIOD,
+    );
     const before = loadPayroll(PERIOD);
-    savePayroll(before, PERIOD);
     const realCount = before.filter((r) => !isPayrollDemoId(r.id)).length;
+    expect(realCount).toBe(1);
+    expect(before.some((r) => isPayrollDemoId(r.id))).toBe(true);
 
     clearPayrollDemoData();
     expect(localStorage.getItem(PAYROLL_DEMO_KEY)).toBeNull();

@@ -4,10 +4,12 @@ import {
   clearPayrollSheet,
   loadPayroll,
   loadPayrollSheetRemoved,
+  markPayrollRowsRemoved,
   recomputeNet,
-  restorePayrollSheetRows,
+  savePayroll,
   type PayrollStoredRow,
 } from "@/lib/payrollStorage";
+import { savePayrollRun } from "@/lib/payrollIslamStorage";
 import {
   defaultPayrollSheetColumns,
   excelColumnLetter,
@@ -17,6 +19,7 @@ import {
   PAYROLL_SHEET_LAYOUT_KEY,
   payrollCellValue,
   payrollPatchFromCell,
+  mergeGridValuesIntoPayrollRows,
   renamePayrollSheetColumn,
   savePayrollSheetLayout,
   statutoryFormulaFor,
@@ -32,14 +35,25 @@ import {
   excelColumnIndex,
   appendFormulaAddress,
   appendFormulaOperator,
+  cellCoordsFromEventTarget,
+  sanitizePayrollCellText,
   formulaForApplyScope,
   repairStuckCellRefs,
   isValidExcelFormula,
   appendFormulaToken,
   excelRangeRef,
   formulaReferencesCoords,
+  evalExcelFormulaOnRow,
+  payrollCellDisplayValue,
 } from "@/lib/payrollSheetLayout";
-import { mergeImportedPayrollSheet, payrollSheetToAoA, createBlankPayrollRow } from "@/lib/payrollSheetIo";
+import {
+  mergeImportedPayrollSheet,
+  payrollSheetToAoA,
+  createBlankPayrollRow,
+  parsePayrollXlsx,
+  resolvePayrollHeaderKey,
+} from "@/lib/payrollSheetIo";
+import * as XLSX from "xlsx";
 
 function sampleRow(extra?: Record<string, string>): PayrollStoredRow {
   return recomputeNet({
@@ -82,6 +96,11 @@ describe("payroll spreadsheet layout", () => {
     const removed = hideOrRemovePayrollColumn(custom, "custom_a");
     expect(removed.some((c) => c.key === "custom_a")).toBe(false);
     expect(unhidePayrollSheetColumns(cols).find((c) => c.key === "net")?.hidden).toBe(false);
+    const withTwo = [...cols, { key: "custom_old", label: "قديم", custom: true }, { key: "custom_new", label: "جديد", custom: true }];
+    const lastCustom = [...withTwo].reverse().find((c) => c.custom);
+    expect(lastCustom?.key).toBe("custom_new");
+    expect(hideOrRemovePayrollColumn(withTwo, lastCustom!.key).some((c) => c.key === "custom_new")).toBe(false);
+    expect(hideOrRemovePayrollColumn(withTwo, lastCustom!.key).some((c) => c.key === "custom_old")).toBe(true);
   });
 
   it("merges xlsx-like values by code without dropping current rows", () => {
@@ -140,6 +159,27 @@ describe("payroll spreadsheet layout", () => {
     expect(renamed.find((c) => c.key === "custom_x")?.label).toBe("جديد");
   });
 
+  it("keeps typed sheet edits when ending formula mode from the live grid", () => {
+    const row = sampleRow();
+    const cols = defaultPayrollSheetColumns().filter((c) => ["code", "name", "baseSalary", "allowance1"].includes(c.key));
+    const grid = [
+      [row.code || "", row.name, "4100", "900"],
+    ];
+    const next = mergeGridValuesIntoPayrollRows([row], cols, (x, y) => grid[y]?.[x] ?? "");
+    expect(next[0].baseSalary).toBe("4100");
+    expect(next[0].allowance1).toBe("900");
+    expect(next[0].name).toBe(row.name);
+    const withFormula = {
+      ...row,
+      extra: { __f_baseSalary: "=E2+F2" },
+    };
+    const kept = mergeGridValuesIntoPayrollRows([withFormula], cols, (x, y) =>
+      cols[x]?.key === "baseSalary" ? "4100" : grid[y]?.[x] ?? "",
+    );
+    expect(kept[0].extra?.__f_baseSalary).toBe("=E2+F2");
+    expect(kept[0].baseSalary).toBe(row.baseSalary);
+  });
+
   it("lets every column accept a typed value or formula", () => {
     const row = sampleRow();
     const extraCol = { key: "totalExtra", label: "إجمالي الإضافي", computed: true };
@@ -152,6 +192,14 @@ describe("payroll spreadsheet layout", () => {
     const formulaPatch = payrollPatchFromCell(row, { key: "baseSalary", label: "أساسي" }, "=E2+F2");
     expect(formulaPatch?.extra?.__f_baseSalary).toBe("=E2+F2");
     expect(payrollCellValue({ ...row, ...formulaPatch }, { key: "baseSalary", label: "أساسي" })).toBe("=E2+F2");
+    const cols = defaultPayrollSheetColumns();
+    const materialized = recomputeNet({ ...row, extra: { __f_allowance1: "=1000+250" } });
+    expect(n(materialized.allowance1)).toBe(1250);
+    expect(n(evalExcelFormulaOnRow("=E2+F2", row, cols))).toBe(n(row.baseSalary) + n(row.allowance1));
+    expect(n(evalExcelFormulaOnRow("=SUM(E2:F2)", row, cols))).toBe(n(row.baseSalary) + n(row.allowance1));
+    expect(
+      n(payrollCellDisplayValue({ ...row, ...formulaPatch }, { key: "totalExtra", label: "إجمالي" }, cols)),
+    ).toBeGreaterThanOrEqual(0);
 
     const cleared = payrollPatchFromCell(
       { ...row, extra: { [valueOverrideKey("totalExtra")]: "999" }, totalExtra: "999" },
@@ -176,8 +224,23 @@ describe("payroll spreadsheet layout", () => {
     const saved = withColumnFormula(cols, "net", stringifyColumnFormula(tokens));
     expect(saved.find((col) => col.key === "net")?.columnFormula).toBe("baseSalary|+|incentiveFixed|-|withdrawals");
     const shown = payrollCellValue(sampleRow(), saved.find((col) => col.key === "net")!, saved, 1);
-    expect(shown.startsWith("=")).toBe(true);
-    expect(shown).toContain("2");
+    expect(shown).toBe("4300");
+  });
+
+  it("never shows NaN for empty or broken computed cells", () => {
+    expect(sanitizePayrollCellText("NaN", true)).toBe("0");
+    expect(sanitizePayrollCellText("ليس رقمًا", true)).toBe("0");
+    expect(sanitizePayrollCellText("١٬٦٦٦٫٥", true)).toBe("1666.5");
+    const empty = payrollCellValue(
+      { id: "x", name: "ف", code: "1", baseSalary: "", incentives: "", deductions: "", extraIncentive: "", extraDeduction: "", tax: "", insurance: "", net: "NaN" },
+      { key: "net", label: "صافي", computed: true },
+      defaultPayrollSheetColumns(),
+      0,
+    );
+    expect(empty).toBe("0");
+    expect(empty.toLowerCase()).not.toContain("nan");
+    const patched = payrollPatchFromCell(sampleRow(), { key: "penaltyDays", label: "جزاء" }, "NaN");
+    expect(patched?.penaltyDays).toBe("0");
   });
 
   it("shifts excel formula rows like fill-down", () => {
@@ -209,6 +272,22 @@ describe("payroll spreadsheet layout", () => {
     expect(isValidExcelFormula("=AJ1AY1")).toBe(true);
     expect(isValidExcelFormula("=AJ1+")).toBe(false);
     expect(isValidExcelFormula("=AB")).toBe(false);
+  });
+
+  it("reads spreadsheet cell coordinates from a clicked td", () => {
+    document.body.innerHTML = `
+      <table>
+        <thead><tr><td></td><td>A</td><td>B</td></tr></thead>
+        <tbody>
+          <tr><td>1</td><td data-x="4" data-y="1">100</td><td>200</td></tr>
+        </tbody>
+      </table>
+    `;
+    const marked = document.querySelector("td[data-x]") as HTMLTableCellElement;
+    expect(cellCoordsFromEventTarget(marked)).toEqual({ x: 4, y: 1 });
+    const fallback = document.querySelector("tbody tr td:last-child") as HTMLTableCellElement;
+    expect(cellCoordsFromEventTarget(fallback)).toEqual({ x: 1, y: 0 });
+    expect(cellCoordsFromEventTarget(document.querySelector("thead td"))).toBeNull();
   });
 
   it("accepts excel functions and ranges like excel does", () => {
@@ -261,19 +340,124 @@ describe("payroll spreadsheet layout", () => {
     expect(merged.rows[0].baseSalary).toBe("5000");
   });
 
-  it("clears the whole period sheet and can restore employee rows", () => {
+  it("does not refill the sheet from the employee file after the user typed a few rows", () => {
+    localStorage.setItem(
+      "erp_employees_v1",
+      JSON.stringify([
+        { id: "EMP-9", name: "موظف تجربة", salaryCode: "909", salary: "4000", status: "active" },
+        { id: "EMP-10", name: "موظف تاني", salaryCode: "010", salary: "2700", status: "active" },
+      ]),
+    );
+    const key = "2026-01";
+    savePayroll(
+      [
+        {
+          id: "EMP-642750",
+          name: "رفاعي محمد",
+          code: "EMP-642750",
+          baseSalary: "9500",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "9500",
+        },
+        {
+          id: "EMP-642749",
+          name: "محمد جمال",
+          code: "EMP-642749",
+          baseSalary: "12000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "12000",
+        },
+      ],
+      key,
+    );
+    const rows = loadPayroll(key).filter((r) => !r.isDemo);
+    expect(rows).toHaveLength(2);
+    expect(rows.some((r) => r.id === "EMP-9" || r.code === "010")).toBe(false);
+  });
+
+  it("clears the whole period sheet and does not bring employee-file rows back", () => {
     localStorage.setItem(
       "erp_employees_v1",
       JSON.stringify([{ id: "EMP-9", name: "موظف تجربة", code: "909", baseSalary: "4000", status: "active" }]),
     );
     const key = "2026-01";
+    savePayroll(
+      [
+        {
+          id: "EMP-9",
+          name: "موظف تجربة",
+          code: "909",
+          baseSalary: "4000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "4000",
+        },
+      ],
+      key,
+    );
     expect(loadPayroll(key).some((r) => r.id === "EMP-9")).toBe(true);
     clearPayrollSheet(key);
     expect(loadPayrollSheetRemoved(key)).toContain("EMP-9");
     expect(loadPayroll(key)).toHaveLength(0);
-    expect(loadPayroll("2026-02").some((r) => r.id === "EMP-9")).toBe(true);
-    restorePayrollSheetRows(key);
-    expect(loadPayroll(key).some((r) => r.id === "EMP-9")).toBe(true);
+    expect(loadPayroll(key).some((r) => r.id === "EMP-9")).toBe(false);
+    expect(loadPayroll("2026-02").some((r) => r.id === "EMP-9")).toBe(false);
+  });
+
+  it("maps islam-style excel headers to core payroll columns", () => {
+    const cols = defaultPayrollSheetColumns();
+    expect(resolvePayrollHeaderKey("كود الموظف", cols)).toBe("code");
+    expect(resolvePayrollHeaderKey("الاجر الاساسي", cols)).toBe("baseSalary");
+    expect(resolvePayrollHeaderKey("صافى الراتب", cols)).toBe("net");
+    expect(resolvePayrollHeaderKey("ساعات غمل اضافيه", cols)).toBe("overtimePay");
+    expect(resolvePayrollHeaderKey("وعاء السنة", cols)).toBe("annualTaxableBase");
+  });
+
+  it("reads a titled workbook with two tables and keeps formulas", () => {
+    const aoa = [
+      ["نموذج السداد الشهري لشهر يناير 2025"],
+      ["اجمالي الاجور خلال الفترة", "", "", "ضريبة الفترة"],
+      [],
+      ["مسلسل", "كود الموظف", "الاسم", "الاجر التأميني", "ضريبة الفترة", "وعاء السنة"],
+      [],
+      ["1", "101", "علي حسن", "2700", "1142", "119781"],
+      ["الاجمالي", "", "", "2700", "1142", "119781"],
+      [],
+      ["مسلسل", "كود الموظف", "الاسم", "الاجر الاساسي", "بدلات", "حوافز", "صافى الراتب"],
+      [],
+      ["1", "101", "علي حسن", "2700", "700", "1500", "=M11-X11"],
+      ["الاجمالي", "", "", "5400", "1400", "3000", ""],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["G11"].f = "M11-X11";
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "يناير");
+    const buffer = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+    const parsed = parsePayrollXlsx(buffer);
+    const merged = mergeImportedPayrollSheet([], defaultPayrollSheetColumns(), parsed, "replace");
+    expect(merged.rows).toHaveLength(1);
+    expect(merged.rows[0].code).toBe("101");
+    expect(merged.rows[0].name).toBe("علي حسن");
+    expect(merged.rows[0].baseSalary).toBe("2700");
+    expect(merged.rows[0].allowance1).toBe("700");
+    expect(merged.rows[0].incentiveFixed).toBe("1500");
+    expect(merged.rows[0].insuredSalary).toBe("2700");
+    expect(merged.rows[0].monthlyIncomeTax).toBe("1142");
+    expect(merged.rows[0].net === "10500" || String(merged.rows[0].extra?.__f_net || merged.rows[0].net).includes("M11")).toBe(true);
+    expect(merged.columns.some((c) => c.key === "overtimePay" && c.hidden)).toBe(true);
   });
 
   it("creates a blank extra sheet row with a unique payrow id", () => {
@@ -283,5 +467,73 @@ describe("payroll spreadsheet layout", () => {
     expect(b.id).not.toBe(a.id);
     expect(a.name).toBe("صف إضافي");
     expect(a.baseSalary).toBe("0");
+  });
+
+  it("hides tombstoned identities even when the payroll run is locked", () => {
+    const key = "2026-01";
+    savePayroll(
+      [
+        {
+          id: "payrow_keep",
+          name: "يبقى",
+          code: "099",
+          baseSalary: "1000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "1000",
+        },
+        {
+          id: "payrow_012",
+          name: "محذوف",
+          code: "012",
+          baseSalary: "2700",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "2700",
+        },
+      ],
+      key,
+    );
+    markPayrollRowsRemoved(key, ["payrow_012", "012"]);
+    const runRows = [
+      {
+        id: "payrow_keep",
+        name: "يبقى",
+        code: "099",
+        baseSalary: "1000",
+        incentives: "0",
+        deductions: "0",
+        extraIncentive: "0",
+        extraDeduction: "0",
+        tax: "0",
+        insurance: "0",
+        net: "1000",
+      },
+      {
+        id: "payrow_012",
+        name: "محذوف",
+        code: "012",
+        baseSalary: "2700",
+        incentives: "0",
+        deductions: "0",
+        extraIncentive: "0",
+        extraDeduction: "0",
+        tax: "0",
+        insurance: "0",
+        net: "2700",
+      },
+    ];
+    savePayrollRun({ periodKey: key, status: "approved", rows: runRows, audit: [] });
+    const rows = loadPayroll(key).filter((r) => !r.isDemo);
+    expect(rows.some((r) => r.id === "payrow_012" || r.code === "012")).toBe(false);
+    expect(rows.some((r) => r.id === "payrow_keep")).toBe(true);
   });
 });

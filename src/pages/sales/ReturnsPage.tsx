@@ -23,7 +23,7 @@ import {
   upsertSalesInvoiceDoc,
   type SalesInvoiceRow,
 } from "@/lib/salesInvoicesStorage";
-import { receiveStock } from "@/lib/stockMovementsStorage";
+import { applySalesReturnStock, reverseSalesReturnStock } from "@/lib/invoiceStockOps";
 import { catalogSkuForName } from "@/lib/inventorySync";
 import { loadInventory } from "@/lib/inventoryStorage";
 
@@ -220,6 +220,32 @@ export default function ReturnsPage() {
       return;
     }
 
+    const returnItems =
+      form.returnAll && inv.invoiceItems?.length
+        ? inv.invoiceItems
+        : form.productName.trim()
+          ? [
+              {
+                sku: form.sku.trim() || catalogSkuForName(form.productName.trim()),
+                name: form.productName.trim(),
+                qty: Math.max(1, Number(form.qty) || 1),
+                unit: "قطعة",
+                price: "0",
+                total: String(amountNum),
+              },
+            ]
+          : [];
+    // مرتجع لصنف مش موجود في الكتالوج كان بيتسجل مالياً والمخزون يفضل ناقص بدون تنبيه
+    const unresolved = returnItems.filter(
+      (it) => it.qty > 0 && !(it.sku || catalogSkuForName(it.name) || "").trim()
+    );
+    if (unresolved.length) {
+      toast.error(
+        `لا يمكن ربط «${unresolved[0].name}» بصنف في الكتالوج — أضف الصنف أو اكتب كوده قبل تسجيل المرتجع`
+      );
+      return;
+    }
+
     const id = `RET-${String(returns.length + 1).padStart(3, "0")}-${Date.now().toString().slice(-4)}`;
     let stocked = 0;
 
@@ -231,37 +257,22 @@ export default function ReturnsPage() {
         statement: `مرتجع فاتورة ${form.invoice}`,
       });
 
-      const items =
-        form.returnAll && inv.invoiceItems?.length
-          ? inv.invoiceItems
-          : form.productName.trim()
-            ? [
-                {
-                  sku: form.sku.trim() || catalogSkuForName(form.productName.trim()),
-                  name: form.productName.trim(),
-                  qty: Math.max(1, Number(form.qty) || 1),
-                  unit: "قطعة",
-                  price: "0",
-                  total: String(amountNum),
-                },
-              ]
-            : [];
-
-      for (const it of items) {
-        const sku = (it.sku || catalogSkuForName(it.name) || "").trim();
-        if (!sku || !it.qty) continue;
-        const loc = findInvLocation(sku);
-        receiveStock({
-          sku,
-          productName: it.name,
-          qty: it.qty,
-          refType: "sales_return",
-          refId: id,
-          note: `مرتجع فاتورة ${form.invoice} — ${customer.name}`,
-          ...loc,
-        });
-        stocked += 1;
-      }
+      stocked = applySalesReturnStock({
+        returnId: id,
+        items: returnItems.map((it) => {
+          const sku = (it.sku || catalogSkuForName(it.name) || "").trim();
+          return {
+            sku,
+            name: it.name,
+            qty: it.qty,
+            side: it.side,
+            sideKind: it.sideKind,
+            ...findInvLocation(sku),
+          };
+        }),
+        note: `مرتجع فاتورة ${form.invoice} — ${customer.name}`,
+        date: new Date().toISOString().split("T")[0],
+      });
 
       applySalesReturnToInvoice(inv.id, id, amountNum);
     } catch (err) {
@@ -470,9 +481,14 @@ export default function ReturnsPage() {
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="تأكيد الحذف"
-        description="حذف سجل المرتجع لا يلغي القيد المحاسبي المرحّل."
+        description="حذف سجل المرتجع يعكس الكميات اللي رجعت للمخزون، لكن لا يلغي القيد المحاسبي المرحّل."
         onConfirm={() => {
-          if (deleteItem) setReturns(returns.filter((item) => item.id !== deleteItem.id));
+          if (deleteItem) {
+            // الكمية كانت بتفضل في المخزون بعد حذف المرتجع فيبان رصيد أكبر من الحقيقي
+            const reversed = reverseSalesReturnStock(deleteItem.id);
+            setReturns(returns.filter((item) => item.id !== deleteItem.id));
+            if (reversed) toast.success(`تم حذف المرتجع وعكس ${reversed} حركة مخزون`);
+          }
           setDeleteOpen(false);
           setDeleteItem(null);
         }}

@@ -20,10 +20,7 @@ import {
 } from "@/lib/attendanceStorage";
 import { loadEmployees, DEFAULT_EMPLOYEES, employeeWorkLocationIds } from "@/lib/employeesStorage";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
-import {
-  MONTHLY_EMERGENCY_HOURS,
-  saveTimeAllowanceOverride,
-} from "@/lib/hrTimeAllowance";
+import { saveTimeAllowanceOverride } from "@/lib/hrTimeAllowance";
 import {
   loadWorkLocations,
   DEFAULT_WORK_LOCATIONS,
@@ -376,7 +373,7 @@ export default function AttendancePage() {
     <div className="space-y-6">
       <PageHeader
         title="الحضور والانصراف"
-        subtitle="حضور وانصراف أكتر من مرة في نفس اليوم — التايمر لكل حركة — المغادرة التلقائية عند 100م"
+        subtitle={undefined}
         actionLabel={canManageAll ? "إضافة سجل حضور" : undefined}
         onAction={canManageAll ? () => navigate("/hr/attendance/record/new") : undefined}
         onPrint={() =>
@@ -495,9 +492,6 @@ export default function AttendancePage() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="text-base font-bold">كروت الموظفين</h2>
-            <p className="text-xs text-muted-foreground">
-              كل خانة بنسبة مئوية من ساعات الشيفت. التأخير يُخصم من رصيد {MONTHLY_EMERGENCY_HOURS} ساعات طارئة شهرياً.
-            </p>
           </div>
           <div className="flex flex-wrap gap-4">
             <div className="space-y-1">

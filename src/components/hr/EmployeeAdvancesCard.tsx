@@ -230,7 +230,7 @@ function refreshPayrollFromDebts(startDate: string, endDate?: string) {
     const d = new Date(`${iso}T12:00:00`);
     if (!Number.isNaN(d.getTime())) periods.add(periodKeyOf(d.getFullYear(), d.getMonth()));
   }
-  for (const key of periods) applyDebtInstallmentsToPayroll(key);
+  for (const key of periods) applyDebtInstallmentsToPayroll(key, true);
   notifyPayrollAdvancesChanged();
 }
 

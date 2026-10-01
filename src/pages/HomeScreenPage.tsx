@@ -36,7 +36,7 @@ export default function HomeScreenPage() {
     () => sectionGroups(getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions })),
     [isEmployeePortal, isHrPortal, isAdmin, permissions]
   );
-  const [openLabels, setOpenLabels] = useState<string[]>([]);
+  const [openLabels, setOpenLabels] = useState<string[]>(["رفع شيت المرتبات"]);
 
   const toggle = (label: string) => {
     setOpenLabels((prev) =>

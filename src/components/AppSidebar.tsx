@@ -4,7 +4,7 @@ import {
   MessageSquare, ChevronDown, TrendingUp, TrendingDown, Boxes,
   ClipboardList, DollarSign, UserCheck, Calendar, Calculator, Settings, LayoutList, MapPinned, MapPin,
   QrCode, Layers, Scale, Shield, History, Receipt, Banknote, Mic, Plus, Globe, Tags, Network, Clock, Home,
-  Container, Sparkles, Hand, Camera, Bot, Cpu, Gauge
+  Container, Sparkles, Hand, Camera, Bot, Cpu, Gauge, FileSpreadsheet
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -150,8 +150,15 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "أنواع الإجازات/التأخير", url: "/hr/leave-policy", icon: ClipboardList },
       { title: "السياسات والعطل", url: "/hr/employees/holidays", icon: Calendar },
       { title: "المرتبات والموظفين", url: "/hr/payroll", icon: DollarSign },
+      { title: "رفع شيت المرتبات", url: "/hr/payroll-2", icon: FileSpreadsheet },
       { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
       { title: "مؤشر الأداء KPIs", url: "/hr/kpis", icon: Gauge },
+    ],
+  },
+  {
+    label: "رفع شيت المرتبات",
+    items: [
+      { title: "رفع شيت Excel / Google", url: "/hr/payroll-2", icon: FileSpreadsheet },
     ],
   },
   {
@@ -226,8 +233,15 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
       { title: "أنواع الإجازات/التأخير", url: "/hr/leave-policy", icon: ClipboardList },
       { title: "السياسات والعطل", url: "/hr/employees/holidays", icon: Calendar },
       { title: "المرتبات والموظفين", url: "/hr/payroll", icon: DollarSign },
+      { title: "رفع شيت المرتبات", url: "/hr/payroll-2", icon: FileSpreadsheet },
       { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
       { title: "مؤشر الأداء KPIs", url: "/hr/kpis", icon: Gauge },
+    ],
+  },
+  {
+    label: "رفع شيت المرتبات",
+    items: [
+      { title: "رفع شيت Excel / Google", url: "/hr/payroll-2", icon: FileSpreadsheet },
     ],
   },
   {
@@ -281,7 +295,7 @@ export function AppSidebar() {
 
       <SidebarContent className="px-2 py-2">
         {groups.map((group) => (
-          <Collapsible key={group.label} defaultOpen={false} className="group/collapsible">
+          <Collapsible key={group.label} defaultOpen={group.label === "رفع شيت المرتبات"} className="group/collapsible">
             <SidebarGroup>
               <CollapsibleTrigger asChild>
                 <SidebarGroupLabel className={`mb-1 flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs font-bold ${NAV_GROUP_TONE[group.label] || "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground"}`}>

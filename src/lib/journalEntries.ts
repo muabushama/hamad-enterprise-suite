@@ -12,6 +12,11 @@ import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 import { loadPurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
 
 const KEY = "erp_journal_entries_v3";
+const SEED_JOURNAL_IDS = new Set(["JE-001", "JE-002", "JE-003", "JE-004", "JE-005", "JE-006"]);
+
+export function isSeedJournalId(id: string | undefined): boolean {
+  return Boolean(id && SEED_JOURNAL_IDS.has(id));
+}
 
 export type PartyType = "customer" | "supplier";
 
@@ -169,6 +174,11 @@ function notifyJournalUpdated() {
   }
 }
 
+function dropSeedJournals(rows: JournalEntry[]): JournalEntry[] {
+  if (!isSeedDataDisabled()) return rows;
+  return rows.filter((e) => !isSeedJournalId(e.id));
+}
+
 function load(): JournalEntry[] {
   try {
     const raw = localStorage.getItem(KEY);
@@ -178,7 +188,7 @@ function load(): JournalEntry[] {
     if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : seedEntries;
     if (isLegacyEntry(parsed)) {
       // لا تمسح قيوداً حقيقية — اتركها كما هي حتى لو كانت أكواد قديمة بنقاط
-      if (isSeedDataDisabled()) return parsed;
+      if (isSeedDataDisabled()) return dropSeedJournals(parsed);
       // بيئة عرض تجريبية فقط: استبدل بالـ seed إن لم يُمسح النظام
       if (parsed.length === 0) {
         save(seedEntries);
@@ -186,7 +196,7 @@ function load(): JournalEntry[] {
       }
       return parsed;
     }
-    return parsed;
+    return dropSeedJournals(parsed);
   } catch {
     return isSeedDataDisabled() ? [] : seedEntries;
   }
@@ -566,6 +576,105 @@ function buildSupplierPaymentLines(
   ];
 }
 
+/** حساب دفعات العملاء المقدمة (التزام) */
+const CUSTOMER_ADVANCE_CODE = "3232";
+/** حساب دفعات الموردين المقدمة (أصل) */
+const SUPPLIER_ADVANCE_CODE = "1443";
+
+/**
+ * فائض تحصيل من عميل: مدين خزنة/بنك / دائن 3232 دفعات مقدمة.
+ * الفائض لا يمس حساب العملاء 142 — كده رصيد «له» ما يتحسبش مرتين
+ * (مرة من الدفتر ومرة من المحفظة).
+ */
+export function createCustomerAdvanceJournal(params: {
+  customer: PartyRef;
+  amount: number;
+  payTo?: "cash" | "bank";
+  reference?: string;
+  date?: string;
+  statement?: string;
+  /** ردّ/تسوية دفعة مقدمة — يعكس اتجاه القيد */
+  reverse?: boolean;
+}): JournalEntry | null {
+  const amount = Math.max(0, Math.round(params.amount));
+  if (amount <= 0) return null;
+  const map = loadAccountingGovernance().operationMap;
+  const cashAcc = resolveAccountLine((params.payTo || "cash") === "cash" ? map.cash : map.bank);
+  const advance = resolveAccountLine(CUSTOMER_ADVANCE_CODE);
+  const cashDebit = params.reverse ? 0 : amount;
+  const cashCredit = params.reverse ? amount : 0;
+  return addJournalEntry({
+    date: params.date || new Date().toISOString().split("T")[0],
+    description: `${params.reverse ? "تسوية دفعة مقدمة" : "دفعة مقدمة"} من عميل - ${params.customer.name}`,
+    reference: params.reference || `ADV-${Date.now()}`,
+    referenceType: "receipt",
+    status: "posted",
+    partyType: "customer",
+    partyId: params.customer.id,
+    partyName: params.customer.name,
+    lines: [
+      {
+        accountCode: cashAcc.code,
+        accountName: cashAcc.name,
+        debit: cashDebit,
+        credit: cashCredit,
+        description: params.statement,
+      },
+      {
+        accountCode: advance.code,
+        accountName: advance.name,
+        debit: cashCredit,
+        credit: cashDebit,
+      },
+    ],
+  });
+}
+
+/** فائض سداد لمورد: مدين 1443 دفعات مقدمة / دائن خزنة-بنك */
+export function createSupplierAdvanceJournal(params: {
+  supplier: PartyRef;
+  amount: number;
+  payFrom?: "cash" | "bank";
+  reference?: string;
+  date?: string;
+  statement?: string;
+  /** ردّ/تسوية دفعة مقدمة — يعكس اتجاه القيد */
+  reverse?: boolean;
+}): JournalEntry | null {
+  const amount = Math.max(0, Math.round(params.amount));
+  if (amount <= 0) return null;
+  const map = loadAccountingGovernance().operationMap;
+  const cashAcc = resolveAccountLine((params.payFrom || "cash") === "cash" ? map.cash : map.bank);
+  const advance = resolveAccountLine(SUPPLIER_ADVANCE_CODE);
+  const advanceDebit = params.reverse ? 0 : amount;
+  const advanceCredit = params.reverse ? amount : 0;
+  return addJournalEntry({
+    date: params.date || new Date().toISOString().split("T")[0],
+    description: `${params.reverse ? "تسوية دفعة مقدمة" : "دفعة مقدمة"} لمورد - ${params.supplier.name}`,
+    reference: params.reference || `ADVP-${Date.now()}`,
+    referenceType: "payment",
+    status: "posted",
+    partyType: "supplier",
+    partyId: params.supplier.id,
+    partyName: params.supplier.name,
+    lines: [
+      {
+        accountCode: advance.code,
+        accountName: advance.name,
+        debit: advanceDebit,
+        credit: advanceCredit,
+        description: params.statement,
+      },
+      {
+        accountCode: cashAcc.code,
+        accountName: cashAcc.name,
+        debit: advanceCredit,
+        credit: advanceDebit,
+      },
+    ],
+  });
+}
+
 /** تحصيل من عميل: مدين خزنة/بنك / دائن 142 — موسوم بالعميل */
 export function createCustomerReceiptJournal(params: {
   customer: PartyRef;
@@ -785,6 +894,7 @@ export function createPayrollJournal(params: {
   martyrs?: number;
   payFrom?: "cash" | "bank" | "accrual";
   date?: string;
+  reference?: string;
 }): JournalEntry {
   const map = loadAccountingGovernance().operationMap;
   const gross = Math.max(0, Math.round(params.grossTotal));
@@ -835,7 +945,7 @@ export function createPayrollJournal(params: {
     }
   }
   const balanced = lines.filter((l) => l.debit > 0 || l.credit > 0);
-  const ref = `PAYROLL-${params.periodKey}`;
+  const ref = params.reference || `PAYROLL-${params.periodKey}`;
   const existing = findPostedJournal(ref, "expense");
   if (existing) {
     return updatePostedJournal(existing.id, {

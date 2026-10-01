@@ -19,6 +19,9 @@ import { loadSuppliers } from "@/lib/suppliersStorage";
 import { listSalesParties, listPurchaseParties } from "@/lib/partyOptions";
 import { applyInvoicePayment, outstandingInvoicesForParty } from "@/lib/invoiceOutstanding";
 import { createCustomerReceiptJournal, createSupplierPaymentJournal } from "@/lib/journalEntries";
+import { creditPartyOverpay } from "@/lib/partyPayments";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, type OverpaymentChoice } from "@/lib/overpaymentDecision";
 
 const initialChecks = [
   { id: "CHK-001", type: "receivable", customer: "أحمد محمد", bank: "البنك الأهلي", checkNo: "125890", amount: 15000, dueDate: "2026-05-01", status: "pending", notes: "" },
@@ -38,6 +41,12 @@ export default function ChecksPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ type: "receivable", customer: "", bank: "", bankAccount: "", checkNo: "", amount: "", dueDate: "", status: "pending", notes: "", invoiceId: "", collectionChannel: "bank" });
   const [collectAmount, setCollectAmount] = useState("");
+  const [overpayAsk, setOverpayAsk] = useState<{
+    row: any;
+    raw: string;
+    paid: number;
+    due: number;
+  } | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<any>(null);
 
@@ -66,13 +75,24 @@ export default function ChecksPage() {
     toast.success("تم إضافة الشيك");
   };
 
-  const collectCheck = (row: typeof checks[0], raw?: string) => {
+  const collectCheck = (
+    row: typeof checks[0],
+    raw?: string,
+    overpayChoice?: OverpaymentChoice
+  ) => {
     const remain = Math.max(0, Number(row.amount) - Number((row as { collectedAmount?: number }).collectedAmount || 0));
     if (remain <= 0 || row.status === "collected" || row.status === "cashed") {
       toast.info("الشيك محصّل بالفعل");
       return;
     }
-    const amount = Math.min(remain, Number(raw || remain) || remain);
+    const requested = Number(raw || remain) || remain;
+    // الزيادة فوق قيمة الشيك كانت تُقص صامتة — المستخدم يقرر تسجيلها رصيداً للطرف
+    if (needsOverpaymentDecision(requested, remain) && !overpayChoice) {
+      setOverpayAsk({ row, raw: raw || "", paid: requested, due: remain });
+      return;
+    }
+    const amount = Math.min(remain, requested);
+    const overpay = overpayChoice === "wallet" ? Math.max(0, Math.round(requested - remain)) : 0;
     if (amount <= 0) {
       toast.error("أدخل مبلغ التحصيل");
       return;
@@ -94,6 +114,15 @@ export default function ChecksPage() {
         return;
       }
       if ((row as { invoiceId?: string }).invoiceId) applyInvoicePayment("sales", (row as { invoiceId?: string }).invoiceId!, amount);
+      if (overpay > 0) {
+        creditPartyOverpay({
+          partyKind: "customer",
+          party: { id: customer?.id, name: row.customer },
+          amount: overpay,
+          channel: payTo,
+          statement: `فائض تحصيل شيك ${row.checkNo}`,
+        });
+      }
     } else {
       const supplier = loadSuppliers().find((s) => s.name === row.customer || s.id === row.customer) || listPurchaseParties().find((p) => p.name === row.customer);
       try {
@@ -109,6 +138,15 @@ export default function ChecksPage() {
         return;
       }
       if ((row as { invoiceId?: string }).invoiceId) applyInvoicePayment("purchase", (row as { invoiceId?: string }).invoiceId!, amount);
+      if (overpay > 0) {
+        creditPartyOverpay({
+          partyKind: "supplier",
+          party: { id: supplier?.id, name: row.customer },
+          amount: overpay,
+          channel: payTo,
+          statement: `فائض صرف شيك ${row.checkNo}`,
+        });
+      }
     }
     const collectedAmount = Number((row as { collectedAmount?: number }).collectedAmount || 0) + amount;
     const done = collectedAmount + 0.001 >= Number(row.amount);
@@ -117,7 +155,14 @@ export default function ChecksPage() {
     setChecks((prev) => prev.map((c) => (c.id === row.id ? next : c)));
     setViewItem(next);
     setCollectAmount("");
-    toast.success(done ? "تم تحصيل/صرف الشيك بالكامل" : `تحصيل جزئي ${amount.toLocaleString("ar-EG")} ج.م`);
+    setOverpayAsk(null);
+    toast.success(
+      overpay > 0
+        ? `تم التحصيل و ${overpay.toLocaleString("ar-EG")} ج.م فائض أُضيف لرصيد «${row.customer}»`
+        : done
+          ? "تم تحصيل/صرف الشيك بالكامل"
+          : `تحصيل جزئي ${amount.toLocaleString("ar-EG")} ج.م`
+    );
   };
 
   const receivable = checks.filter(c => c.type === "receivable");
@@ -216,6 +261,21 @@ export default function ChecksPage() {
             toast.success("تم الحذف بنجاح");
             setDeleteItem(null);
           }
+        }}
+      />
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={overpayAsk?.row?.customer}
+        partyKind={overpayAsk?.row?.type === "payable" ? "supplier" : "customer"}
+        onChoose={(choice) => {
+          if (!overpayAsk) return;
+          const { row, raw } = overpayAsk;
+          setOverpayAsk(null);
+          collectCheck(row, raw, choice);
         }}
       />
     </div>

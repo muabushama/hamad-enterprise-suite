@@ -43,6 +43,7 @@ import {
   ensureStandardSaleUnits,
 } from "@/lib/unitPricing";
 import { CategoryCascadeSelect } from "@/components/CategoryCascadeSelect";
+import { getSellableQty } from "@/lib/salesHoldStorage";
 
 type Props = {
   saleType: string;
@@ -58,6 +59,8 @@ type Props = {
   customerName?: string;
   /** الفاتورة الجارية تعديلها (تُستثنى من البحث في التاريخ) */
   excludeInvoiceId?: string;
+  /** يمنع إدخال كمية أكبر من المتاح — للفواتير، أما عروض الأسعار فتكتفي بالتنبيه */
+  enforceStock?: boolean;
 };
 
 type TierPrompt = {
@@ -108,6 +111,7 @@ export function InvoiceLinesSection({
   customerId,
   customerName,
   excludeInvoiceId,
+  enforceStock = false,
 }: Props) {
   const [picker, setPicker] = useState("");
   const [filterCategoryId, setFilterCategoryId] = useState<string | undefined>();
@@ -153,12 +157,58 @@ export function InvoiceLinesSection({
       toast.error("هذا الرقم التسلسلي مضاف بالفعل في الفاتورة");
       return;
     }
+    if (enforceStock && s.line.sku) {
+      const available = getSellableQty(s.line.sku);
+      const need = (s.line.side === "pair" ? s.line.qty * 2 : s.line.qty) + requestedElsewhere(s.line.sku);
+      if (need > available) {
+        toast.error(`الكمية المتاحة من «${s.line.name}» ${available.toLocaleString("ar-EG")} فقط`);
+        return;
+      }
+    }
     onLinesChange([...lines, s.line]);
     setPicker("");
     toast.success("تمت إضافة السطر — اختر طريقة البيع وراجع السعر");
   };
 
+  /** المتاح للبيع لكل صنف في السطور المعروضة */
+  const sellableBySku = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of lines) {
+      if (!l.sku || map.has(l.sku)) continue;
+      map.set(l.sku, getSellableQty(l.sku));
+    }
+    for (const s of suggestions) {
+      const sku = s.line.sku;
+      if (!sku || map.has(sku)) continue;
+      map.set(sku, getSellableQty(sku));
+    }
+    return map;
+  }, [lines, suggestions]);
+
+  /** المطلوب من نفس الصنف في باقي السطور — الزوج يستهلك قطعتين */
+  const requestedElsewhere = (sku: string, exceptLineId?: string) =>
+    lines.reduce((sum, l) => {
+      if (l.sku !== sku || l.id === exceptLineId) return sum;
+      return sum + (l.side === "pair" ? l.qty * 2 : l.qty);
+    }, 0);
+
+  const stockLimitFor = (l: Pick<InvoiceLine, "id" | "sku">) => {
+    if (!l.sku) return Infinity;
+    const available = sellableBySku.get(l.sku);
+    if (available === undefined) return Infinity;
+    return Math.max(0, available - requestedElsewhere(l.sku, l.id));
+  };
+
   const updateLine = (id: string, patch: Partial<InvoiceLine>) => {
+    const current = lines.find((l) => l.id === id);
+    if (enforceStock && current?.sku && patch.qty != null) {
+      const need = (patch.side ?? current.side) === "pair" ? Number(patch.qty) * 2 : Number(patch.qty);
+      const limit = stockLimitFor(current);
+      if (need > limit) {
+        toast.error(`الكمية المتاحة من «${current.name}» ${limit.toLocaleString("ar-EG")} فقط`);
+        return;
+      }
+    }
     onLinesChange(lines.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   };
 
@@ -343,6 +393,17 @@ export function InvoiceLinesSection({
                       onChange={(qty) => updateLine(l.id, { qty })}
                       className="h-10"
                     />
+                    {l.sku && sellableBySku.has(l.sku) ? (
+                      <div
+                        className={`mt-1 text-[11px] ${
+                          stockLimitFor(l) < (l.side === "pair" ? l.qty * 2 : l.qty)
+                            ? "font-semibold text-destructive"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        المتاح {(sellableBySku.get(l.sku) ?? 0).toLocaleString("ar-EG")}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="col-span-4 sm:col-span-2">
                     <Label className="text-xs">طريقة البيع</Label>

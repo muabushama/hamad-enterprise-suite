@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { adjustHybridCustomerWallet } from "@/lib/hybridPartyWallet";
 
 const KEY = "erp_customers_v1";
 
@@ -161,6 +162,11 @@ export function getCustomerWallet(c: Customer): number {
 /** إضافة/خصم من محفظة العميل (فائض دفع) */
 export function adjustCustomerWallet(customerId: string, delta: number): number {
   const rows = loadCustomers();
+  const hit = rows.some((c) => c.id === customerId);
+  if (!hit) {
+    const hybrid = adjustHybridCustomerWallet(customerId, delta);
+    return hybrid ?? 0;
+  }
   let nextWallet = 0;
   const next = rows.map((c) => {
     if (c.id !== customerId) return c;

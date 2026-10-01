@@ -29,10 +29,12 @@ import {
   importSystemBackupFromText,
   isSystemDataWiped,
   wipeAllSystemData,
+  wipeHrOperationalData,
   restoreDefaultSeedData,
 } from "@/lib/systemDataBackup";
-import { getCloudSyncStatus, hasCloudSync, pullCloudData, pushAllLocalData, pushEmptyOperationalKeys } from "@/lib/cloudSync";
+import { getCloudSyncStatus, hasCloudSync, pullCloudData, pushAllLocalData, pushEmptyHrKeys, pushEmptyOperationalKeys, flushCloudSyncNow } from "@/lib/cloudSync";
 import { ensureWorldCountriesPersisted } from "@/lib/originCountriesStorage";
+import { GoogleSheetsConnectCard } from "@/components/hr/GoogleSheetsConnectCard";
 
 const DEMO_DATA_KEY = "erp_demo_data_cleared";
 
@@ -99,6 +101,7 @@ export default function SettingsPage() {
   const [governance, setGovernance] = useState(() => loadAccountingGovernance());
   const [confirmAccountingReset, setConfirmAccountingReset] = useState(false);
   const [confirmSystemWipe, setConfirmSystemWipe] = useState(false);
+  const [confirmHrWipe, setConfirmHrWipe] = useState(false);
   const [dataWiped, setDataWiped] = useState(() => isSystemDataWiped());
   const [wiping, setWiping] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState(() => getCloudSyncStatus());
@@ -133,6 +136,21 @@ export default function SettingsPage() {
       toast.success(hasCloudSync() ? "تمت إعادة المزامنة مع السحابة" : "المزامنة السحابية غير متاحة حالياً");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "تعذر المزامنة السحابية");
+    }
+  };
+
+  const handleHrWipe = async () => {
+    setWiping(true);
+    try {
+      wipeHrOperationalData();
+      setConfirmHrWipe(false);
+      await pushEmptyHrKeys();
+      await flushCloudSyncNow();
+      toast.success("اتصفّرت بيانات الموارد البشرية. جارٍ إعادة التحميل...");
+      setTimeout(() => window.location.reload(), 800);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "تعذر تصفير بيانات الموارد البشرية");
+      setWiping(false);
     }
   };
 
@@ -236,6 +254,8 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       )}
+
+      {isAdmin ? <GoogleSheetsConnectCard /> : null}
 
       {/* Financial Settings */}
       <Card>
@@ -561,6 +581,12 @@ export default function SettingsPage() {
               <Trash2 className="h-4 w-4 ml-2" />
               مسح بيانات السيستم
             </Button>
+            {isAdmin ? (
+              <Button variant="destructive" onClick={() => setConfirmHrWipe(true)}>
+                <Trash2 className="h-4 w-4 ml-2" />
+                تصفير بيانات الموارد البشرية
+              </Button>
+            ) : null}
           </div>
           <input
             ref={importFileRef}
@@ -573,6 +599,7 @@ export default function SettingsPage() {
             <AlertTriangle className="h-3 w-3 inline ml-1" />
             المسح يفضي المبيعات والمشتريات والعملاء والمخزون والموظفين والقيود وكشوف المرتبات.
             يفضل شجرة الحسابات، إعدادات ومعادلات المرتبات، أنواع الحاويات، وربط الـ AI.
+            «تصفير بيانات الموارد البشرية» يفضي الموظفين والحضور والإجازات والمرتبات فقط، ويفضّل ربط Google.
             بعد المسح استخدم «استعادة البيانات الافتراضية» فقط لو عايز ترجع البيانات التجريبية.
           </div>
         </CardContent>
@@ -640,6 +667,29 @@ export default function SettingsPage() {
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setConfirmClear(false)}>إلغاء</Button>
             <Button variant="destructive" onClick={handleClearDemoData}>تأكيد المسح</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmHrWipe} onOpenChange={setConfirmHrWipe}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertTriangle className="h-5 w-5" />
+              تصفير بيانات الموارد البشرية
+            </DialogTitle>
+            <DialogDescription>
+              هيتشال الموظفون والحضور والإجازات والمرتبات 1 و2. المبيعات والمخازن والحسابات تفضل.
+              ربط Google وحسابات الدخول الإدارية تفضل.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setConfirmHrWipe(false)} disabled={wiping}>
+              إلغاء
+            </Button>
+            <Button variant="destructive" onClick={() => void handleHrWipe()} disabled={wiping}>
+              {wiping ? "جارٍ التصفير…" : "تأكيد التصفير"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

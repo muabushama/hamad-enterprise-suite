@@ -1,6 +1,7 @@
 import { containerCbm, type ContainerType } from "@/lib/container/containerTypesStorage";
 import type { ShipmentLine } from "@/lib/container/engineTypes";
 import { loadCatalog, resolveProductBox, type CatalogProduct } from "@/lib/productCatalogStorage";
+import { fmtDimsCm } from "@/lib/container/units";
 
 /** يحوّل منتج + كمية إلى سطر شحنة جاهز للمحرك */
 export function lineFromProduct(product: CatalogProduct, qty: number): ShipmentLine {
@@ -92,7 +93,7 @@ export function computeShipmentStats(
         sku: l.sku,
         name: l.name,
         cbm: u,
-        dims: `${Math.round(l.lengthMm)} × ${Math.round(l.widthMm)} × ${Math.round(l.heightMm)} mm`,
+        dims: fmtDimsCm(l.lengthMm, l.widthMm, l.heightMm),
       };
     }
     if (!heaviest || l.weightKg > heaviest.weightKg) {

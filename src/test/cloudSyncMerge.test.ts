@@ -5,7 +5,9 @@ import {
   mergeSyncValues,
   mergeTombstoneMaps,
   parseTombstoneMap,
+  PAYROLL_SHEET_REMOVED_SYNC_KEY,
   prepareStoredArrayValue,
+  stampChangedArrayItems,
 } from "@/lib/cloudSyncMerge";
 import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 
@@ -83,6 +85,79 @@ describe("cloud sync merge + tombstones", () => {
     const ids = merged["2026-09"].rows.map((row: { id: string }) => row.id);
     expect(ids).toContain("EMP-1");
     expect(ids).toContain("payrow_x");
+  });
+
+  it("does not resurrect restored payroll rows from an older cloud removed list", () => {
+    const local = JSON.stringify({ "2026-02": ["EMP-KEEP"] });
+    const cloud = JSON.stringify({ "2026-01": ["EMP-9", "EMP-10"], "2026-02": ["EMP-KEEP"] });
+    const merged = JSON.parse(mergeSyncValues(local, cloud, PAYROLL_SHEET_REMOVED_SYNC_KEY, {}, "left") || "{}");
+    expect(merged["2026-01"]).toBeUndefined();
+    expect(merged["2026-02"]).toEqual(["EMP-KEEP"]);
+  });
+
+  it("keeps a newer local restore over an older cloud removed list", () => {
+    const local = JSON.stringify({ updatedAtMs: 200, "2026-01": [] });
+    const cloud = JSON.stringify({ updatedAtMs: 50, "2026-01": ["EMP-9", "EMP-10"] });
+    const merged = JSON.parse(mergeSyncValues(local, cloud, PAYROLL_SHEET_REMOVED_SYNC_KEY, {}, "right") || "{}");
+    expect(merged["2026-01"]).toEqual([]);
+    expect(merged.updatedAtMs).toBe(200);
+  });
+
+  it("keeps a newer local product rename when cloud still has the old name", () => {
+    const catalog = "erp_product_catalog_v1";
+    const local = JSON.stringify([{ id: "P-1", nameAr: "اسم جديد", sku: "SKU-1", updatedAtMs: 200 }]);
+    const cloud = JSON.stringify([{ id: "P-1", nameAr: "اسم قديم", sku: "SKU-1", updatedAtMs: 50 }]);
+    const merged = JSON.parse(mergeSyncValues(local, cloud, catalog, {}) || "[]");
+    expect(merged[0].nameAr).toBe("اسم جديد");
+    expect(merged[0].updatedAtMs).toBe(200);
+  });
+
+  it("takes a newer remote product rename", () => {
+    const catalog = "erp_product_catalog_v1";
+    const local = JSON.stringify([{ id: "P-1", nameAr: "اسم قديم", sku: "SKU-1", updatedAtMs: 50 }]);
+    const cloud = JSON.stringify([{ id: "P-1", nameAr: "اسم من جهاز آخر", sku: "SKU-1", updatedAtMs: 300 }]);
+    const merged = JSON.parse(mergeSyncValues(local, cloud, catalog, {}) || "[]");
+    expect(merged[0].nameAr).toBe("اسم من جهاز آخر");
+  });
+
+  it("does not let a later full-catalog push revert an earlier rename", () => {
+    const catalog = "erp_product_catalog_v1";
+    const local = JSON.stringify([
+      { id: "P-1", nameAr: "اسم جديد", sku: "SKU-1", updatedAtMs: 200 },
+      { id: "P-2", nameAr: "منتج ثابت", sku: "SKU-2" },
+    ]);
+    const cloud = JSON.stringify([
+      { id: "P-1", nameAr: "اسم قديم", sku: "SKU-1" },
+      { id: "P-2", nameAr: "منتج ثابت", sku: "SKU-2" },
+      { id: "P-3", nameAr: "إضافة من جهاز آخر", sku: "SKU-3", updatedAtMs: 250 },
+    ]);
+    const merged = JSON.parse(mergeSyncValues(local, cloud, catalog, {}) || "[]");
+    const byId = Object.fromEntries(merged.map((row: { id: string }) => [row.id, row]));
+    expect(byId["P-1"].nameAr).toBe("اسم جديد");
+    expect(byId["P-3"].nameAr).toBe("إضافة من جهاز آخر");
+  });
+
+  it("stamps only the product that actually changed", () => {
+    const previous = JSON.stringify([
+      { id: "P-1", nameAr: "قديم", sku: "SKU-1" },
+      { id: "P-2", nameAr: "ثابت", sku: "SKU-2" },
+    ]);
+    const next = JSON.stringify([
+      { id: "P-1", nameAr: "جديد", sku: "SKU-1" },
+      { id: "P-2", nameAr: "ثابت", sku: "SKU-2" },
+    ]);
+    const stamped = JSON.parse(stampChangedArrayItems(previous, next, 12345));
+    expect(stamped[0].nameAr).toBe("جديد");
+    expect(stamped[0].updatedAtMs).toBe(12345);
+    expect(stamped[1].updatedAtMs).toBeUndefined();
+  });
+
+  it("prefers local unstamped fields when the local write is newer", () => {
+    const catalog = "erp_product_catalog_v1";
+    const local = JSON.stringify([{ id: "P-1", nameAr: "تعديل محلي" }]);
+    const cloud = JSON.stringify([{ id: "P-1", nameAr: "نسخة سحابة قديمة" }]);
+    const merged = JSON.parse(mergeSyncValues(local, cloud, catalog, {}, "left") || "[]");
+    expect(merged[0].nameAr).toBe("تعديل محلي");
   });
 });
 

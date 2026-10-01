@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { PageHeader } from "@/components/PageHeader";
@@ -12,15 +12,22 @@ import { RefreshCw, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { ERP_GOOGLE_PAYROLL_EVENT } from "@/lib/googlePayrollStorage";
+import { ensureEmployeesFromPayrollRows } from "@/lib/payrollEmployeeEnsure";
 import {
-  applyDebtInstallmentsToPayroll,
   currentPeriodKey,
   loadPayroll,
+  loadStoredPayrollRows,
   payrollPeriodTotals,
   payrollPeriodJournalBreakdown,
   recomputeNet,
   savePayroll,
+  isPayrollRestoreGuarded,
+  isPayrollLocalEditFresh,
+  dedupePayrollRowsByEmployee,
   syncPayrollFromHr,
+  ERP_PAYROLL_CHANGED_EVENT,
+  subscribePayrollLive,
   type PayrollStoredRow,
 } from "@/lib/payrollStorage";
 import {
@@ -36,7 +43,7 @@ import {
 import { fmtMoney, n, parsePeriodKey, periodKeyOf } from "@/lib/islamPayrollEngine";
 import { createPayrollJournal } from "@/lib/journalEntries";
 import { IslamSalarySheet } from "@/components/hr/IslamPayrollSheets";
-import { applyLinkedEmployeeFields, payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
+import { linkPayrollRowToEmployee, payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 import { EmployeeStatement, SalaryPayslips } from "@/components/hr/IslamPayslips";
 import { EmployeeAdvancesCard, AdminAdvanceInbox } from "@/components/hr/EmployeeAdvancesCard";
 import { PayrollCustomItemsPanel, PayrollDebtsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
@@ -60,35 +67,64 @@ export default function PayrollPage() {
   const [jobFilter, setJobFilter] = useState("");
   const [employeeFilter, setEmployeeFilter] = useState("");
   const [tab, setTab] = useState("sheet");
+  const lastSavedRef = useRef("");
+  const dirtyRef = useRef(false);
 
-  const reload = (key = periodKey) => {
-    if (!isEmployeePortal) {
-      setPayroll(applyDebtInstallmentsToPayroll(key));
-    } else {
-      setPayroll(loadPayroll(key));
-    }
+  const reload = (key = periodKey, fromStorageOnly = false) => {
+    const next =
+      isEmployeePortal || fromStorageOnly ? loadStoredPayrollRows(key) : loadPayroll(key);
+    dirtyRef.current = false;
+    lastSavedRef.current = next.map((r) => r.id).join("|");
+    setPayroll(next);
     setStatus(loadPayrollRun(key)?.status || "draft");
   };
 
   useEffect(() => {
     reload(periodKey);
-    const refresh = () => {
-      const el = document.activeElement;
-      if (el instanceof HTMLElement) {
-        const tag = el.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return;
-        if (el.closest(".jexcel, .payroll-spreadsheet, [role='dialog']")) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const refresh = (event?: Event, immediate = false) => {
+      if (dirtyRef.current || isPayrollRestoreGuarded() || isPayrollLocalEditFresh()) return;
+      if (!isEmployeePortal) {
+        const el = document.activeElement;
+        if (el instanceof HTMLElement && el.closest(".jexcel, .payroll-spreadsheet, .payroll-sheet-chrome, [role='dialog']")) return;
       }
-      reload(periodKey);
+      if (event instanceof StorageEvent && event.key && !event.key.startsWith("erp_payroll")) return;
+      if (timer) clearTimeout(timer);
+      if (immediate) {
+        reload(periodKey, true);
+        return;
+      }
+      timer = setTimeout(() => reload(periodKey, true), 80);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-  }, [location.pathname, periodKey]);
+    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    window.addEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    const unsubLive = subscribePayrollLive(() => refresh(undefined, true));
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      window.removeEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+      unsubLive();
+    };
+  }, [location.pathname, periodKey, isEmployeePortal]);
 
   useEffect(() => {
-    if (isPayrollLocked(status)) return;
-    savePayroll(payroll, periodKey);
-  }, [payroll]);
+    if (isEmployeePortal || !dirtyRef.current) return;
+    if (isPayrollLocked(status) || isPayrollRestoreGuarded()) return;
+    const frame = window.requestAnimationFrame(() => {
+      dirtyRef.current = false;
+      savePayroll(payroll, periodKey);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [payroll, isEmployeePortal, status, periodKey]);
 
   const locked = isPayrollLocked(status);
   const canEdit = !isEmployeePortal && !locked;
@@ -112,8 +148,11 @@ export default function PayrollPage() {
   const monthLabel = AR_MONTHS[month] || "";
   const selected = visiblePayroll.find((r) => r.id === selectedId) || visiblePayroll[0];
   const payslipRow = useMemo(() => {
-    if (selected) return selected;
     if (isEmployeePortal && employeeId) return payslipRowForEmployee(employeeId, periodKey);
+    if (selected) {
+      const emp = selected.id;
+      return payslipRowForEmployee(emp, periodKey) || selected;
+    }
     return undefined;
   }, [selected, isEmployeePortal, employeeId, periodKey, payroll]);
   const totals = payrollPeriodTotals(visiblePayroll);
@@ -195,7 +234,7 @@ export default function PayrollPage() {
     <div className="space-y-5">
       <PageHeader
         title={isEmployeePortal ? "راتبي" : "المرتبات والموظفين"}
-        subtitle="كشف شهري مستقل — الجنيه المصري — معادلات نموذج اسلام"
+        subtitle={undefined}
         onPrint={() =>
           printTable({
             title: `كشف المرتبات ${monthLabel} ${year}`,
@@ -295,6 +334,19 @@ export default function PayrollPage() {
                 تسميع استحقاق
               </Button>
             ) : null}
+            {isAdmin && (status === "approved" || status === "paid") ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const lockedLabel = status === "paid" ? "المصروف" : "المعتمد";
+                  if (!window.confirm(`إعادة فتح الكشف ${lockedLabel} للتعديل؟`)) return;
+                  changeStatus("review");
+                }}
+              >
+                إعادة فتح للتعديل
+              </Button>
+            ) : null}
             {status === "approved" ? (
               <Button size="sm" onClick={payFromBank}>
                 <Wallet className="ml-1 h-4 w-4" />
@@ -352,21 +404,24 @@ export default function PayrollPage() {
                     toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
                     return;
                   }
-                  const shownIds = new Set(visiblePayroll.map((r) => r.id));
-                  const recomputed = next.map((r) => recomputeNet(r, periodKey));
-                  setPayroll((prev) => {
-                    const merged = [...recomputed, ...prev.filter((r) => !shownIds.has(r.id))];
-                    savePayroll(merged, periodKey);
-                    return merged;
-                  });
+                  const recomputed = dedupePayrollRowsByEmployee(next.map((r) => recomputeNet(r, periodKey)));
+                  dirtyRef.current = false;
+                  ensureEmployeesFromPayrollRows(recomputed);
+                  savePayroll(recomputed, periodKey);
+                  setPayroll(recomputed);
                 }}
                 onPatch={(id, patch) => {
                   if (locked) {
                     toast.error("الكشف معتمد — التعديل يُسجَّل بعد إعادة المراجعة");
                     return;
                   }
-                  setPayroll((prev) => prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r)));
-                  applyLinkedEmployeeFields(id, patch);
+                  setPayroll((prev) => {
+                    dirtyRef.current = true;
+                    const next = prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r));
+                    const row = next.find((r) => r.id === id) || next.find((r) => r.code === patch.code);
+                    if (row) linkPayrollRowToEmployee(row, patch);
+                    return next;
+                  });
                 }}
               />
               {payslipRow ? (

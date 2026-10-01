@@ -1,1 +1,4 @@
-project_id = "nconfmwsqxpelckymlvp"
+project_id = "zqaujjvipypanhushgjw"
+
+[functions.google-payroll]
+verify_jwt = false

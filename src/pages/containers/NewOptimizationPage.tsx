@@ -46,7 +46,7 @@ import { loadSuppliers } from "@/lib/suppliersStorage";
 import { ShipmentDashboard } from "@/components/container3d/ShipmentDashboard";
 import { ContainerTypePicker } from "@/components/container3d/ContainerTypePicker";
 import { installContainerDemoData } from "@/lib/container/demoData";
-import { fmtCbm, fmtKg, fmtNum } from "@/lib/container/units";
+import { fmtCbm, fmtDimsCm, fmtKg, fmtNum } from "@/lib/container/units";
 import { resolveProductBox } from "@/lib/productCatalogStorage";
 
 type Source = LoadingShipment["source"];
@@ -396,7 +396,7 @@ export default function NewOptimizationPage() {
                   <thead className="sticky top-0 bg-muted/60">
                     <tr className="text-right">
                       <th className="p-2">الصنف</th>
-                      <th className="p-2">الأبعاد (mm)</th>
+                      <th className="p-2">الأبعاد (سم)</th>
                       <th className="p-2">وزن القطعة</th>
                       <th className="p-2">CBM للقطعة</th>
                       <th className="p-2">الكمية</th>
@@ -416,7 +416,7 @@ export default function NewOptimizationPage() {
                             <p className="text-[11px] text-muted-foreground" dir="ltr">{l.sku}</p>
                           </td>
                           <td className="p-2" dir="ltr">
-                            {Math.round(l.lengthMm)} × {Math.round(l.widthMm)} × {Math.round(l.heightMm)}
+                            {fmtDimsCm(l.lengthMm, l.widthMm, l.heightMm)}
                           </td>
                           <td className="p-2">{fmtKg(l.weightKg)}</td>
                           <td className="p-2">{fmtCbm(u)}</td>
@@ -603,7 +603,7 @@ function ProductPickerDialog({
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{p.nameAr}</p>
                     <p className="text-[11px] text-muted-foreground" dir="ltr">
-                      {box.sku} · {Math.round(box.lengthMm)}×{Math.round(box.widthMm)}×{Math.round(box.heightMm)} mm ·{" "}
+                      {box.sku} · {fmtDimsCm(box.lengthMm, box.widthMm, box.heightMm)} ·{" "}
                       {box.weightKg} kg
                     </p>
                     {p.categoryPath && <p className="text-[11px] text-muted-foreground">{p.categoryPath}</p>}

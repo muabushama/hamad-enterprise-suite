@@ -1,4 +1,4 @@
-import { ERP_UPLOAD_API_URL } from "@/lib/cloudEndpoints";
+import { ERP_CLOUD_ORIGIN, ERP_UPLOAD_API_URL } from "@/lib/cloudEndpoints";
 
 const WORKSPACE_ID = import.meta.env.VITE_ERP_WORKSPACE_ID || "eltemna-group";
 
@@ -52,6 +52,9 @@ export async function persistProductImage(file: File): Promise<string> {
   const dataUrl = await blobToDataUrl(compressed);
 
   try {
+    if (!ERP_CLOUD_ORIGIN) {
+      return dataUrl;
+    }
     const response = await fetch(ERP_UPLOAD_API_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

@@ -30,7 +30,9 @@ import {
   nextSalesInvoiceId,
   type StoredInvoiceItem,
 } from "@/lib/salesInvoicesStorage";
-import { createSalesInvoiceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { createSalesInvoiceJournal, upsertCustomerReceiptJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { creditPartyOverpay } from "@/lib/partyPayments";
+import { InvoicePaymentDialog, type InvoicePaymentResult } from "@/components/finance/InvoicePaymentDialog";
 import { applySalesInvoiceStock, assertSalesStockAvailable } from "@/lib/invoiceStockOps";
 import { catalogPriceForSaleType, inventorySalePrice } from "@/lib/invoicePricing";
 import { loadCatalog, DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
@@ -164,6 +166,11 @@ export default function QuotesPage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<QuoteRow | null>(null);
   const [reviewItem, setReviewItem] = useState<QuoteRow | null>(null);
+  const [convertAsk, setConvertAsk] = useState<{
+    quote: QuoteRow;
+    total: number;
+    customerName: string;
+  } | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
   const [lines, setLines] = useState<InvoiceLine[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -249,6 +256,7 @@ export default function QuotesPage() {
     return { validDays: String(days), validUntil: addDays(date || todayIso(), days) };
   };
 
+  /** فحص العرض قبل عرض ديالوج الدفع — نفس الأخطاء القديمة بدون أي قيد */
   const convertToInvoice = (row: QuoteRow) => {
     const q = normalizeQuote(row);
     if (q.status === "converted" && q.invoiceId) {
@@ -260,6 +268,16 @@ export default function QuotesPage() {
       toast.error("لا يمكن تحويل عرض ملغى — أعد تفعيله أولاً");
       return;
     }
+    const customer = customers.find((c) => c.id === q.customerId) || customers.find((c) => c.name === q.customer);
+    if (!customer) {
+      toast.error("العميل غير موجود — عدّل العرض واختر العميل");
+      return;
+    }
+    setConvertAsk({ quote: q, total: Math.max(0, q.subtotal - q.discount), customerName: customer.name });
+  };
+
+  const performConvert = (row: QuoteRow, payment: InvoicePaymentResult) => {
+    const q = normalizeQuote(row);
     const customer = customers.find((c) => c.id === q.customerId) || customers.find((c) => c.name === q.customer);
     if (!customer) {
       toast.error("العميل غير موجود — عدّل العرض واختر العميل");
@@ -278,13 +296,21 @@ export default function QuotesPage() {
       tax: 0,
       amount: formatMoney(q.subtotal - q.discount),
       date: todayIso(),
-      status: "unpaid",
+      status:
+        payment.paidAmount <= 0
+          ? "unpaid"
+          : payment.paidAmount + 0.001 >= q.subtotal - q.discount
+            ? "paid"
+            : "partial",
       confirmed: true,
       items: q.items || invoiceItems.length || 1,
       salesperson: q.salesperson || "غير محدد",
       statement: q.statement || `من عرض سعر ${q.id}`,
       invoiceItems,
       channel: "sales" as const,
+      paidAmount: payment.paidAmount,
+      overpayAmount: payment.overpay,
+      creditAmount: Math.max(0, q.subtotal - q.discount - payment.paidAmount),
     };
     try {
       if (invoiceItems.length) assertSalesStockAvailable(invoiceItems);
@@ -296,6 +322,24 @@ export default function QuotesPage() {
         tax: 0,
         statement: newInv.statement,
       });
+      if (payment.paidAmount > 0) {
+        upsertCustomerReceiptJournal({
+          customer: { id: customer.id, name: customer.name },
+          amount: payment.paidAmount,
+          payTo: payment.payTo,
+          reference: `PAY-${newId}`,
+          statement: `تحصيل فاتورة ${newId} من عرض ${q.id}`,
+        });
+      }
+      if (payment.overpay > 0) {
+        creditPartyOverpay({
+          partyKind: "customer",
+          party: { id: customer.id, name: customer.name },
+          amount: payment.overpay,
+          channel: payment.payTo,
+          statement: `فائض تحصيل فاتورة ${newId}`,
+        });
+      }
       try {
         if (invoiceItems.length) {
           applySalesInvoiceStock({
@@ -313,6 +357,16 @@ export default function QuotesPage() {
         }
       } catch (stockErr) {
         voidInvoiceWithRelatedPayments(newId, "sales");
+        if (payment.overpay > 0) {
+          creditPartyOverpay({
+            partyKind: "customer",
+            party: { id: customer.id, name: customer.name },
+            amount: payment.overpay,
+            channel: payment.payTo,
+            reverse: true,
+            statement: `تسوية فائض ${newId} بعد فشل الصرف`,
+          });
+        }
         throw stockErr;
       }
     } catch (err) {
@@ -324,7 +378,12 @@ export default function QuotesPage() {
     const converted: QuoteRow = { ...q, status: "converted", invoiceId: newId };
     setQuotes((prev) => prev.map((item) => (item.id === q.id ? converted : item)));
     setReviewItem(converted);
-    toast.success(`تم تحويل العرض إلى فاتورة ${newId}`);
+    setConvertAsk(null);
+    toast.success(
+      payment.overpay > 0
+        ? `تم تحويل العرض إلى فاتورة ${newId} و ${payment.overpay.toLocaleString("ar-EG")} ج.م فائض لرصيد العميل`
+        : `تم تحويل العرض إلى فاتورة ${newId}`
+    );
   };
 
   const columns = [
@@ -727,6 +786,19 @@ export default function QuotesPage() {
             toast.success("تم الحذف بنجاح");
             setDeleteItem(null);
           }
+        }}
+      />
+
+      <InvoicePaymentDialog
+        open={Boolean(convertAsk)}
+        onOpenChange={(v) => { if (!v) setConvertAsk(null); }}
+        total={convertAsk?.total ?? 0}
+        partyName={convertAsk?.customerName}
+        title="تحويل عرض السعر إلى فاتورة"
+        confirmLabel="تحويل وتسجيل الدفع"
+        onConfirm={(payment) => {
+          if (!convertAsk) return;
+          performConvert(convertAsk.quote, payment);
         }}
       />
     </div>

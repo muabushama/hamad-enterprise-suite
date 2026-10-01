@@ -98,6 +98,11 @@ export const EMPTY_ARRAY_KEYS = [
   "erp_payroll_custom_items_v1",
   "erp_payroll_debts_v1",
   "erp_payroll_advance_requests_v1",
+  "erp_google_payroll_v1",
+  "erp_google_payroll_settings_v1",
+  "erp_google_payroll_audit_v1",
+  "erp_google_payroll_snapshots_v1",
+  "erp_google_payroll_live_v1",
   "erp_hr_tasks_v1",
   "erp_departments_v1",
   "erp_hr_shifts_v1",
@@ -321,6 +326,113 @@ export function wipeAllSystemData() {
   localStorage.setItem("erp_demo_data_cleared", "true");
   localStorage.setItem(SYSTEM_DATA_WIPED_KEY, "true");
   localStorage.setItem(CLIENT_READY_KEY, "1");
+}
+
+/** إعدادات HR تفضل بعد تصفير التشغيل: معادلات الشيت، ربط Google، أنواع الإجازات، حسابات HR */
+const HR_PRESERVED_KEYS = new Set([
+  PAYROLL_SETTINGS_KEY,
+  "erp_payroll_sheet_layout_v1",
+  "erp_payroll_column_labels_v1",
+  "erp_google_payroll_settings_v1",
+  "erp_hr_kpi_settings_v1",
+  "erp_hr_kpi_settings_v2",
+  "erp_hr_leave_types_v1",
+  "erp_hr_time_allowance_v1",
+  "erp_hr_staff_accounts_v1",
+  "erp_departments_v1",
+]);
+
+const HR_WIPE_KNOWN_KEYS = [
+  "erp_employees_v1",
+  "erp_portal_logins_v1",
+  "erp_attendance_v2",
+  "erp_leaves_v1",
+  "erp_payroll_v1",
+  "erp_payroll_commission_v1",
+  "erp_payroll_commission_v2",
+  "erp_payroll_annual_incentives_v1",
+  "erp_payroll_annual_incentives_v2",
+  "erp_payroll_annual_pool_v1",
+  "erp_payroll_runs_v1",
+  "erp_payroll_sheet_removed_v1",
+  "erp_payroll_custom_items_v1",
+  "erp_payroll_debts_v1",
+  "erp_payroll_advance_requests_v1",
+  "erp_payroll_live_employees_v1",
+  "erp_google_payroll_v1",
+  "erp_google_payroll_audit_v1",
+  "erp_google_payroll_snapshots_v1",
+  "erp_google_payroll_live_v1",
+  "erp_hr_tasks_v1",
+  "erp_hr_shifts_v1",
+  "erp_hr_work_locations_v1",
+  "erp_employee_chat_v1",
+  "erp_performance_adjustments_v1",
+  "erp_hr_kpi_reviews_v1",
+  "erp_hr_policy_v1",
+  "erp_contract_renewal_alerts_sent",
+  "erp_payroll_demo_bundle_v1",
+];
+
+function isHrOperationalKey(key: string): boolean {
+  if (!key.startsWith("erp_") || HR_PRESERVED_KEYS.has(key) || PRESERVED_WIPE_KEYS.has(key)) return false;
+  return (
+    key.startsWith("erp_employees") ||
+    key.startsWith("erp_portal_logins") ||
+    key.startsWith("erp_attendance") ||
+    key === "erp_leaves_v1" ||
+    key.startsWith("erp_payroll") ||
+    key.startsWith("erp_google_payroll") ||
+    key.startsWith("erp_hr_tasks") ||
+    key.startsWith("erp_hr_shifts") ||
+    key.startsWith("erp_hr_work_locations") ||
+    key.startsWith("erp_employee_chat") ||
+    key.startsWith("erp_performance") ||
+    key.startsWith("erp_hr_kpi_reviews") ||
+    key.startsWith("erp_hr_policy") ||
+    key.startsWith("erp_contract_renewal")
+  );
+}
+
+function emptyValueForKey(key: string, previous?: string | null): string {
+  if (previous?.trim().startsWith("{")) return "{}";
+  if (
+    key.includes("_runs_") ||
+    key.endsWith("_live_v1") ||
+    key.endsWith("_removed_v1") ||
+    key.endsWith("_pool_v1") ||
+    key === "erp_google_payroll_v1" ||
+    key === "erp_payroll_live_employees_v1"
+  ) {
+    return "{}";
+  }
+  return "[]";
+}
+
+export function listHrWipeKeys(): string[] {
+  const keys = new Set(HR_WIPE_KNOWN_KEYS);
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key && isHrOperationalKey(key)) keys.add(key);
+  }
+  return [...keys].filter((key) => !HR_PRESERVED_KEYS.has(key));
+}
+
+/**
+ * يصفّر موظفين/حضور/إجازات/مرتبات 1 و2 للتجربة من صفر.
+ * يفضل معادلات الشيت وربط Google وحسابات HR وأقسام الشركة.
+ */
+export function wipeHrOperationalData(): string[] {
+  const wiped = listHrWipeKeys();
+  for (const key of wiped) {
+    localStorage.setItem(key, emptyValueForKey(key, localStorage.getItem(key)));
+  }
+  localStorage.removeItem("erp_payroll_demo_bundle_v1");
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("erp-payroll-changed"));
+    window.dispatchEvent(new Event("erp-google-payroll-changed"));
+  }
+  return wiped;
 }
 
 /** أول تشغيل بعد التسليم: يفضي بيانات التشغيل مرة واحدة ويترك الشجرة والـ AI ومعادلات المرتبات */

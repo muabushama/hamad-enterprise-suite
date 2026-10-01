@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { installGooglePayrollLiveSync } from "@/lib/googlePayrollSync";
 
 /**
  * مزامنة حية بدون إعادة تركيب الشاشة.
@@ -7,6 +8,8 @@ import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
  */
 export function CloudSyncBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
+    installGooglePayrollLiveSync();
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const onStorage = (event: StorageEvent) => {
       if (!event.key || !event.key.startsWith("erp_")) return;
       if (
@@ -16,10 +19,17 @@ export function CloudSyncBridge({ children }: { children: ReactNode }) {
       ) {
         return;
       }
-      window.dispatchEvent(new Event(ERP_CLOUD_SYNC_EVENT));
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        window.dispatchEvent(new Event(ERP_CLOUD_SYNC_EVENT));
+      }, 200);
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   return <>{children}</>;

@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { BookOpen, Edit, Eye, Plus, Trash2 } from "lucide-react";
+import { BookOpen, Edit, Eye, Plus, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -23,6 +23,13 @@ import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
 import { activeSupplierGroupNames } from "@/lib/supplierGroupsStorage";
 import { loadBrands } from "@/lib/productMetaStorage";
 import { Checkbox } from "@/components/ui/checkbox";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, type OverpaymentChoice } from "@/lib/overpaymentDecision";
+import {
+  applyStandaloneCustomerPayment,
+  applyStandaloneSupplierPayment,
+  outstandingTotalForParty,
+} from "@/lib/partyPayments";
 
 type CustomFieldRow = { id: string; label: string; value: string };
 
@@ -81,6 +88,11 @@ export default function CustomerSuppliersPage() {
   const [customFields, setCustomFields] = useState<CustomFieldRow[]>([]);
   const [brandIds, setBrandIds] = useState<string[]>([]);
   const [deleteItem, setDeleteItem] = useState<CustomerSupplier | null>(null);
+  const [moneyParty, setMoneyParty] = useState<CustomerSupplier | null>(null);
+  const [moneyKind, setMoneyKind] = useState<"customer" | "supplier">("customer");
+  const [moneyAmount, setMoneyAmount] = useState("");
+  const [moneyChannel, setMoneyChannel] = useState<"cash" | "bank">("cash");
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number } | null>(null);
   const brands = useMemo(() => loadBrands(), []);
 
   useEffect(() => {
@@ -167,6 +179,71 @@ export default function CustomerSuppliersPage() {
     setOpen(false);
   };
 
+  const refreshPartyRows = () => setRows(loadCustomerSuppliers());
+
+  const openMoney = (row: CustomerSupplier, kind: "customer" | "supplier") => {
+    setMoneyParty(row);
+    setMoneyKind(kind);
+    setMoneyAmount("");
+    setMoneyChannel("cash");
+    setOverpayAsk(null);
+  };
+
+  const finishMoney = (choice: OverpaymentChoice) => {
+    if (!moneyParty) return;
+    const paid = Number(moneyAmount);
+    try {
+      if (moneyKind === "customer") {
+        const result = applyStandaloneCustomerPayment({
+          customer: { id: moneyParty.id, name: moneyParty.name },
+          amount: paid,
+          payTo: moneyChannel,
+          overpayment: choice,
+        });
+        toast.success(
+          result.walletCredit > 0
+            ? `تم التحصيل — ${result.walletCredit.toLocaleString("ar-EG")} ج.م رصيد للعميل (له)`
+            : "تم التحصيل"
+        );
+      } else {
+        const result = applyStandaloneSupplierPayment({
+          supplier: { id: moneyParty.id, name: moneyParty.name },
+          amount: paid,
+          payFrom: moneyChannel,
+          overpayment: choice,
+        });
+        toast.success(
+          result.walletCredit > 0
+            ? `تم السداد — ${result.walletCredit.toLocaleString("ar-EG")} ج.م رصيد مقدّم عند المورد`
+            : "تم السداد"
+        );
+      }
+      refreshPartyRows();
+      setOverpayAsk(null);
+      setMoneyParty(null);
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const submitMoney = () => {
+    if (!moneyParty) return;
+    const paid = Number(moneyAmount);
+    if (!Number.isFinite(paid) || paid <= 0) {
+      toast.error("أدخل مبلغاً صحيحاً");
+      return;
+    }
+    const due =
+      moneyKind === "customer"
+        ? outstandingTotalForParty("sales", moneyParty.id, moneyParty.name)
+        : outstandingTotalForParty("purchase", moneyParty.id, moneyParty.name);
+    if (needsOverpaymentDecision(paid, due)) {
+      setOverpayAsk({ paid, due });
+      return;
+    }
+    finishMoney("wallet");
+  };
+
   const columns = [
     { key: "id", label: "الكود" },
     { key: "name", label: "الاسم" },
@@ -191,6 +268,30 @@ export default function CustomerSuppliersPage() {
             }}
           >
             <BookOpen className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8"
+            title="تحصيل من العميل"
+            onClick={(e) => {
+              e.stopPropagation();
+              openMoney(row, "customer");
+            }}
+          >
+            <Wallet className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-8 w-8"
+            title="سداد للمورد"
+            onClick={(e) => {
+              e.stopPropagation();
+              openMoney(row, "supplier");
+            }}
+          >
+            <Wallet className="h-4 w-4" />
           </Button>
           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}>
             <Eye className="h-4 w-4" />
@@ -263,9 +364,9 @@ export default function CustomerSuppliersPage() {
             <div><Label>حد ائتماني</Label><Input value={form.creditLimit} onChange={(e) => set("creditLimit", e.target.value)} /></div>
             <div>
               <Label>رصيد افتتاحي كعميل (له)</Label>
-              <Input type="number" value={form.openingBalanceCustomer} onChange={(e) => set("openingBalanceCustomer", e.target.value)} />
+              <Input type="number" min={0} value={form.openingBalanceCustomer} onChange={(e) => set("openingBalanceCustomer", e.target.value)} />
             </div>
-            <div><Label>رصيد افتتاحي كمورد</Label><Input type="number" value={form.openingBalanceSupplier} onChange={(e) => set("openingBalanceSupplier", e.target.value)} /></div>
+            <div><Label>رصيد افتتاحي كمورد (له)</Label><Input type="number" min={0} value={form.openingBalanceSupplier} onChange={(e) => set("openingBalanceSupplier", e.target.value)} /></div>
             <div className="sm:col-span-3"><Label>العنوان</Label><Input value={form.address1} onChange={(e) => set("address1", e.target.value)} /></div>
             <div className="sm:col-span-3">
               <MapLocationPicker value={form.mapsUrl} onChange={(url) => set("mapsUrl", url)} />
@@ -340,6 +441,54 @@ export default function CustomerSuppliersPage() {
             setDeleteItem(null);
           }
         }}
+      />
+
+      <Dialog open={!!moneyParty} onOpenChange={(v) => { if (!v) { setMoneyParty(null); setOverpayAsk(null); } }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {moneyKind === "customer" ? "تحصيل من عميل مورد" : "سداد لمورد في كيان مشترك"}
+            </DialogTitle>
+          </DialogHeader>
+          {moneyParty && (
+            <div className="space-y-3 py-2">
+              <p className="text-sm text-muted-foreground">{moneyParty.name}</p>
+              <div>
+                <Label>المبلغ (ج.م)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={moneyAmount}
+                  onChange={(e) => setMoneyAmount(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label>{moneyKind === "customer" ? "التحصيل في" : "السداد من"}</Label>
+                <Select value={moneyChannel} onValueChange={(v) => setMoneyChannel(v as "cash" | "bank")}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">الصندوق</SelectItem>
+                    <SelectItem value="bank">البنك</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setMoneyParty(null)}>إلغاء</Button>
+            <Button type="button" onClick={submitMoney}>تأكيد</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <OverpaymentDialog
+        open={!!overpayAsk}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid || 0}
+        due={overpayAsk?.due || 0}
+        partyName={moneyParty?.name}
+        partyKind={moneyKind}
+        onChoose={finishMoney}
       />
     </div>
   );

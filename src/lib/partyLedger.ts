@@ -1,4 +1,10 @@
-import { getJournalEntries, referenceTypeLabels, type JournalEntry, type PartyType } from "@/lib/journalEntries";
+import {
+  getJournalEntries,
+  isSeedJournalId,
+  referenceTypeLabels,
+  type JournalEntry,
+  type PartyType,
+} from "@/lib/journalEntries";
 import { loadAccountingGovernance } from "@/lib/accountingGovernance";
 
 export type LedgerRow = {
@@ -36,7 +42,13 @@ export function buildPartyLedger(
   const code = partyAccountCode(partyType);
   const debitNature = partyType === "customer";
   const entries = getJournalEntries()
-    .filter((e) => e.status === "posted" && e.partyType === partyType && e.partyId === partyId)
+    .filter(
+      (e) =>
+        e.status === "posted" &&
+        e.partyType === partyType &&
+        e.partyId === partyId &&
+        !isSeedJournalId(e.id),
+    )
     .sort(sortByDate);
 
   let balance = opening;

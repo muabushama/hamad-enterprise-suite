@@ -3,9 +3,16 @@ import { Button } from "@/components/ui/button";
 import { Printer, Download } from "lucide-react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { fmtMoney, n, parsePeriodKey } from "@/lib/islamPayrollEngine";
-import { currentPeriodKey, islamFromPayrollRow, type PayrollStoredRow } from "@/lib/payrollStorage";
+import { currentPeriodKey, ERP_PAYROLL_CHANGED_EVENT, islamFromPayrollRow, subscribePayrollLive, type PayrollStoredRow } from "@/lib/payrollStorage";
 import type { CommissionStoredRow } from "@/lib/payrollIslamStorage";
 import { payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
+import { salaryColumnLabel } from "@/lib/payrollColumnLabels";
+import {
+  isPayrollTextKey,
+  payrollCellDisplayValue,
+  visiblePayrollSheetColumns,
+  type PayrollSheetColumn,
+} from "@/lib/payrollSheetLayout";
 
 export function printPayrollHtml(title: string, inner: string) {
   const pw = window.open("", "_blank");
@@ -37,6 +44,30 @@ function Line({ label, value, bold }: { label: string; value: string | number; b
   );
 }
 
+type SheetPayslipLine = { key: string; label: string; value: string | number; bold?: boolean };
+
+function sheetFieldValue(row: PayrollStoredRow, col: PayrollSheetColumn, columns: PayrollSheetColumn[]): string | number {
+  const raw = payrollCellDisplayValue(row, col, columns);
+  if (isPayrollTextKey(col.key)) return raw || "";
+  return n(raw);
+}
+
+function payslipLinesFromSheet(row: PayrollStoredRow): SheetPayslipLine[] {
+  const columns = visiblePayrollSheetColumns();
+  const seen = new Set<string>();
+  const lines: SheetPayslipLine[] = [];
+  for (const col of columns) {
+    if (seen.has(col.key)) continue;
+    if (col.key === "allowance2" || col.key === "allowance3" || col.key === "allowance4") continue;
+    seen.add(col.key);
+    const label = col.key === "allowance1" ? "بدلات" : col.label || salaryColumnLabel(col.key);
+    const value = sheetFieldValue(row, col, columns);
+    const bold = col.key === "net" || col.key === "totalSalaryAllowances" || col.key === "totalDeductedPlusExtra";
+    lines.push({ key: col.key, label, value, bold });
+  }
+  return lines;
+}
+
 export function SalaryPayslips({
   row,
   monthLabel,
@@ -46,58 +77,32 @@ export function SalaryPayslips({
   monthLabel: string;
   year: number;
 }) {
-  const c = islamFromPayrollRow(row);
-  const leftTotal = c.workerSalary + c.totalExtra + c.namedExtra;
-  const leftDeducted = c.withdrawals + c.debtRepayment + c.penaltyAbsenceValue + c.otherPenalty1 + c.otherPenalty2;
-  const leftNet = leftTotal - leftDeducted;
-
-  const rightEarn = c.grossDue + c.extraDailyBonus + c.monthlyReward + c.completionReward;
-  const absenceValue = c.dailyWage * c.absenceDelayDays;
-  const rightDeducted = absenceValue + c.otherPenalty1 + c.otherPenalty2 + c.insuranceAmount;
-  const rightNet = rightEarn - rightDeducted;
-  const rightAfterWd = rightNet - c.withdrawals - c.debtRepayment;
+  const lines = payslipLinesFromSheet(row);
+  const mid = Math.ceil(lines.length / 2);
+  const left = lines.slice(0, mid);
+  const right = lines.slice(mid);
+  const code = String(row.code || row.id);
+  const name = String(row.name || "");
 
   const print = () => {
+    const table = (items: SheetPayslipLine[]) =>
+      items
+        .map((item) => {
+          const shown = typeof item.value === "number" ? fmtMoney(item.value) : item.value;
+          return `<tr><td>${item.label}</td><td>${shown}</td></tr>`;
+        })
+        .join("");
     printPayrollHtml(
-      `بون الموظف — ${c.name}`,
-      `<div class="title">بون الظاهر الموظف — ${c.name} — ${monthLabel} ${year}</div>
+      `بون الموظف — ${name}`,
+      `<div class="title">بون الظاهر الموظف — ${name} — ${monthLabel} ${year}</div>
       <div class="grid2">
         <table>
-          <tr><th colspan="2">البيان التفصيلي</th></tr>
-          <tr><td>الكود</td><td>${c.code || row.id}</td></tr>
-          <tr><td>الاسم</td><td>${c.name}</td></tr>
-          <tr><td>الراتب الأساسي</td><td>${fmtMoney(c.workerSalary)}</td></tr>
-          <tr><td>بدلات 1</td><td>${fmtMoney(c.allowances)}</td></tr>
-          <tr><td>بدلات 2</td><td>${fmtMoney(c.workIncentive)}</td></tr>
-          <tr><td>بدلات 3</td><td>${fmtMoney(c.monthlyReward)}</td></tr>
-          <tr><td>بدلات 4</td><td>${fmtMoney(c.completionReward)}</td></tr>
-          <tr><td>بدلات 5</td><td>${fmtMoney(c.extraDailyBonus)}</td></tr>
-          <tr><td>إضافي آخر</td><td>${fmtMoney(c.namedExtra)}</td></tr>
-          <tr><td>الإجمالي</td><td>${fmtMoney(leftTotal)}</td></tr>
-          <tr><td>مسحوبات</td><td>${fmtMoney(c.withdrawals)}</td></tr>
-          <tr><td>مديونية</td><td>${fmtMoney(c.debtRepayment)}</td></tr>
-          <tr><td>عدد أيام الغياب</td><td>${c.absenceDelayDays}</td></tr>
-          <tr><td>عدد أيام الجزاءات</td><td>${c.penaltyDays}</td></tr>
-          <tr><td>قيمة أيام الجزاء والغياب</td><td>${fmtMoney(c.penaltyAbsenceValue)}</td></tr>
-          <tr><td>قيمة جزاء 1</td><td>${fmtMoney(c.otherPenalty1)}</td></tr>
-          <tr><td>قيمة جزاء 2</td><td>${fmtMoney(c.otherPenalty2)}</td></tr>
-          <tr><td>إجمالي المستقطع</td><td>${fmtMoney(leftDeducted)}</td></tr>
-          <tr><td>صافي الراتب</td><td>${fmtMoney(leftNet)}</td></tr>
+          <tr><th colspan="2">من شيت المرتبات</th></tr>
+          ${table(left)}
         </table>
         <table>
-          <tr><th colspan="2">الإجماليات</th></tr>
-          <tr><td>إجمالي الراتب</td><td>${fmtMoney(c.grossDue)}</td></tr>
-          <tr><td>ساعات العمل الإضافية</td><td>${fmtMoney(c.extraDailyBonus)}</td></tr>
-          <tr><td>مكافآت إضافية</td><td>${fmtMoney(c.monthlyReward + c.completionReward)}</td></tr>
-          <tr><td>الإجمالي</td><td>${fmtMoney(rightEarn)}</td></tr>
-          <tr><td>غياب وإجازات</td><td>${fmtMoney(absenceValue)}</td></tr>
-          <tr><td>جزاء آخر</td><td>${fmtMoney(c.otherPenalty1 + c.otherPenalty2)}</td></tr>
-          <tr><td>التأمينات</td><td>${fmtMoney(c.insuranceAmount)}</td></tr>
-          <tr><td>إجمالي المستقطع</td><td>${fmtMoney(rightDeducted)}</td></tr>
-          <tr><td>صافي الراتب</td><td>${fmtMoney(rightNet)}</td></tr>
-          <tr><td>مسحوبات</td><td>${fmtMoney(c.withdrawals)}</td></tr>
-          <tr><td>مديونية</td><td>${fmtMoney(c.debtRepayment)}</td></tr>
-          <tr><td>الصافي بعد المسحوبات</td><td>${fmtMoney(rightAfterWd)}</td></tr>
+          <tr><th colspan="2">من شيت المرتبات</th></tr>
+          ${table(right)}
         </table>
       </div>`,
     );
@@ -106,59 +111,26 @@ export function SalaryPayslips({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold">بون الظاهر الموظف — {row.name}</h3>
+        <h3 className="text-sm font-bold">بون الظاهر الموظف — {name}</h3>
         <Button size="sm" variant="outline" onClick={print}>
           <Printer className="ml-1 h-4 w-4" />
           طباعة البون
         </Button>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border bg-card p-4">
-          <p className="mb-2 text-xs font-semibold text-muted-foreground">الكود {c.code || row.id} — {c.name}</p>
-          <Line label="الراتب الأساسي" value={c.workerSalary} />
-          <Line label="بدلات 1" value={c.allowances} />
-          <Line label="بدلات 2" value={c.workIncentive} />
-          <Line label="بدلات 3" value={c.monthlyReward} />
-          <Line label="بدلات 4" value={c.completionReward} />
-          <Line label="بدلات 5" value={c.extraDailyBonus} />
-          <Line label="إضافي آخر" value={c.namedExtra} />
-          <Line label="الإجمالي" value={leftTotal} bold />
-          <Line label="مسحوبات" value={c.withdrawals} />
-          <Line label="مديونية" value={c.debtRepayment} />
-          <Line label="عدد أيام الغياب" value={String(c.absenceDelayDays)} />
-          <Line label="عدد أيام الجزاءات" value={String(c.penaltyDays)} />
-          <Line label="قيمة أيام الجزاء والغياب" value={c.penaltyAbsenceValue} />
-          <Line label="قيمة جزاء 1" value={c.otherPenalty1} />
-          <Line label="قيمة جزاء 2" value={c.otherPenalty2} />
-          <Line label="إجمالي المستقطع" value={leftDeducted} bold />
-          <Line label="صافي الراتب" value={leftNet} bold />
-          <p className="mt-2 text-left text-xs text-muted-foreground">
-            {monthLabel} {year}
-          </p>
-        </div>
-        <div className="rounded-xl border bg-card p-4">
-          <p className="mb-2 text-xs font-semibold text-muted-foreground">الكود {c.code || row.id} — {c.name}</p>
-          <Line label="إجمالي الراتب" value={c.grossDue} />
-          <Line label="ساعات العمل الإضافية" value={c.extraDailyBonus} />
-          <Line label="مكافآت إضافية" value={c.monthlyReward + c.completionReward} />
-          <Line label="الإجمالي" value={rightEarn} bold />
-          <Line label="غياب وإجازات" value={absenceValue} />
-          <Line label="جزاء آخر" value={c.otherPenalty1 + c.otherPenalty2} />
-          <Line label="التأمينات" value={c.insuranceAmount} />
-          <Line label="إجمالي المستقطع" value={rightDeducted} bold />
-          <Line label="صافي الراتب" value={rightNet} bold />
-          <Line label="مسحوبات" value={c.withdrawals} />
-          <Line label="مديونية" value={c.debtRepayment} />
-          <Line label="الصافي بعد المسحوبات" value={rightAfterWd} bold />
-          <div className="mt-3 border-t pt-2">
-            <p className="mb-1 text-[10px] font-bold text-amber-700">استقطاعات لم تحسب على الراتب (يظهر للعامل)</p>
-            <Line label="ضريبة الفترة" value={c.monthlyTax} />
-            <Line label="مساهمة صندوق أسر الشهداء" value={c.martyrsWage} />
+        {[left, right].map((group, index) => (
+          <div key={index} className="rounded-xl border bg-card p-4">
+            <p className="mb-2 text-xs font-semibold text-muted-foreground">
+              الكود {code} — {name}
+            </p>
+            {group.map((item) => (
+              <Line key={item.key} label={item.label} value={item.value} bold={item.bold} />
+            ))}
+            <p className="mt-2 text-left text-xs text-muted-foreground">
+              {monthLabel} {year}
+            </p>
           </div>
-          <p className="mt-2 text-left text-xs text-muted-foreground">
-            {monthLabel} {year}
-          </p>
-        </div>
+        ))}
       </div>
     </div>
   );
@@ -183,7 +155,17 @@ export function EmployeeSalaryPayslips({
     const refresh = () => setRow(payslipRowForEmployee(employeeId, key));
     refresh();
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const unsubLive = subscribePayrollLive(refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      unsubLive();
+    };
   }, [employeeId, key]);
 
   if (!employeeId || !row) {

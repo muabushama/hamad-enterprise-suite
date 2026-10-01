@@ -31,16 +31,22 @@ import {
   loadCustomers,
   saveCustomers,
   nextCustomerId,
+  adjustCustomerWallet,
   type Customer,
 } from "@/lib/customersStorage";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
-import { getJournalEntries, createSalesInvoiceJournal, upsertCustomerReceiptJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
-import { applySalesInvoiceStock } from "@/lib/invoiceStockOps";
+import { getJournalEntries, createSalesInvoiceJournal, upsertCustomerReceiptJournal, createCustomerAdvanceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
+import { applySalesInvoiceStock, assertSalesStockAvailable } from "@/lib/invoiceStockOps";
+import { STOCK_UPDATED_EVENT } from "@/lib/stockMovementsStorage";
+import { CATALOG_UPDATED_EVENT } from "@/lib/productCatalogStorage";
 import {
   newHoldSessionId,
   upsertLineHold,
   releaseLineHold,
   releaseSessionHolds,
+  getSellableQty,
 } from "@/lib/salesHoldStorage";
 import { formatMoney, lineId, linesToStored } from "@/lib/invoiceFormUtils";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
@@ -155,6 +161,8 @@ export default function PosTerminalPage() {
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "" });
   const [reviewInvoice, setReviewInvoice] = useState<SalesInvoiceRow | null>(null);
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number; andPrint: boolean } | null>(null);
+  const [stockTick, setStockTick] = useState(0);
 
   const suggestions = useInvoiceSuggestions(search, saleType, undefined, {
     browseAll: true,
@@ -166,10 +174,33 @@ export default function PosTerminalPage() {
     [lines, discountAmount]
   );
 
+  /** المتاح للبيع لكل صنف = المخزون الفعلي ناقص حجوزات الجلسات التانية (بدون سلتنا) */
+  const sellableBySku = useMemo(() => {
+    const map = new Map<string, number>();
+    const skus = new Set<string>();
+    for (const s of suggestions) if (s.line.sku) skus.add(s.line.sku);
+    for (const l of lines) if (l.sku) skus.add(l.sku);
+    for (const sku of skus) map.set(sku, getSellableQty(sku, { excludeSessionId: holdSessionId }));
+    return map;
+  }, [suggestions, lines, holdSessionId, invoices, stockTick]);
+
+  /** الكمية المحجوزة في سلتنا الحالية — الزوج يستهلك قطعتين */
+  const cartQtyBySku = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of lines) {
+      if (!l.sku) continue;
+      map.set(l.sku, (map.get(l.sku) || 0) + (l.side === "pair" ? l.qty * 2 : l.qty));
+    }
+    return map;
+  }, [lines]);
+
+  const sellableFor = (sku?: string) => (sku ? sellableBySku.get(sku) ?? 0 : 0);
+  const remainingFor = (sku?: string) =>
+    sku ? Math.max(0, sellableFor(sku) - (cartQtyBySku.get(sku) || 0)) : 0;
+
   const paidDefault = totals.total;
   const tenderedNum = tendered === "" ? paidDefault : Math.max(0, Number(tendered) || 0);
-  const changeAmount =
-    paymentMethod === "cash" ? Math.max(0, Math.round(tenderedNum - totals.total)) : 0;
+  const changeAmount = Math.max(0, Math.round(tenderedNum - totals.total));
   const paidTowardInvoice = Math.min(tenderedNum, totals.total);
   const creditAmount = Math.max(0, totals.total - paidTowardInvoice);
 
@@ -182,8 +213,15 @@ export default function PosTerminalPage() {
   );
   useEffect(() => {
     const refresh = () => setInvoices(loadPosInvoiceRows());
+    const bumpStock = () => setStockTick((t) => t + 1);
     window.addEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
-    return () => window.removeEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+    window.addEventListener(STOCK_UPDATED_EVENT, bumpStock);
+    window.addEventListener(CATALOG_UPDATED_EVENT, bumpStock);
+    return () => {
+      window.removeEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+      window.removeEventListener(STOCK_UPDATED_EVENT, bumpStock);
+      window.removeEventListener(CATALOG_UPDATED_EVENT, bumpStock);
+    };
   }, []);
 
   useEffect(() => {
@@ -202,6 +240,16 @@ export default function PosTerminalPage() {
   };
 
   const addSuggestion = (s: InvoiceSuggestion) => {
+    if (!s.line.sku) {
+      toast.error(`«${s.line.name}» غير مربوط بصنف في المخزون`);
+      return;
+    }
+    const remaining = remainingFor(s.line.sku);
+    const need = s.line.side === "pair" ? 2 : 1;
+    if (remaining < need) {
+      toast.error(`لا يوجد مخزون متاح لـ «${s.line.name}»`);
+      return;
+    }
     const incoming = {
       ...s.line,
       id: lineId(),
@@ -267,6 +315,18 @@ export default function PosTerminalPage() {
     setLines((prev) =>
       prev.map((l) => {
         if (l.id !== id) return l;
+        if (l.sku) {
+          const others = prev.reduce((sum, row) => {
+            if (row.sku !== l.sku || row.id === l.id) return sum;
+            return sum + (row.side === "pair" ? row.qty * 2 : row.qty);
+          }, 0);
+          const perUnit = l.side === "pair" ? 2 : 1;
+          const limit = Math.max(0, Math.floor((sellableFor(l.sku) - others) / perUnit));
+          if (nextQty > limit) {
+            toast.error(`الكمية المتاحة من «${l.name}» ${limit.toLocaleString("ar-EG")} فقط`);
+            return l;
+          }
+        }
         const next = { ...l, qty: nextQty };
         try {
           reserve(next);
@@ -325,7 +385,7 @@ export default function PosTerminalPage() {
     toast.success("تمت إضافة عميل نقطة البيع واختياره");
   };
 
-  const completeSale = (andPrint = false) => {
+  const completeSale = (andPrint = false, overpayChoice?: OverpaymentChoice) => {
     if (!lines.length) {
       toast.error("أضف أصنافاً إلى السلة");
       return;
@@ -341,6 +401,28 @@ export default function PosTerminalPage() {
       return;
     }
     const invoiceItems = linesToStored(lines);
+    const stockLines = invoiceItems.map((it) => ({
+      sku: it.sku,
+      name: it.name,
+      qty: it.qty,
+      side: it.side,
+      sideKind: it.sideKind,
+    }));
+    // الفحص قبل أي قيد — قبل كده كان القيد بيتعمل ثم يتلغى لما الصرف يفشل
+    try {
+      assertSalesStockAvailable(stockLines, { holdSessionId });
+    } catch (stockErr) {
+      toast.error((stockErr as Error).message);
+      return;
+    }
+    // أي زيادة عن الإجمالي — كاش أو بطاقة — لازم اختيار: محفظة أو مبلغ الفاتورة فقط
+    const surplus = Math.max(0, Math.round(tenderedNum - totals.total));
+    if (surplus > 0.009 && !overpayChoice) {
+      setOverpayAsk({ paid: tenderedNum, due: totals.total, andPrint });
+      return;
+    }
+    const overpayCredit = overpayChoice === "wallet" ? surplus : 0;
+    const changeGiven = overpayChoice === "wallet" ? 0 : surplus;
     const amountStr = formatMoney(totals.total);
     const status =
       paidTowardInvoice <= 0 ? "unpaid" : paidTowardInvoice + 0.001 >= totals.total ? "paid" : "partial";
@@ -362,13 +444,13 @@ export default function PosTerminalPage() {
       statement: note || `فاتورة نقطة بيع ${newId}`,
       invoiceItems,
       paidAmount: paidTowardInvoice,
-      overpayAmount: 0,
+      overpayAmount: overpayCredit,
       creditAmount,
       discountPct: totals.discountPct,
       channel: "pos",
       paymentMethod,
       tenderedAmount: tenderedNum,
-      changeAmount,
+      changeAmount: changeGiven,
       branch,
       warehouse,
     };
@@ -388,21 +470,35 @@ export default function PosTerminalPage() {
         reference: `PAY-${newInv.id}`,
         statement: `تحصيل نقطة بيع ${newInv.id} — ${POS_PAYMENT_LABELS[paymentMethod]}`,
       });
+      if (overpayCredit > 0) {
+        createCustomerAdvanceJournal({
+          customer: { id: customer.id, name: customer.name },
+          amount: overpayCredit,
+          payTo: paymentMethod === "cash" ? "cash" : "bank",
+          statement: `فائض نقطة بيع ${newInv.id}`,
+        });
+        adjustCustomerWallet(customer.id, overpayCredit);
+        setCustomers(listSalesParties());
+      }
       try {
         applySalesInvoiceStock({
           invoiceId: newInv.id,
-          items: invoiceItems.map((it) => ({
-            sku: it.sku,
-            name: it.name,
-            qty: it.qty,
-            side: it.side,
-            sideKind: it.sideKind,
-          })),
+          items: stockLines,
           note: customer.name,
           date: newInv.date,
         });
       } catch (stockErr) {
         voidInvoiceWithRelatedPayments(newInv.id, "sales");
+        if (overpayCredit > 0) {
+          createCustomerAdvanceJournal({
+            customer: { id: customer.id, name: customer.name },
+            amount: overpayCredit,
+            payTo: paymentMethod === "cash" ? "cash" : "bank",
+            reverse: true,
+            statement: `تسوية فائض ${newInv.id} بعد فشل الصرف`,
+          });
+          adjustCustomerWallet(customer.id, -overpayCredit);
+        }
         throw stockErr;
       }
     } catch (err) {
@@ -414,12 +510,16 @@ export default function PosTerminalPage() {
     const next = [newInv, ...invoices];
     setInvoices(next);
     upsertPosInvoiceDoc(newInv);
+    setStockTick((t) => t + 1);
+    setOverpayAsk(null);
     toast.success(
-      status === "paid"
-        ? changeAmount > 0
-          ? `تمت العملية — الباقي ${changeAmount.toLocaleString("ar-EG")} ج.م`
-          : "تمت عملية نقطة البيع — مدفوعة ومسحوبة من المخزون"
-        : "تمت عملية نقطة البيع — مسجّلة مع باقي آجل"
+      overpayCredit > 0
+        ? `تمت العملية — ${overpayCredit.toLocaleString("ar-EG")} ج.م فائض أُضيف لرصيد العميل`
+        : status === "paid"
+          ? changeGiven > 0
+            ? `تمت العملية — الباقي ${changeGiven.toLocaleString("ar-EG")} ج.م`
+            : "تمت عملية نقطة البيع — مدفوعة ومسحوبة من المخزون"
+          : "تمت عملية نقطة البيع — مسجّلة مع باقي آجل"
     );
     if (andPrint) printPosReceipt(newInv);
     setReviewInvoice(newInv);
@@ -544,27 +644,46 @@ export default function PosTerminalPage() {
               />
             </div>
             <div className="grid max-h-[62vh] grid-cols-2 gap-2 overflow-auto sm:grid-cols-3 lg:grid-cols-4">
-              {suggestions.map((s) => (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => addSuggestion(s)}
-                  className="rounded-xl border bg-background p-3 text-right hover:border-primary hover:bg-primary/5"
-                >
-                  {s.line.imageUrl ? (
-                    <img src={s.line.imageUrl} alt="" className="mb-2 h-16 w-full rounded-md object-cover" />
-                  ) : (
-                    <div className="mb-2 flex h-16 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                      <ShoppingCart className="h-5 w-5" />
+              {suggestions.map((s) => {
+                const remaining = remainingFor(s.line.sku);
+                const soldOut = Boolean(s.line.sku) && remaining <= 0;
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    disabled={soldOut}
+                    title={soldOut ? "لا يوجد مخزون متاح لهذا الصنف" : undefined}
+                    onClick={() => addSuggestion(s)}
+                    className="rounded-xl border bg-background p-3 text-right hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-background"
+                  >
+                    {s.line.imageUrl ? (
+                      <img src={s.line.imageUrl} alt="" className="mb-2 h-16 w-full rounded-md object-cover" />
+                    ) : (
+                      <div className="mb-2 flex h-16 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <ShoppingCart className="h-5 w-5" />
+                      </div>
+                    )}
+                    <div className="line-clamp-2 text-sm font-semibold">{s.title}</div>
+                    <div className="mt-1 text-xs text-muted-foreground">{s.line.sku}</div>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="text-sm font-bold text-primary">
+                        {s.line.price.toLocaleString("ar-EG")} ج.م
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
+                          soldOut
+                            ? "bg-destructive/10 text-destructive"
+                            : remaining <= 5
+                              ? "bg-warning/15 text-warning-foreground"
+                              : "bg-success/10 text-success"
+                        }`}
+                      >
+                        {soldOut ? "نفد" : `المتاح ${remaining.toLocaleString("ar-EG")}`}
+                      </span>
                     </div>
-                  )}
-                  <div className="line-clamp-2 text-sm font-semibold">{s.title}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">{s.line.sku}</div>
-                  <div className="mt-1 text-sm font-bold text-primary">
-                    {s.line.price.toLocaleString("ar-EG")} ج.م
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
               {!suggestions.length && (
                 <p className="col-span-full py-10 text-center text-sm text-muted-foreground">
                   لا توجد منتجات مطابقة — ابحث أو أضف أصنافاً ظاهرة للمبيعات
@@ -590,6 +709,12 @@ export default function PosTerminalPage() {
                       <div>
                         <div className="text-sm font-semibold">{l.name}</div>
                         <div className="text-xs text-muted-foreground">{l.sku} · {l.unit}</div>
+                        {l.sku ? (
+                          <div className="text-[11px] text-muted-foreground">
+                            المتاح {sellableFor(l.sku).toLocaleString("ar-EG")} · الباقي بعد السلة{" "}
+                            {remainingFor(l.sku).toLocaleString("ar-EG")}
+                          </div>
+                        ) : null}
                       </div>
                       <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive" onClick={() => removeLine(l.id)}>
                         <Trash2 className="h-4 w-4" />
@@ -657,9 +782,9 @@ export default function PosTerminalPage() {
                   onChange={(e) => setTendered(e.target.value)}
                 />
               </div>
-              {paymentMethod === "cash" && changeAmount > 0 && (
+              {changeAmount > 0 && (
                 <div className="rounded-lg bg-success/10 px-3 py-2 text-sm font-semibold text-success">
-                  الباقي للعميل: {changeAmount.toLocaleString("ar-EG")} ج.م
+                  فائض {changeAmount.toLocaleString("ar-EG")} ج.م — عند الإتمام يُسأل: محفظة العميل أو باقي نقدي بدون رصيد
                 </div>
               )}
               {creditAmount > 0 && (
@@ -722,6 +847,20 @@ export default function PosTerminalPage() {
         }
         open={!!reviewInvoice}
         onClose={() => setReviewInvoice(null)}
+      />
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={selectedCustomer?.name}
+        partyKind="customer"
+        onChoose={(choice) => {
+          const andPrint = overpayAsk?.andPrint ?? false;
+          setOverpayAsk(null);
+          completeSale(andPrint, choice);
+        }}
       />
     </div>
   );

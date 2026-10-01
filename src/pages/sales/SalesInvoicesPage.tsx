@@ -34,6 +34,7 @@ import {
   upsertLineHold,
   releaseLineHold,
   releaseSessionHolds,
+  getSellableQty,
 } from "@/lib/salesHoldStorage";
 import { createLastCustomerSaleFinder, findLastProductSale } from "@/lib/lastCustomerPrice";
 import { useInvoiceSuggestions, type InvoiceSuggestion } from "@/hooks/useInvoiceSuggestions";
@@ -42,10 +43,13 @@ import {
   createSalesInvoiceJournal,
   cogsFromInvoiceItems,
   upsertCustomerReceiptJournal,
+  createCustomerAdvanceJournal,
   repostSalesInvoiceJournal,
   voidInvoiceWithRelatedPayments,
   getJournalEntries,
 } from "@/lib/journalEntries";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
 import { reverseStockByRef, getAvailableQty } from "@/lib/stockMovementsStorage";
 import { applySalesInvoiceStock, assertSalesStockAvailable, replaceSalesInvoiceStock } from "@/lib/invoiceStockOps";
 import {
@@ -242,6 +246,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   const [filterBrand, setFilterBrand] = useState("");
   const [filterOrigin, setFilterOrigin] = useState("");
   const [holdSessionId, setHoldSessionId] = useState(() => newHoldSessionId());
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number } | null>(null);
   const draftSuggestions = useInvoiceSuggestions(draftPicker, form.type, draftCategoryId, {
     browseAll: true,
     brand: filterBrand,
@@ -654,7 +659,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     );
   };
 
-  const handleSave = () => {
+  const handleSave = (overpayChoice?: OverpaymentChoice) => {
     const customer = customers.find((c) => c.id === form.customerId);
     if (!customer) {
       toast.error("يرجى اختيار العميل من القائمة");
@@ -687,7 +692,13 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     const itemCount = fromLines ? lines.length : Math.max(1, Math.round(parseAmount(form.amount) / 1000) || 1);
     const invoiceItems = fromLines ? linesToStored(lines) : undefined;
     const paidRaw = Math.max(0, Number(paidAmount) || 0);
-    const overpay = Math.max(0, Math.round(paidRaw - total));
+    const rawOverpay = Math.max(0, Math.round(paidRaw - total));
+    // الفائض كان بيروح للمحفظة صامتاً — المستخدم يقرر: رصيد للعميل أم المبلغ المطابق فقط
+    if (rawOverpay > 0.009 && !overpayChoice) {
+      setOverpayAsk({ paid: paidRaw, due: total });
+      return;
+    }
+    const overpay = overpayChoice === "ignore" ? 0 : rawOverpay;
     const paidTowardInvoice = Math.min(paidRaw, total);
     const credit = Math.max(0, total - paidTowardInvoice);
     const status =
@@ -717,6 +728,14 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       });
       const walletDelta = overpay - prevOverpay;
       if (walletDelta !== 0) {
+        // الفائض بيتقيد على 3232 دفعات مقدمة — مش على حساب العملاء عشان ما يتحسبش مرتين
+        createCustomerAdvanceJournal({
+          customer: { id: customer.id, name: customer.name },
+          amount: Math.abs(walletDelta),
+          payTo: isPos && paymentMethod !== "cash" ? "bank" : "cash",
+          reverse: walletDelta < 0,
+          statement: `${walletDelta > 0 ? "فائض" : "تسوية فائض"} فاتورة ${invoiceId}`,
+        });
         const wallet = adjustCustomerWallet(customer.id, walletDelta);
         setCustomers(listSalesParties());
         if (walletDelta > 0) {
@@ -871,7 +890,15 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           });
         } catch (stockErr) {
           voidInvoiceWithRelatedPayments(newInv.id, "sales");
-          if (overpay > 0) adjustCustomerWallet(customer.id, -overpay);
+          if (overpay > 0) {
+            createCustomerAdvanceJournal({
+              customer: { id: customer.id, name: customer.name },
+              amount: overpay,
+              reverse: true,
+              statement: `تسوية فائض فاتورة ${newInv.id} بعد فشل الصرف`,
+            });
+            adjustCustomerWallet(customer.id, -overpay);
+          }
           throw stockErr;
         }
       } catch (err) {
@@ -953,7 +980,26 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     }
   };
 
+  /** أقصى كمية مسموحة للصنف في الفاتورة = المتاح ناقص المحجوز في سطور أخرى */
+  const stockLimitForDraft = (line: Pick<InvoiceLine, "id" | "sku" | "side">) => {
+    if (!line.sku) return Infinity;
+    const available = getSellableQty(line.sku, { excludeSessionId: holdSessionId });
+    const elsewhere = lines.reduce((sum, l) => {
+      if (l.sku !== line.sku || l.id === line.id) return sum;
+      return sum + (l.side === "pair" ? l.qty * 2 : l.qty);
+    }, 0);
+    const perUnit = line.side === "pair" ? 2 : 1;
+    return Math.max(0, Math.floor((available - elsewhere) / perUnit));
+  };
+
   const patchDraft = (patch: Partial<InvoiceLine>) => {
+    if (patch.qty != null && draft?.sku) {
+      const limit = stockLimitForDraft(draft);
+      if (Number(patch.qty) > limit) {
+        toast.error(`الكمية المتاحة من «${draft.name}» ${limit.toLocaleString("ar-EG")} فقط`);
+        return;
+      }
+    }
     setDraft((prev) => {
       if (prev) return { ...prev, ...patch };
       return {
@@ -1223,7 +1269,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
               <p className="text-xs text-muted-foreground">صفحة كاملة لإدخال فاتورة البيع</p>
             </div>
           </div>
-          <Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
+          <Button onClick={() => handleSave()}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
         </div>
         <InvoiceFormOverview
           invoiceId={editItem?.id || "يُنشأ عند الحفظ"}
@@ -1322,7 +1368,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           onPatchLine={patchLineWithHold}
           paidAmount={paidAmount}
           onPaidAmountChange={setPaidAmount}
-          onFinish={handleSave}
+          onFinish={() => handleSave()}
           finishLabel={editItem ? "إنهاء وحفظ التعديل" : "إنهاء الفاتورة وتسجيلها"}
           paymentMethod={paymentMethod}
           paymentMethodOptions={[
@@ -1331,6 +1377,15 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
             { value: "bank", label: "تحويل بنكي" },
           ]}
           onPaymentMethodChange={(v) => setPaymentMethod(v as PosPaymentMethod)}
+        />
+        <OverpaymentDialog
+          open={Boolean(overpayAsk)}
+          onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+          paid={overpayAsk?.paid ?? 0}
+          due={overpayAsk?.due ?? 0}
+          partyName={customers.find((c) => c.id === form.customerId)?.name}
+          partyKind="customer"
+          onChoose={(choice) => { setOverpayAsk(null); handleSave(choice); }}
         />
         <Dialog open={quickCustomerOpen} onOpenChange={setQuickCustomerOpen}>
           <DialogContent className="sm:max-w-md">
@@ -1530,6 +1585,13 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
               }
               const prevOverpay = Number(deleteItem.overpayAmount) || 0;
               if (prevOverpay > 0 && deleteItem.customerId) {
+                // قيد الدفعة المقدمة مستقل عن قيد الفاتورة فمحتاج تسوية صريحة
+                createCustomerAdvanceJournal({
+                  customer: { id: deleteItem.customerId, name: deleteItem.customer },
+                  amount: prevOverpay,
+                  reverse: true,
+                  statement: `تسوية فائض فاتورة ${deleteItem.id} بعد حذفها`,
+                });
                 adjustCustomerWallet(deleteItem.customerId, -prevOverpay);
                 setCustomers(listSalesParties());
               }

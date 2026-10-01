@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, Edit, Trash2, GitMerge, BookOpen, MapPin, ExternalLink, Plus } from "lucide-react";
+import { Eye, Edit, Trash2, GitMerge, BookOpen, MapPin, ExternalLink, Plus, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { supplierDeleteBlockers } from "@/lib/referenceGuards";
 import { printTable } from "@/lib/printUtils";
@@ -26,13 +26,18 @@ import {
   emptySupplierCustomSlots,
 } from "@/lib/suppliersStorage";
 import { partyLiveBalance } from "@/lib/partyLedger";
-import { formatCurrency } from "@/lib/accounts";
+import { getJournalEntries, JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { currencySelectOptions, fromEGP, getExchangeRate } from "@/lib/currencyRatesStorage";
+import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 import { openGoogleMaps, toGoogleMapsUrl } from "@/lib/mapsLocation";
 import { MapLocationPicker } from "@/components/MapLocationPicker";
 import { loadBrands } from "@/lib/productMetaStorage";
 import { Checkbox } from "@/components/ui/checkbox";
 import { activeSupplierGroupNames } from "@/lib/supplierGroupsStorage";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, type OverpaymentChoice } from "@/lib/overpaymentDecision";
+import { applyStandaloneSupplierPayment, outstandingTotalForParty } from "@/lib/partyPayments";
 
 type CustomFieldRow = { id: string; label: string; value: string };
 
@@ -50,7 +55,7 @@ const emptyForm = {
   name: "", country: "مصر", phone: "", currency: "USD",
   codePrefix: "",
   title: "", middleName: "", contactPerson: "", activityName: "", phone2: "", email: "",
-  commercialReg: "", taxNumber: "", openingBalance: "", dealMethod: "credit",
+  commercialReg: "", taxNumber: "", openingBalance: "0", dealMethod: "credit",
   payPeriod: "monthly", alertPeriod: "daily", creditLimit: "",
   address1: "", addressLine: "", city: "", nation: "", location1: "", location2: "",
   postalCode: "", shippingAddress: "", shippingAddress2: "",
@@ -65,14 +70,6 @@ function parseNum(s: string | undefined): number {
   return Number(String(s ?? "0").replace(/,/g, "")) || 0;
 }
 
-function formatOpeningBalance(value: string): string {
-  const n = Number(String(value || "0")
-    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
-    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
-    .replace(/[^\d.-]/g, "")) || 0;
-  return n ? n.toLocaleString("ar-EG") : "0";
-}
-
 export default function SuppliersPage() {
   const navigate = useNavigate();
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => loadSuppliers());
@@ -83,14 +80,29 @@ export default function SuppliersPage() {
   const [customFields, setCustomFields] = useState<CustomFieldRow[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<Supplier | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
+  const [paySupplier, setPaySupplier] = useState<Supplier | null>(null);
+  const [payForm, setPayForm] = useState({ amount: "", payFrom: "cash" as "cash" | "bank" });
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number } | null>(null);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [mergePrimary, setMergePrimary] = useState("");
   const [mergeSecondary, setMergeSecondary] = useState("");
+  const [ledgerTick, setLedgerTick] = useState(0);
   const brands = useMemo(() => loadBrands(), []);
 
   useEffect(() => {
     saveSuppliers(suppliers);
   }, [suppliers]);
+
+  useEffect(() => {
+    const bump = () => setLedgerTick((n) => n + 1);
+    window.addEventListener(JOURNAL_UPDATED_EVENT, bump);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, bump);
+    return () => {
+      window.removeEventListener(JOURNAL_UPDATED_EVENT, bump);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, bump);
+    };
+  }, []);
 
   const liveBalances = useMemo(() => {
     const map: Record<string, number> = {};
@@ -98,15 +110,24 @@ export default function SuppliersPage() {
       map[s.id] = partyLiveBalance("supplier", s.id, getSupplierOpeningEgp(s));
     }
     return map;
-  }, [suppliers]);
+  }, [suppliers, ledgerTick]);
+
+  /** الرصيد للعرض: رقم موجب + كلمة الاتجاه — مفيش سالب في أي شاشة */
+  const balanceViewFor = (s: Supplier) =>
+    supplierBalanceView(fromEGP(liveBalances[s.id] ?? 0, s.currency || "EGP"), "");
+
+  const formatLiveBalance = (s: Supplier) => {
+    const view = balanceViewFor(s);
+    const shown = view.amount.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return view.label === "—" ? shown : `${shown} ${view.label}`;
+  };
 
   const displayRows = useMemo(
     () =>
       suppliers.map((s) => ({
         ...s,
-        balance: fromEGP(liveBalances[s.id] ?? 0, s.currency || "EGP").toLocaleString("en-US", {
-          maximumFractionDigits: 2,
-        }),
+        balance: formatLiveBalance(s),
+        balanceTone: balanceViewFor(s).className,
       })),
     [suppliers, liveBalances]
   );
@@ -171,7 +192,13 @@ export default function SuppliersPage() {
     { key: "country", label: "البلد" },
     { key: "phone", label: "الهاتف" },
     { key: "currency", label: "العملة" },
-    { key: "balance", label: "الرصيد" },
+    {
+      key: "balance",
+      label: "الرصيد",
+      render: (v: string, row: Supplier & { balanceTone?: string }) => (
+        <span className={row.balanceTone}>{v}</span>
+      ),
+    },
     { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
     {
       key: "actions", label: "إجراءات", render: (_: unknown, row: Supplier) => (
@@ -191,6 +218,7 @@ export default function SuppliersPage() {
             </Button>
           ) : null}
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" title="كشف حساب" onClick={(e) => { e.stopPropagation(); navigate(`/purchases/suppliers/${row.id}/ledger`); }}><BookOpen className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-warning" title="سداد للمورد" onClick={(e) => { e.stopPropagation(); setPaySupplier(row); setPayForm({ amount: "", payFrom: "cash" }); setPayOpen(true); }}><Wallet className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" onClick={(e) => { e.stopPropagation(); setReviewItem(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" onClick={(e) => { e.stopPropagation(); openEdit(row); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
@@ -198,6 +226,43 @@ export default function SuppliersPage() {
       )
     },
   ];
+
+  const runPay = (choice: OverpaymentChoice) => {
+    if (!paySupplier) return;
+    const amount = Number(payForm.amount);
+    try {
+      const result = applyStandaloneSupplierPayment({
+        supplier: { id: paySupplier.id, name: paySupplier.name },
+        amount,
+        payFrom: payForm.payFrom,
+        overpayment: choice,
+      });
+      setSuppliers(loadSuppliers());
+      setLedgerTick((n) => n + 1);
+      setOverpayAsk(null);
+      setPayOpen(false);
+      setPaySupplier(null);
+      toast.success(
+        result.walletCredit > 0
+          ? `تم السداد — ${result.appliedToInvoices.toLocaleString("ar-EG")} على الفواتير و ${result.walletCredit.toLocaleString("ar-EG")} رصيد مقدّم`
+          : "تم السداد"
+      );
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const startPay = () => {
+    if (!paySupplier) return;
+    const amount = Number(payForm.amount);
+    if (!amount || amount <= 0) { toast.error("أدخل مبلغاً صحيحاً"); return; }
+    const due = outstandingTotalForParty("purchase", paySupplier.id, paySupplier.name);
+    if (needsOverpaymentDecision(amount, due)) {
+      setOverpayAsk({ paid: amount, due });
+      return;
+    }
+    runPay("wallet");
+  };
 
   const handleSave = () => {
     if (!form.name) { toast.error("يرجى إدخال اسم المورد"); return; }
@@ -209,14 +274,13 @@ export default function SuppliersPage() {
     }
     const openingNum = Math.max(0, parseNum(form.openingBalance));
     const openingBalance = String(openingNum);
-    const openingBalanceDisplay = formatOpeningBalance(openingBalance);
     const cleanCustom = customFields.filter((c) => c.label.trim() || c.value.trim());
     const payload = {
       ...form,
       codePrefix,
       brandIds: form.brandIds || [],
       openingBalance,
-      balance: openingBalanceDisplay,
+      balance: "0",
       customFields: cleanCustom,
     };
     if (editItem) {
@@ -233,10 +297,15 @@ export default function SuppliersPage() {
       );
       toast.success("تم تعديل بيانات المورد");
     } else {
+      const reservedIds = getJournalEntries()
+        .filter((e) => e.partyType === "supplier" && e.partyId)
+        .map((e) => e.partyId as string);
       setSuppliers([
         {
-          id: nextSupplierId(suppliers),
+          id: nextSupplierId(suppliers, reservedIds),
           ...payload,
+          openingBalance: openingBalance,
+          balance: "0",
           status: "active",
           nextProductSeq: 1,
         },
@@ -335,7 +404,7 @@ export default function SuppliersPage() {
                 { label: "رقم حساب المورد 2", value: reviewItem.bankAccount2 },
                 { label: "اسم البنك 2", value: reviewItem.bankName2 },
                 { label: "اسم الفرع 2", value: reviewItem.bankBranch2 },
-                { label: "الرصيد", value: `${reviewItem.balance} ${reviewItem.currency}` },
+                { label: "الرصيد", value: `${formatLiveBalance(reviewItem)} ${reviewItem.currency}` },
               ].filter((r) => r.value).map(({ label, value }) => (
                 <div key={label} className="flex justify-between items-center py-2 border-b border-border/50">
                   <span className="text-sm text-muted-foreground">{label}</span>
@@ -502,7 +571,11 @@ export default function SuppliersPage() {
                 </Select>
               </div>
               <div><Label>الحد الائتماني</Label><Input type="number" value={form.creditLimit} onChange={e => set("creditLimit", e.target.value)} /></div>
-              <div><Label>الرصيد الافتتاحي</Label><Input type="number" value={form.openingBalance} onChange={e => set("openingBalance", e.target.value)} /></div>
+              <div>
+                <Label>الرصيد الافتتاحي (له)</Label>
+                <Input type="number" min={0} value={form.openingBalance} onChange={e => set("openingBalance", e.target.value)} />
+                <p className="mt-1 text-[11px] text-muted-foreground">المبلغ الموجب رصيد مستحق للمورد وليس دين عليه</p>
+              </div>
             </div>
 
             {customFields.filter((c) => c.label.trim()).length > 0 && (
@@ -612,6 +685,41 @@ export default function SuppliersPage() {
           <DialogFooter><Button onClick={doMerge}>دمج</Button></DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={payOpen} onOpenChange={setPayOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>سداد لمورد — {paySupplier?.name}</DialogTitle></DialogHeader>
+          <div className="space-y-4 py-2">
+            <div>
+              <Label>المبلغ (ج.م)</Label>
+              <Input type="number" min={0} value={payForm.amount} onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
+            </div>
+            <div>
+              <Label>السداد من</Label>
+              <Select value={payForm.payFrom} onValueChange={(v) => setPayForm({ ...payForm, payFrom: v as "cash" | "bank" })}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">الصندوق</SelectItem>
+                  <SelectItem value="bank">البنك</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={startPay}>تسجيل السداد</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={paySupplier?.name}
+        partyKind="supplier"
+        onChoose={runPay}
+      />
 
       <DeleteConfirmDialog
         open={deleteOpen}

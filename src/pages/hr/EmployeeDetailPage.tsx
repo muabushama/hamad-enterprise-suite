@@ -11,11 +11,15 @@ import {
 } from "@/lib/departmentsStorage";
 import { DEFAULT_EMPLOYEES, employeeWorkLocationIds, loadEmployees } from "@/lib/employeesStorage";
 import { EmployeePayrollSheetCard } from "@/components/hr/EmployeePayrollSheetCard";
+import { GooglePayrollEmployeeCard } from "@/components/hr/GooglePayrollEmployeeCard";
 import { EmployeeKpiCard } from "@/components/hr/EmployeeKpiCard";
 import { EmployeeSalaryPayslips } from "@/components/hr/IslamPayslips";
 import { EmployeeAdvancesCard } from "@/components/hr/EmployeeAdvancesCard";
+import { EmployeeOvertimeHelper } from "@/components/hr/OvertimeHelper";
 import { useAuth } from "@/hooks/useAuth";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { ERP_PAYROLL_CHANGED_EVENT, subscribePayrollLive } from "@/lib/payrollStorage";
+import { payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
 import { loadWarehouses } from "@/lib/warehouses";
@@ -43,7 +47,13 @@ export default function EmployeeDetailPage() {
   useEffect(() => {
     const refresh = () => setEmpTick((n) => n + 1);
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    const unsubLive = subscribePayrollLive(refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      unsubLive();
+    };
   }, []);
 
   const deptPath = useMemo(() => {
@@ -67,6 +77,10 @@ export default function EmployeeDetailPage() {
     return loadWarehouses().find((w) => w.id === emp.assignedWarehouseId)?.name ?? emp.assignedWarehouseId;
   }, [emp]);
 
+  const sheetRow = emp ? payslipRowForEmployee(emp.id) : undefined;
+  const sheetSalary = sheetRow?.baseSalary || emp?.salary;
+  const sheetCode = sheetRow?.code || emp?.salaryCode;
+
   if (!employeeId || !emp) {
     return (
       <div className="space-y-4">
@@ -86,8 +100,8 @@ export default function EmployeeDetailPage() {
     { label: "القسم", value: deptPath },
     { label: "الوظيفة", value: emp.position || "—" },
     { label: "الهاتف", value: emp.phone || "—" },
-    { label: "كود الراتب", value: emp.salaryCode || "—" },
-    { label: "الراتب", value: `${emp.salary} ج.م` },
+    { label: "كود الراتب", value: sheetCode || "—" },
+    { label: "الراتب", value: `${sheetSalary || "—"} ج.م` },
     { label: "تاريخ التعيين", value: emp.joinDate },
     { label: "العمر عند العمل", value: emp.ageAtWork || "—" },
     { label: "أيام الإجازة السنوية", value: String(emp.annualLeaveDays ?? 15) },
@@ -211,11 +225,15 @@ export default function EmployeeDetailPage() {
 
       <EmployeeKpiCard employeeId={emp.id} />
 
+      <EmployeeOvertimeHelper employeeId={emp.id} employeeName={emp.name} canEdit={canEditPayroll} />
+
       <EmployeePayrollSheetCard
         employeeId={emp.id}
         canEdit={canEditPayroll}
         onLinkedChange={() => setEmpTick((n) => n + 1)}
       />
+
+      <GooglePayrollEmployeeCard employeeId={emp.id} />
 
       <EmployeeAdvancesCard
         employeeId={emp.id}

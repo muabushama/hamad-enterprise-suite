@@ -8,6 +8,7 @@ import { Wallet, ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { printTable } from "@/lib/printUtils";
 import { loadCustomerSuppliers, getCustomerSupplierLedger } from "@/lib/customerSuppliersStorage";
 import { formatCurrency } from "@/lib/accounts";
+import { partyBalanceView, supplierBalanceView } from "@/lib/partyBalanceDisplay";
 import { JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
 
 export default function CustomerSupplierLedgerPage() {
@@ -22,15 +23,34 @@ export default function CustomerSupplierLedgerPage() {
 
   const row = useMemo(() => loadCustomerSuppliers().find((c) => c.id === id), [id, tick]);
   const ledgers = useMemo(() => (row ? getCustomerSupplierLedger(row) : null), [row, tick]);
+  const asCustomerView = partyBalanceView(ledgers?.asCustomer.closing || 0);
+  const asSupplierView = supplierBalanceView(ledgers?.asSupplier.closing || 0);
 
-  const columns = [
+  const balanceColumn = (kind: "customer" | "supplier") => ({
+    key: "balance",
+    label: "الرصيد",
+    // الرصيد موجب دايماً — «عليه» بالأحمر و«له» بالأخضر
+    render: (v: number) => {
+      const view = kind === "supplier" ? supplierBalanceView(v, "") : partyBalanceView(v, "");
+      return (
+        <span className={view.className}>
+          {view.amount.toLocaleString("ar-EG")}
+          {view.label !== "—" ? ` ${view.label}` : ""}
+        </span>
+      );
+    },
+  });
+
+  const baseColumns = [
     { key: "date", label: "التاريخ" },
     { key: "reference", label: "المرجع" },
     { key: "statement", label: "البيان" },
     { key: "debit", label: "مدين", render: (v: number) => (v ? v.toLocaleString("ar-EG") : "—") },
     { key: "credit", label: "دائن", render: (v: number) => (v ? v.toLocaleString("ar-EG") : "—") },
-    { key: "balance", label: "الرصيد", render: (v: number) => <span className="font-semibold">{formatCurrency(v).replace(" ج.م", "")}</span> },
   ];
+  const customerColumns = [...baseColumns, balanceColumn("customer")];
+  const supplierColumns = [...baseColumns, balanceColumn("supplier")];
+  const columns = customerColumns;
 
   const customerRows = ledgers
     ? [
@@ -53,8 +73,18 @@ export default function CustomerSupplierLedgerPage() {
         onPrint={() => printTable({ title: `كشف ${row?.name || id}`, columns, data: [...customerRows, ...supplierRows] })}
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <StatCard title="رصيد كعميل" value={formatCurrency(ledgers?.asCustomer.closing || 0)} icon={ArrowUpRight} iconColor="bg-destructive/10 text-destructive" />
-        <StatCard title="رصيد كمورد" value={formatCurrency(ledgers?.asSupplier.closing || 0)} icon={ArrowDownLeft} iconColor="bg-success/10 text-success" />
+        <StatCard
+          title={`رصيد كعميل (${asCustomerView.label})`}
+          value={formatCurrency(asCustomerView.amount)}
+          icon={ArrowUpRight}
+          iconColor="bg-destructive/10 text-destructive"
+        />
+        <StatCard
+          title={`رصيد كمورد (${asSupplierView.label})`}
+          value={formatCurrency(asSupplierView.amount)}
+          icon={ArrowDownLeft}
+          iconColor="bg-success/10 text-success"
+        />
       </div>
       <Tabs defaultValue="customer" dir="rtl">
         <TabsList>
@@ -62,10 +92,10 @@ export default function CustomerSupplierLedgerPage() {
           <TabsTrigger value="supplier">كمورد</TabsTrigger>
         </TabsList>
         <TabsContent value="customer">
-          <DataTable columns={columns} data={customerRows} />
+          <DataTable columns={customerColumns} data={customerRows} />
         </TabsContent>
         <TabsContent value="supplier">
-          <DataTable columns={columns} data={supplierRows} />
+          <DataTable columns={supplierColumns} data={supplierRows} />
         </TabsContent>
       </Tabs>
     </div>

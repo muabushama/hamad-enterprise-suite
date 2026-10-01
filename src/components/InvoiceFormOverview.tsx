@@ -1350,7 +1350,9 @@ export function InvoiceFormOverview({
               if (paid <= 0) return `لم يُدفع شيء — الآجل ${money(netInvoice)} ج.م`;
               if (paid + 0.001 >= netInvoice) {
                 const extra = paid - netInvoice;
-                return extra > 0 ? `تم الدفع بالكامل · فائض ${money(extra)} ج.م` : "تم الدفع بالكامل";
+                return extra > 0
+                  ? `تم الدفع بالكامل · فائض ${money(extra)} ج.م — عند الإنهاء تختار: رصيد للعميل أو مبلغ الفاتورة فقط`
+                  : "تم الدفع بالكامل";
               }
               return `دُفع ${money(paid)} · المتبقي ${money(netInvoice - paid)} ج.م`;
             })()}

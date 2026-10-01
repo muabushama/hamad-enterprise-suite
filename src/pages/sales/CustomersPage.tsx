@@ -30,7 +30,9 @@ import {
   JOURNAL_UPDATED_EVENT,
   getJournalEntries,
 } from "@/lib/journalEntries";
-import { applyStandaloneCustomerPayment } from "@/lib/partyPayments";
+import { applyStandaloneCustomerPayment, outstandingTotalForParty } from "@/lib/partyPayments";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, type OverpaymentChoice } from "@/lib/overpaymentDecision";
 import { formatCurrency } from "@/lib/accounts";
 import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
 import { openGoogleMaps, toGoogleMapsUrl } from "@/lib/mapsLocation";
@@ -94,6 +96,7 @@ export default function CustomersPage() {
   const [collectOpen, setCollectOpen] = useState(false);
   const [collectCustomer, setCollectCustomer] = useState<Customer | null>(null);
   const [collectForm, setCollectForm] = useState({ amount: "", payTo: "cash" as "cash" | "bank", note: "" });
+  const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number } | null>(null);
   const [ledgerTick, setLedgerTick] = useState(0);
 
   useEffect(() => {
@@ -339,6 +342,45 @@ export default function CustomersPage() {
     setMergeOpen(false); setMergePrimary(""); setMergeSecondary("");
   };
 
+  const runCollect = (choice: OverpaymentChoice) => {
+    if (!collectCustomer) return;
+    const amount = Number(collectForm.amount);
+    try {
+      const result = applyStandaloneCustomerPayment({
+        customer: { id: collectCustomer.id, name: collectCustomer.name },
+        amount,
+        payTo: collectForm.payTo,
+        statement: collectForm.note || `تحصيل من ${collectCustomer.name}`,
+        overpayment: choice,
+      });
+      setCustomers(loadCustomers());
+      setLedgerTick((t) => t + 1);
+      setOverpayAsk(null);
+      setCollectOpen(false);
+      setCollectCustomer(null);
+      toast.success(
+        result.walletCredit > 0
+          ? `تم التحصيل — ${result.appliedToInvoices.toLocaleString("ar-EG")} على الفواتير و ${result.walletCredit.toLocaleString("ar-EG")} للمحفظة`
+          : "تم التحصيل وتحديث عليه/له والمحفظة"
+      );
+    } catch (err) {
+      toast.error((err as Error).message);
+    }
+  };
+
+  const startCollect = () => {
+    if (!collectCustomer) return;
+    const amount = Number(collectForm.amount);
+    if (!amount || amount <= 0) { toast.error("أدخل مبلغاً صحيحاً"); return; }
+    const due = outstandingTotalForParty("sales", collectCustomer.id, collectCustomer.name);
+    // المبلغ الأكبر من المستحق كان يروح للمحفظة صامتاً — المستخدم يقرر
+    if (needsOverpaymentDecision(amount, due)) {
+      setOverpayAsk({ paid: amount, due });
+      return;
+    }
+    runCollect("wallet");
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader title="العملاء" subtitle="محفظة كل عميل: عليه من الفواتير، وله من الرصيد/الفائض — يتحدّث مع كل فاتورة وتحصيل" actionLabel="عميل جديد" onAction={openAdd} onPrint={() => printTable({ title: "العملاء", columns, data: displayRows })} />
@@ -575,7 +617,7 @@ export default function CustomersPage() {
               <div><Label>الحد الائتماني</Label><Input type="number" value={form.creditLimit} onChange={e => set("creditLimit", e.target.value)} /></div>
               <div>
                 <Label>الرصيد الافتتاحي (له)</Label>
-                <Input type="number" value={form.openingBalance} onChange={e => set("openingBalance", e.target.value)} />
+                <Input type="number" min={0} value={form.openingBalance} onChange={e => set("openingBalance", e.target.value)} />
                 <p className="mt-1 text-[11px] text-muted-foreground">المبلغ الموجب رصيد للعميل (ليه) وليس دين عليه</p>
               </div>
             </div>
@@ -690,34 +732,20 @@ export default function CustomersPage() {
             </div>
           </div>
           <DialogFooter>
-            <Button onClick={() => {
-              if (!collectCustomer) return;
-              const amount = Number(collectForm.amount);
-              if (!amount || amount <= 0) { toast.error("أدخل مبلغاً صحيحاً"); return; }
-              try {
-                const result = applyStandaloneCustomerPayment({
-                  customer: { id: collectCustomer.id, name: collectCustomer.name },
-                  amount,
-                  payTo: collectForm.payTo,
-                  statement: collectForm.note || `تحصيل من ${collectCustomer.name}`,
-                });
-                setCustomers(loadCustomers());
-                setLedgerTick((t) => t + 1);
-                setCollectOpen(false);
-                setCollectCustomer(null);
-                toast.success(
-                  result.walletCredit > 0
-                    ? `تم التحصيل — ${result.appliedToInvoices.toLocaleString("ar-EG")} على الفواتير و ${result.walletCredit.toLocaleString("ar-EG")} للمحفظة`
-                    : "تم التحصيل وتحديث عليه/له والمحفظة"
-                );
-              } catch (err) {
-                toast.error((err as Error).message);
-                return;
-              }
-            }}>تسجيل التحصيل</Button>
+            <Button onClick={startCollect}>تسجيل التحصيل</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={collectCustomer?.name}
+        partyKind="customer"
+        onChoose={runCollect}
+      />
 
       <DeleteConfirmDialog
         open={deleteOpen}

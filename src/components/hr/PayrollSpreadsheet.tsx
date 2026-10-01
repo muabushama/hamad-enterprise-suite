@@ -9,17 +9,18 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { toast } from "sonner";
 import {
   clearPayrollSheet,
-  loadPayrollSheetRemoved,
   markPayrollRowsRemoved,
-  restorePayrollSheetRows,
+  isPayrollRestoreGuarded,
   type PayrollStoredRow,
 } from "@/lib/payrollStorage";
 import {
   appendFormulaAddress,
   appendFormulaOperator,
   appendFormulaToken,
+  cellCoordsFromEventTarget,
   excelColumnLetter,
   excelRangeRef,
+  formulaExtraKey,
   formulaForApplyScope,
   formulaReferencesCoords,
   hideOrRemovePayrollColumn,
@@ -29,8 +30,9 @@ import {
   isPayrollCoreKey,
   isPayrollTextKey,
   loadPayrollSheetLayout,
+  mergeGridValuesIntoPayrollRows,
   newCustomColumnKey,
-  payrollCellValue,
+  payrollCellDisplayValue,
   payrollPatchFromCell,
   PAYROLL_FORMULA_FUNCTIONS,
   renamePayrollSheetColumn,
@@ -50,6 +52,7 @@ import {
   createBlankPayrollRow,
   type PayrollImportMode,
 } from "@/lib/payrollSheetIo";
+import { flushCloudSyncNow, releasePayrollSheetSync } from "@/lib/cloudSync";
 
 const jspreadsheet = (jspreadsheetFactory as { default?: typeof jspreadsheetFactory }).default ?? jspreadsheetFactory;
 
@@ -62,11 +65,32 @@ type JssInstance = {
   setValueFromCoords: (x: number, y: number, value: string, force?: boolean) => void;
   setHeader: (column: number, newValue?: string) => void;
   setData?: (data: string[][]) => void;
+  records?: unknown[][];
+  edition?: HTMLElement | null;
+  closeEditor?: (cell: HTMLElement, save: boolean) => void;
+  updateSelectionFromCoords?: (x1: number, y1: number, x2?: number, y2?: number) => void;
 };
 
 function asInstance(created: unknown): JssInstance {
   const value = created as JssInstance | JssInstance[];
   return Array.isArray(value) ? value[0] : value;
+}
+
+function guardSpreadsheetSelection(instance: JssInstance) {
+  const original = instance.updateSelectionFromCoords;
+  if (typeof original !== "function") return;
+  instance.updateSelectionFromCoords = function guarded(x1, y1, x2, y2) {
+    const records = instance.records;
+    const ax = Number(x1);
+    const ay = Number(y1);
+    if (!records?.[ay]?.[ax]) return;
+    if (x2 != null && y2 != null && !records?.[Number(y2)]?.[Number(x2)]) return;
+    try {
+      return original.call(this, x1, y1, x2, y2);
+    } catch {
+      return undefined;
+    }
+  };
 }
 
 const AR_TEXT = {
@@ -127,6 +151,7 @@ export function PayrollSpreadsheet({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const instanceRef = useRef<JssInstance | null>(null);
   const applyingRef = useRef(false);
+  const skipGridSyncUntilRef = useRef(0);
   const rowsRef = useRef(rows);
   const columnsRef = useRef<PayrollSheetColumn[]>([]);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -145,6 +170,13 @@ export function PayrollSpreadsheet({
   const [pointMode, setPointMode] = useState(false);
   const [targetAddr, setTargetAddr] = useState("A1");
   const [clearAsk, setClearAsk] = useState(false);
+  const pendingFormulaColRef = useRef<number | null>(null);
+  const rangeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pointHoldRef = useRef(false);
+  const formulaArmedRef = useRef(false);
+  const allowPointModeRef = useRef(false);
+  const resumeAtRef = useRef<{ x: number; y: number } | null>(null);
+  const [sheetEpoch, setSheetEpoch] = useState(0);
   const visible = useMemo(() => visiblePayrollSheetColumns(layout), [layout]);
   const idsKey = rows.map((r) => r.id).join("|");
   const onReplaceRowsRef = useRef(onReplaceRows);
@@ -155,6 +187,7 @@ export function PayrollSpreadsheet({
   const persistLayout = (next: PayrollSheetColumn[]) => {
     savePayrollSheetLayout(next);
     setLayout(next);
+    void flushCloudSyncNow();
   };
 
   const markTargetCell = (x: number, y: number, on = true) => {
@@ -166,9 +199,21 @@ export function PayrollSpreadsheet({
     td?.classList.add("formula-target-cell");
   };
 
+  const releasePointHold = (flush = false) => {
+    if (!pointHoldRef.current) return;
+    pointHoldRef.current = false;
+    try {
+      releasePayrollSheetSync(flush);
+    } catch {
+      /* ignore */
+    }
+  };
+
   /** وضع الإشارة زي إكسل: أول ما المعادلة تبدأ بـ = تبقى الخلايا اللي تدوس عليها مراجع */
   const enterPointMode = () => {
+    if (!allowPointModeRef.current) return;
     if (pointModeRef.current) return;
+    formulaArmedRef.current = true;
     const { x, y } = selRef.current;
     targetRef.current = { x, y };
     setTargetAddr(`${excelColumnLetter(x)}${y + 1}`);
@@ -177,16 +222,102 @@ export function PayrollSpreadsheet({
     markTargetCell(x, y, true);
   };
 
-  const exitPointMode = () => {
+  const clearFormulaLock = () => {
+    formulaArmedRef.current = false;
     pointModeRef.current = false;
     setPointMode(false);
+    clickPickRef.current = false;
+    rangeStartRef.current = null;
+    applyingRef.current = false;
+    skipGridSyncUntilRef.current = 0;
     markTargetCell(0, 0, false);
+    const instance = instanceRef.current;
+    if (instance?.ignoreEvents !== undefined) instance.ignoreEvents = false;
+    fxRef.current?.blur();
+    releasePointHold(false);
+  };
+
+  const closeOpenEditor = () => {
+    const instance = instanceRef.current;
+    const cell = instance?.edition;
+    if (!instance || !cell || typeof instance.closeEditor !== "function") return;
+    try {
+      instance.closeEditor(cell, true);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const persistOpenGrid = () => {
+    if (!canEdit) return rowsRef.current;
+    closeOpenEditor();
+    const instance = instanceRef.current;
+    if (!instance) return rowsRef.current;
+    const current = rowsRef.current;
+    const next = mergeGridValuesIntoPayrollRows(current, columnsRef.current, (x, y) => {
+      try {
+        return String(instance.getValueFromCoords(x, y, false) ?? "");
+      } catch {
+        return "";
+      }
+    });
+    rowsRef.current = next;
+    next.forEach((row, index) => {
+      if (row === current[index]) return;
+      onPatch(row.id, row);
+    });
+    return next;
+  };
+
+  const resumeSheetAfterFormula = (origin: { x: number; y: number }) => {
+    persistOpenGrid();
+    allowPointModeRef.current = false;
+    formulaArmedRef.current = false;
+    pointModeRef.current = false;
+    setPointMode(false);
+    clickPickRef.current = false;
+    rangeStartRef.current = null;
+    applyingRef.current = false;
+    skipGridSyncUntilRef.current = 0;
+    markTargetCell(0, 0, false);
+    releasePointHold(false);
+    const col = columnsRef.current[origin.x];
+    const row = rowsRef.current[origin.y];
+    const shown = col && row ? payrollCellDisplayValue(row, col, columnsRef.current, origin.y) : "";
+    formulaDraftRef.current = shown;
+    setFormulaDraft(shown);
+    fxRef.current?.blur();
+    resumeAtRef.current = origin;
+    setSheetEpoch((n) => n + 1);
+  };
+
+  const endFormulaMode = () => {
+    persistOpenGrid();
+    clearFormulaLock();
+    allowPointModeRef.current = false;
+  };
+
+  const unlockSheet = (_flushHold = false) => {
+    endFormulaMode();
+  };
+
+  const exitPointMode = (_flush = false) => {
+    endFormulaMode();
   };
 
   const setDraft = (next: string) => {
     formulaDraftRef.current = next;
     setFormulaDraft(next);
-    if (next.trim().startsWith("=")) enterPointMode();
+    if (!allowPointModeRef.current) return;
+    if (next.trim().startsWith("=")) {
+      formulaArmedRef.current = true;
+      enterPointMode();
+    }
+  };
+
+  const beginFormulaDraft = (next: string) => {
+    allowPointModeRef.current = true;
+    setDraft(next);
   };
 
   const syncFormulaBar = (x: number, y: number, pickRef: string | null = null) => {
@@ -207,14 +338,19 @@ export function PayrollSpreadsheet({
       return;
     }
     const raw = instance ? String(instance.getValueFromCoords(x, y, false) ?? "") : "";
+    const storedFormula = row?.extra?.[formulaExtraKey(col?.key || "")];
     const computedFormula = col?.computed ? statutoryFormulaFor(col.key, columnsRef.current, y + 1) : null;
-    const shown = isCellFormula(raw) ? raw : computedFormula || raw;
+    const shown = isCellFormula(String(storedFormula || ""))
+      ? String(storedFormula)
+      : isCellFormula(raw)
+        ? raw
+        : computedFormula || raw;
     formulaDraftRef.current = shown;
     setFormulaDraft(shown);
   };
 
   const gridData = () =>
-    rows.map((row, y) => visible.map((col) => payrollCellValue(row, col, visible, y)));
+    rows.map((row, y) => visible.map((col) => payrollCellDisplayValue(row, col, visible, y)));
 
   useEffect(() => {
     const el = hostRef.current;
@@ -229,8 +365,9 @@ export function PayrollSpreadsheet({
       width: col.key === "name" ? 140 : col.key === "jobTitle" ? 110 : 88,
       align: isPayrollTextKey(col.key) ? ("right" as const) : ("left" as const),
     }));
+    const data = gridData();
     const created = jspreadsheet(el, {
-      data: gridData(),
+      data: data.length ? data : [visible.map(() => "")],
       columns,
       allowInsertRow: false,
       allowManualInsertRow: false,
@@ -240,10 +377,10 @@ export function PayrollSpreadsheet({
       allowDeleteColumn: canEdit,
       allowRenameColumn: canEdit,
       columnDrag: canEdit,
-      columnSorting: true,
       rowDrag: false,
+      columnSorting: false,
       editable: canEdit,
-      parseFormulas: true,
+      parseFormulas: false,
       selectionCopy: canEdit,
       autoIncrement: false,
       tableOverflow: true,
@@ -299,11 +436,12 @@ export function PayrollSpreadsheet({
         syncFormulaBar(ax, ay, pick);
       },
       oneditionstart: () => {
-        if (pointModeRef.current) return false;
+        if (formulaArmedRef.current && pointModeRef.current) return false;
         return undefined;
       },
+      oneditionend: () => undefined,
       onafterchanges: (_el, changes) => {
-        if (applyingRef.current || !canEdit) return;
+        if (applyingRef.current || isPayrollRestoreGuarded() || !canEdit) return;
         const grouped = new Map<number, Partial<PayrollStoredRow>>();
         for (const change of changes || []) {
           const x = Number(change.x);
@@ -314,6 +452,8 @@ export function PayrollSpreadsheet({
           const row = rowsRef.current[y];
           if (!row) continue;
           const entered = String(change.newValue ?? "");
+          const storedFormula = String(row.extra?.[formulaExtraKey(col.key)] || "");
+          if (isCellFormula(storedFormula) && !isCellFormula(entered)) continue;
           const patch = payrollPatchFromCell(row, col, entered);
           if (!patch) continue;
           const prev = grouped.get(y) || {};
@@ -323,10 +463,23 @@ export function PayrollSpreadsheet({
             extra: { ...(row.extra || {}), ...(prev.extra || {}), ...(patch.extra || {}) },
           });
         }
-        grouped.forEach((patch, y) => {
-          const row = rowsRef.current[y];
-          if (row) onPatch(row.id, patch);
-        });
+        if (!grouped.size) return;
+        applyingRef.current = true;
+        try {
+          grouped.forEach((patch, y) => {
+            const row = rowsRef.current[y];
+            if (!row) return;
+            onPatch(row.id, patch);
+            const nextRow = { ...row, ...patch, extra: { ...(row.extra || {}), ...(patch.extra || {}) } };
+            columnsRef.current.forEach((col, x) => {
+              if (!isCellFormula(String(nextRow.extra?.[formulaExtraKey(col.key)] || ""))) return;
+              const display = payrollCellDisplayValue(nextRow, col, columnsRef.current, y);
+              instanceRef.current?.setValueFromCoords(x, y, display, true);
+            });
+          });
+        } finally {
+          applyingRef.current = false;
+        }
         syncFormulaBar(selRef.current.x, selRef.current.y);
       },
       onchangeheader: (_el, colIndex, _old, title) => {
@@ -398,18 +551,72 @@ export function PayrollSpreadsheet({
       },
     });
     instanceRef.current = asInstance(created);
+    guardSpreadsheetSelection(instanceRef.current);
     lastGridIdsRef.current = idsKey;
     applyingRef.current = false;
-    const onPointerDown = () => {
-      clickPickRef.current = true;
+    formulaArmedRef.current = false;
+    pointModeRef.current = false;
+    if (!pendingFormulaColRef.current && !resumeAtRef.current) {
+      allowPointModeRef.current = false;
+    }
+    const pickFromEvent = (event: Event) => cellCoordsFromEventTarget(event.target);
+    const onPointerDown = (event: PointerEvent) => {
+      if (!formulaArmedRef.current || !pointModeRef.current) {
+        clickPickRef.current = true;
+        return;
+      }
+      const coords = pickFromEvent(event);
+      if (!coords) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (coords.x === targetRef.current.x && coords.y === targetRef.current.y) return;
+      rangeStartRef.current = coords;
+      const next = appendFormulaAddress(formulaDraftRef.current, excelRangeRef(coords, coords));
+      formulaDraftRef.current = next;
+      setFormulaDraft(next);
+      fxRef.current?.focus();
     };
-    el.addEventListener("pointerdown", onPointerDown);
-    if (visible[0]) {
-      setHeaderDraft(visible[0].label);
-      setCellAddr("A1");
+    const onPointerUp = (event: PointerEvent) => {
+      if (!pointModeRef.current || !rangeStartRef.current) return;
+      const end = pickFromEvent(event) || rangeStartRef.current;
+      const pick = excelRangeRef(rangeStartRef.current, end);
+      rangeStartRef.current = null;
+      const next = appendFormulaAddress(formulaDraftRef.current, pick);
+      formulaDraftRef.current = next;
+      setFormulaDraft(next);
+      fxRef.current?.focus();
+    };
+    el.addEventListener("pointerdown", onPointerDown, true);
+    el.addEventListener("pointerup", onPointerUp, true);
+    const startX = pendingFormulaColRef.current;
+    pendingFormulaColRef.current = null;
+    if (typeof startX === "number" && startX >= 0 && rowsRef.current.length) {
+      selRef.current = { x: startX, y: 0 };
+      setHeaderDraft(visible[startX]?.label || "");
+      setCellAddr(`${excelColumnLetter(startX)}1`);
+      beginFormulaDraft("=");
+    } else {
+      const resumeAt = resumeAtRef.current;
+      resumeAtRef.current = null;
+      if (resumeAt) {
+        selRef.current = resumeAt;
+        setCellAddr(`${excelColumnLetter(resumeAt.x)}${resumeAt.y + 1}`);
+        try {
+          instanceRef.current?.updateSelectionFromCoords?.(resumeAt.x, resumeAt.y, resumeAt.x, resumeAt.y);
+        } catch {
+          /* ignore */
+        }
+      } else if (visible[0]) {
+        setHeaderDraft(visible[0].label);
+        setCellAddr("A1");
+      }
+      window.setTimeout(() => {
+        hostRef.current?.querySelector<HTMLElement>(".jexcel")?.focus?.();
+      }, 0);
     }
     return () => {
-      el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("pointerdown", onPointerDown, true);
+      el.removeEventListener("pointerup", onPointerUp, true);
       applyingRef.current = true;
       try {
         const instance = instanceRef.current;
@@ -422,10 +629,17 @@ export function PayrollSpreadsheet({
       el.innerHTML = "";
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canEdit, visible.map((c) => c.key).join("|")]);
+  }, [canEdit, sheetEpoch, visible.map((c) => c.key).join("|")]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (pointModeRef.current || formulaArmedRef.current) {
+          event.preventDefault();
+          endFormulaMode();
+        }
+        return;
+      }
       if (event.key.startsWith("Arrow")) clickPickRef.current = false;
       if (!canEdit) return;
       const inGrid = hostRef.current?.contains(event.target as Node);
@@ -443,30 +657,20 @@ export function PayrollSpreadsheet({
 
   useEffect(() => {
     const instance = instanceRef.current;
-    if (!instance || applyingRef.current) return;
+    if (!instance || applyingRef.current || Date.now() < skipGridSyncUntilRef.current) return;
+    if (idsKey === lastGridIdsRef.current) return;
     applyingRef.current = true;
     try {
       if (instance.ignoreEvents !== undefined) instance.ignoreEvents = true;
-      const data = gridData();
-      if (idsKey !== lastGridIdsRef.current && typeof instance.setData === "function") {
-        instance.setData(data);
-      } else {
-        rows.forEach((row, y) => {
-          visible.forEach((col, x) => {
-            if (col.custom || col.computed) return;
-            const next = payrollCellValue(row, col, visible, y);
-            const current = String(instance.getValueFromCoords(x, y, false) ?? "");
-            if (isCellFormula(current)) return;
-            if (current !== next) instance.setValueFromCoords(x, y, next, true);
-          });
-        });
-      }
+      if (typeof instance.setData === "function") instance.setData(gridData());
     } catch {
       /* grid may be mid-destroy */
     }
     lastGridIdsRef.current = idsKey;
     if (instance.ignoreEvents !== undefined) instance.ignoreEvents = false;
-    applyingRef.current = false;
+    window.setTimeout(() => {
+      applyingRef.current = false;
+    }, 0);
   }, [rows, visible, idsKey]);
 
   const applyRename = (x: number, title: string) => {
@@ -499,8 +703,13 @@ export function PayrollSpreadsheet({
           toast.error("المعادلة بتشير لنفس الخلية. اختَر خلايا تانية غير خلية النتيجة");
           return false;
         }
-        instance?.setValueFromCoords(origin.x, origin.y, baseFormula, true);
         const patch = payrollPatchFromCell(row, col, baseFormula);
+        const nextRow = patch ? { ...row, ...patch, extra: { ...(row.extra || {}), ...(patch.extra || {}) } } : row;
+        try {
+          instance?.setValueFromCoords(origin.x, origin.y, payrollCellDisplayValue(nextRow, col, cols, origin.y), true);
+        } catch {
+          /* ignore */
+        }
         if (patch) onPatch(row.id, patch);
         toast.success(`تم تطبيق المعادلة في ${excelColumnLetter(origin.x)}${origin.y + 1}`);
         return true;
@@ -512,9 +721,14 @@ export function PayrollSpreadsheet({
           const excel = formulaForApplyScope(baseFormula, origin, { x: origin.x, y: index }, "column");
           if (formulaReferencesCoords(excel, origin.x, index)) return row;
           const patch = payrollPatchFromCell(row, col, excel);
-          instance?.setValueFromCoords(origin.x, index, excel, true);
+          const nextRow = patch ? { ...row, ...patch, extra: { ...(row.extra || {}), ...(patch.extra || {}) } } : row;
+          try {
+            instance?.setValueFromCoords(origin.x, index, payrollCellDisplayValue(nextRow, col, cols, index), true);
+          } catch {
+            /* ignore */
+          }
           if (!patch) return row;
-          return { ...row, ...patch, extra: { ...(row.extra || {}), ...(patch.extra || {}) } };
+          return nextRow;
         });
         const replace = onReplaceRowsRef.current;
         if (replace) replace(nextRows);
@@ -531,7 +745,12 @@ export function PayrollSpreadsheet({
         const excel = formulaForApplyScope(baseFormula, origin, { x, y: origin.y }, "row");
         if (formulaReferencesCoords(excel, x, origin.y)) return;
         const patch = payrollPatchFromCell({ ...row, extra }, col, excel);
-        instance?.setValueFromCoords(x, origin.y, excel, true);
+        const nextRow = patch ? { ...row, ...patch, extra: { ...extra, ...(patch.extra || {}) } } : { ...row, extra };
+        try {
+          instance?.setValueFromCoords(x, origin.y, payrollCellDisplayValue(nextRow, col, cols, origin.y), true);
+        } catch {
+          /* ignore */
+        }
         if (!patch) return;
         extra = { ...extra, ...(patch.extra || {}) };
         merged = { ...merged, ...patch, extra };
@@ -540,6 +759,7 @@ export function PayrollSpreadsheet({
       toast.success("تم تعبئة المعادلة على الصف");
       return true;
     } finally {
+      skipGridSyncUntilRef.current = Date.now() + 400;
       if (instance?.ignoreEvents !== undefined) instance.ignoreEvents = false;
       applyingRef.current = false;
     }
@@ -552,7 +772,7 @@ export function PayrollSpreadsheet({
     const repaired = repairStuckCellRefs(draft);
     formulaDraftRef.current = repaired;
     setFormulaDraft(repaired);
-    if (writeFormula(scope, repaired, origin)) exitPointMode();
+    if (writeFormula(scope, repaired, origin)) resumeSheetAfterFormula(origin);
   };
 
   /** تعبئة محتوى الخلية المحددة على العمود أو الصف — زي Ctrl+D و Ctrl+R في إكسل */
@@ -560,23 +780,33 @@ export function PayrollSpreadsheet({
     if (!canEdit) return;
     const origin = selRef.current;
     const instance = instanceRef.current;
-    const raw = instance ? String(instance.getValueFromCoords(origin.x, origin.y, false) ?? "") : "";
+    const col = columnsRef.current[origin.x];
+    const row = rowsRef.current[origin.y];
+    const stored = col && row ? String(row.extra?.[formulaExtraKey(col.key)] || "") : "";
+    const raw = isCellFormula(stored)
+      ? stored
+      : instance
+        ? String(instance.getValueFromCoords(origin.x, origin.y, false) ?? "")
+        : "";
     if (!isCellFormula(raw)) {
       toast.error("اختَر خلية فيها معادلة الأول");
       return;
     }
-    writeFormula(scope, raw, origin);
+    if (writeFormula(scope, raw, origin)) {
+      resumeSheetAfterFormula(origin);
+      void flushCloudSyncNow();
+    }
   };
 
   const pressOperator = (op: FormulaOperator) => {
     if (!canEdit) return;
-    setDraft(appendFormulaOperator(formulaDraftRef.current, op));
+    beginFormulaDraft(appendFormulaOperator(formulaDraftRef.current, op));
     fxRef.current?.focus();
   };
 
   const pressToken = (token: string) => {
     if (!canEdit) return;
-    setDraft(appendFormulaToken(formulaDraftRef.current, token));
+    beginFormulaDraft(appendFormulaToken(formulaDraftRef.current, token));
     fxRef.current?.focus();
   };
 
@@ -596,6 +826,7 @@ export function PayrollSpreadsheet({
     replace(current);
     onSelect(blank.id);
     toast.success("تمت إضافة صف");
+    void flushCloudSyncNow();
   };
 
   const removePayrollRow = (rowIndex: number) => {
@@ -603,9 +834,10 @@ export function PayrollSpreadsheet({
     const replace = onReplaceRowsRef.current;
     const target = rowsRef.current[rowIndex];
     if (!target || !replace) return;
-    if (periodKey) markPayrollRowsRemoved(periodKey, [target.id]);
+    if (periodKey) markPayrollRowsRemoved(periodKey, [target.id, target.code].filter(Boolean));
     replace(rowsRef.current.filter((r) => r.id !== target.id));
     toast.success("تم حذف الصف من الشيت");
+    void flushCloudSyncNow();
   };
 
   const clearWholeSheet = () => {
@@ -615,13 +847,7 @@ export function PayrollSpreadsheet({
     replace?.([]);
     onSheetReset?.();
     toast.success("تم حذف الشيت بالكامل. ارفع شيت جديد أو أضف صفوف");
-  };
-
-  const restoreEmployeeRows = () => {
-    if (!canEdit || !periodKey) return;
-    restorePayrollSheetRows(periodKey);
-    onSheetReset?.();
-    toast.success("تم استرجاع صفوف الموظفين");
+    void flushCloudSyncNow();
   };
 
   const resetColumns = () => {
@@ -653,10 +879,15 @@ export function PayrollSpreadsheet({
         ? `تم رفع الشيت الجديد — ${merged.rows.length} صف`
         : "تم دمج الشيت المرفوع مع الصفوف الحالية",
     );
+    void flushCloudSyncNow();
   };
 
   function addFormulaColumn(afterIndex?: number) {
     if (!canEdit) return;
+    if (!rowsRef.current.length) {
+      toast.error("ضيف صف الأول من زر «صف جديد»، بعدين اعمل عمود المعادلة");
+      return;
+    }
     const current = loadPayrollSheetLayout();
     const visibleNow = visiblePayrollSheetColumns(current);
     const insertAt = typeof afterIndex === "number" ? afterIndex + 1 : visibleNow.length;
@@ -666,8 +897,9 @@ export function PayrollSpreadsheet({
       custom: true,
     };
     const nextVisible = [...visibleNow.slice(0, insertAt), col, ...visibleNow.slice(insertAt)];
+    pendingFormulaColRef.current = insertAt;
     persistLayout([...nextVisible, ...current.filter((c) => c.hidden)]);
-    toast.message("عمود جديد — اختَر أول خلية فيه واكتب = في شريط fx");
+    toast.message("دوس العمود الأول، بعدين ×، بعدين العمود التاني، بعدين +، بعدين العمود التالت، وبعدين Enter");
   }
 
   function addCustomColumn() {
@@ -679,7 +911,6 @@ export function PayrollSpreadsheet({
   }
 
   const hiddenCount = layout.filter((c) => c.hidden).length;
-  const removedCount = periodKey ? loadPayrollSheetRemoved(periodKey).length : 0;
   const selectedCol = visible[selRef.current.x];
 
   return (
@@ -690,8 +921,40 @@ export function PayrollSpreadsheet({
             <Button size="sm" type="button" onClick={() => addPayrollRow()}>
               صف جديد
             </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              type="button"
+              onClick={() => {
+                const last = rowsRef.current.length - 1;
+                if (last < 0) {
+                  toast.error("مفيش صفوف للحذف");
+                  return;
+                }
+                removePayrollRow(last);
+              }}
+            >
+              مسح صف
+            </Button>
             <Button size="sm" variant="outline" type="button" onClick={() => addCustomColumn()}>
               عمود مخصص
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              type="button"
+              onClick={() => {
+                const lastCustom = [...visible].reverse().find((col) => col.custom);
+                if (!lastCustom) {
+                  toast.error("مفيش عمود مخصص للحذف");
+                  return;
+                }
+                persistLayout(hideOrRemovePayrollColumn(loadPayrollSheetLayout(), lastCustom.key));
+                toast.success("تم حذف آخر عمود مخصص");
+                void flushCloudSyncNow();
+              }}
+            >
+              حذف عمود
             </Button>
             <Button size="sm" variant="outline" type="button" onClick={() => addFormulaColumn()}>
               عمود معادلة
@@ -728,11 +991,6 @@ export function PayrollSpreadsheet({
             <Button size="sm" variant="destructive" type="button" onClick={() => setClearAsk(true)}>
               حذف الشيت كله
             </Button>
-            {removedCount > 0 ? (
-              <Button size="sm" variant="ghost" type="button" onClick={restoreEmployeeRows}>
-                استرجاع صفوف الموظفين ({removedCount})
-              </Button>
-            ) : null}
             <input
               ref={fileRef}
               type="file"
@@ -767,7 +1025,7 @@ export function PayrollSpreadsheet({
         ) : null}
       </div>
 
-      <div className="space-y-2 rounded-xl border bg-muted/30 p-2">
+      <div className="payroll-sheet-chrome space-y-2 rounded-xl border bg-muted/30 p-2">
         <div className="grid gap-2 sm:grid-cols-[1fr_minmax(12rem,16rem)_auto]">
           <label className="flex min-w-0 items-center gap-2" dir="ltr">
             <span className="w-12 shrink-0 text-center font-mono text-xs font-bold text-primary">
@@ -780,7 +1038,14 @@ export function PayrollSpreadsheet({
               value={formulaDraft}
               readOnly={!canEdit}
               placeholder="=E2+F2  أو  =SUM(E2:H2)"
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => beginFormulaDraft(e.target.value)}
+              onFocus={() => {
+                if (!canEdit) return;
+                if (formulaDraftRef.current.trim().startsWith("=")) {
+                  allowPointModeRef.current = true;
+                  enterPointMode();
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -788,7 +1053,7 @@ export function PayrollSpreadsheet({
                 }
                 if (e.key === "Escape") {
                   e.preventDefault();
-                  exitPointMode();
+                  endFormulaMode();
                 }
               }}
             />
@@ -815,9 +1080,36 @@ export function PayrollSpreadsheet({
             />
           </label>
           {canEdit ? (
-            <Button size="sm" type="button" className="h-8" onClick={() => applyFormula("cell")}>
-              تطبيق
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                type="button"
+                className="h-8"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  applyFormula("cell");
+                }}
+              >
+                تطبيق
+              </Button>
+              <Button
+                size="sm"
+                variant={pointMode ? "default" : "outline"}
+                type="button"
+                className="h-8"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  endFormulaMode();
+                }}
+              >
+                إنهاء — كمّل الشيت
+              </Button>
+            </div>
           ) : null}
         </div>
         {canEdit ? (
@@ -881,22 +1173,22 @@ export function PayrollSpreadsheet({
 
       {canEdit ? (
         <p className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs leading-relaxed text-primary" dir="rtl">
-          المعادلة زي إكسل بالحرف: اضغط خلية النتيجة، اكتب <span className="font-mono">=</span> في شريط fx أو جوّه الخلية،
-          بعدين دوس على الخلايا أو اسحب على نطاق، واكتب العملية من الكيبورد أو من الأزرار، وبعدين Enter.
-          الدوال شغالة: <span className="font-mono">SUM، AVERAGE، ROUND، MIN، MAX، IF</span>. للتعبئة على باقي الموظفين
-          اضغط «كل العمود» أو Ctrl+D. Esc يلغي.
+          دوس «عمود معادلة» — الشيت يفتح المعادلة لوحده. بعدين دوس خلية الإساسي، زر <span className="font-mono">×</span>،
+          خلية التاني، زر <span className="font-mono">+</span>، خلية التالت، وبعدين Enter. بعد كده «كل العمود».
+          بعد «تطبيق» الخلايا بتتفتح لوحدها: عدّل أي خلية أو ابدأ معادلة جديدة من غير ما تدوس إنهاء.
         </p>
       ) : null}
 
       <div
         ref={hostRef}
-        className={`payroll-spreadsheet overflow-hidden rounded-xl border bg-card ${canEdit ? "can-edit" : ""}${pointMode ? " is-point-mode" : ""}`}
+        tabIndex={canEdit ? 0 : -1}
+        className={`payroll-spreadsheet payroll-sheet-chrome overflow-hidden rounded-xl border bg-card ${canEdit ? "can-edit" : ""}${pointMode ? " is-point-mode" : ""}`}
       />
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         عناوين الأعمدة: عدّل صندوق «عنوان العمود»، أو اضغط مرتين على رأس العمود، أو كلك يمين ← إعادة تسمية.
         <br />
-        الصفوف: «صف جديد» للإضافة، وكلك يمين ← «حذف هذا الصف» للحذف. «حذف الشيت كله» يفضّي الكشف عشان ترفع شيت بديل،
-        و«استرجاع صفوف الموظفين» يرجّعهم.
+        الصفوف: «صف جديد» للإضافة، و«مسح صف» يحذف آخر صف من تحت، وكلك يمين ← «حذف هذا الصف» لحذف صف محدد.
+        «حذف عمود» يحذف آخر عمود مخصص اتعمل. «حذف الشيت كله» يفضّي الكشف عشان ترفع شيت بديل. الصف الممسوح لا يرجع.
         {selectedId ? " الصف المحدد مربوط ببيان الموظف أسفل الشيت." : ""}
       </p>
 
@@ -904,7 +1196,7 @@ export function PayrollSpreadsheet({
         open={clearAsk}
         onOpenChange={setClearAsk}
         title="حذف شيت المرتبات بالكامل"
-        description={`سيتم إفراغ كشف ${monthLabel} ${year} من كل الصفوف حتى ترفع شيت بديل. بيانات الموظفين نفسها تبقى كما هي، ويمكن استرجاع صفوفهم بزر الاسترجاع.`}
+        description={`سيتم إفراغ كشف ${monthLabel} ${year} من كل الصفوف حتى ترفع شيت بديل. الصفوف المحذوفة لا تُسترجع.`}
         onConfirm={() => {
           clearWholeSheet();
           setClearAsk(false);

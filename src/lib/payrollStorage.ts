@@ -1,7 +1,7 @@
 import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import {
   computeIslamSalary,
-  fmtMoney,
+  fmtSheetNumber,
   overtimeFromHours,
   islamAnnualTax,
   n as parseNum,
@@ -19,11 +19,15 @@ import {
 import { attendanceSummaryForPeriod } from "@/lib/payrollAttendance";
 import { getDemoPayrollRows, isPayrollDemoId, setDemoPayrollRows } from "@/lib/payrollDemoData";
 import { summarizeByEmployee } from "@/lib/performanceAdjustmentsStorage";
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { applyPayrollValueOverrides } from "@/lib/payrollSheetLayout";
+import { PAYROLL_SHEET_REMOVED_SYNC_KEY } from "@/lib/cloudSyncMerge";
+import { payrollCodesMatch, payrollRowMatchesEmployee } from "@/lib/payrollRowMatch";
+import { publishPayrollLiveSnapshots } from "@/lib/payrollLiveSnapshot";
+import { isQuotaExceededError, reclaimLocalStorageSpace, warnQuotaOnce } from "@/lib/localStorageQuota";
 
 const KEY = "erp_payroll_v1";
-const SHEET_REMOVED_KEY = "erp_payroll_sheet_removed_v1";
+const SHEET_REMOVED_KEY = PAYROLL_SHEET_REMOVED_SYNC_KEY;
 
 type RemovedMap = Record<string, string[]>;
 
@@ -31,10 +35,11 @@ function readRemovedMap(): RemovedMap {
   try {
     const raw = localStorage.getItem(SHEET_REMOVED_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as RemovedMap;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const out: RemovedMap = {};
     for (const [key, ids] of Object.entries(parsed)) {
+      if (key === "updatedAtMs") continue;
       if (Array.isArray(ids)) out[key] = ids.map(String).filter(Boolean);
     }
     return out;
@@ -45,7 +50,26 @@ function readRemovedMap(): RemovedMap {
 
 function writeRemovedMap(map: RemovedMap) {
   markSystemDataActive();
-  localStorage.setItem(SHEET_REMOVED_KEY, JSON.stringify(map));
+  localStorage.setItem(SHEET_REMOVED_KEY, JSON.stringify({ updatedAtMs: Date.now(), ...map }));
+}
+
+let payrollRestoreGuardUntil = 0;
+let payrollLocalEditUntil = 0;
+
+export function markPayrollRestoreGuard(ms = 4000) {
+  payrollRestoreGuardUntil = Date.now() + ms;
+}
+
+export function isPayrollRestoreGuarded() {
+  return Date.now() < payrollRestoreGuardUntil;
+}
+
+export function markPayrollLocalEdit(ms = 1500) {
+  payrollLocalEditUntil = Date.now() + ms;
+}
+
+export function isPayrollLocalEditFresh() {
+  return Date.now() < payrollLocalEditUntil;
 }
 
 /** صفوف اتشالت من شيت الفترة — تمنع رجوعها من ملف الموظفين */
@@ -60,11 +84,49 @@ export function markPayrollRowsRemoved(periodKey: string, ids: string[]) {
   writeRemovedMap(map);
 }
 
-export function restorePayrollSheetRows(periodKey: string) {
+export function unmarkPayrollRowsRemoved(periodKey: string, ids: string[]) {
+  if (!periodKey || !ids.length) return;
   const map = readRemovedMap();
-  if (!map[periodKey]) return;
+  const drop = new Set(ids.filter(Boolean));
+  const next = (map[periodKey] || []).filter((id) => !drop.has(id));
+  if (next.length) map[periodKey] = next;
+  else delete map[periodKey];
+  writeRemovedMap(map);
+}
+
+/** يشيل شواهد الحذف المطابقة بالكود — إدخال الموظف أو رفع Excel صراحةً يرجع الصف */
+export function unmarkPayrollIdentity(periodKey: string, ...idents: Array<string | undefined | null>) {
+  if (!periodKey) return;
+  const incoming = idents.map((id) => String(id || "").trim()).filter(Boolean);
+  if (!incoming.length) return;
+  const map = readRemovedMap();
+  const current = map[periodKey] || [];
+  if (!current.length) return;
+  const next = current.filter((rid) => !incoming.some((id) => rid === id || payrollCodesMatch(rid, id)));
+  if (next.length === current.length) return;
+  if (next.length) map[periodKey] = next;
+  else delete map[periodKey];
+  writeRemovedMap(map);
+}
+
+/** يفضّي شواهد الفترة كلها — إنشاء شيت Google جديد من ملف الموظفين */
+export function clearPayrollSheetRemoved(periodKey: string) {
+  if (!periodKey) return;
+  const map = readRemovedMap();
+  if (!(periodKey in map)) return;
   delete map[periodKey];
   writeRemovedMap(map);
+}
+
+/** الصف اتمسح من شيت الفترة — بالكود أو الـ id — فما يرجعش مع المزامنة */
+export function isPayrollIdentityRemoved(periodKey: string, ...idents: Array<string | undefined | null>): boolean {
+  const removed = loadPayrollSheetRemoved(periodKey);
+  if (!removed.length) return false;
+  return idents.some((id) => {
+    if (!id) return false;
+    if (removed.includes(id)) return true;
+    return removed.some((rid) => payrollCodesMatch(rid, id));
+  });
 }
 
 /** يفضّي شيت الفترة بالكامل — استعدادًا لرفع شيت بديل */
@@ -187,7 +249,7 @@ export const OT_SHIFT_HOURS = 11;
 export const OT_AFTER_HOUR = 12;
 
 function fmt(value: number) {
-  return fmtMoney(value);
+  return fmtSheetNumber(value);
 }
 
 function n(s?: string) {
@@ -199,7 +261,7 @@ function rowFromEmployee(e: StoredEmployee, template?: PayrollStoredRow): Payrol
   const t = template;
   return {
     id: e.id,
-    name: e.name,
+    name: (t?.name && String(t.name).trim()) || e.name,
     baseSalary: t?.baseSalary ?? fmt(base),
     incentives: t?.incentives ?? "0",
     deductions: t?.deductions ?? "0",
@@ -230,7 +292,7 @@ function rowFromEmployee(e: StoredEmployee, template?: PayrollStoredRow): Payrol
     advances: t?.advances ?? "0",
     incomeTax: "0",
     jobTitle: t?.jobTitle ?? e.position ?? "",
-    code: t?.code ?? e.id.replace(/\D/g, "") ?? e.id,
+    code: (t?.code && String(t.code).trim()) || e.salaryCode || e.id.replace(/\D/g, "") || e.id,
     insuredSalary: t?.insuredSalary ?? fmt(loadLiveInsuredMin()),
     penaltyDays: t?.penaltyDays ?? "0",
     insuranceAmount: t?.insuranceAmount ?? "",
@@ -400,11 +462,10 @@ export function payrollPeriodTotals(rows: PayrollStoredRow[]): { grossTotal: num
   let grossTotal = 0;
   let netTotal = 0;
   for (const r of rows) {
-    const recomputed = recomputeNet(r);
-    const earnings = payrollEarnings(recomputed);
-    const deductions = payrollDeductions(recomputed);
+    const earnings = n(r.totalSalaryAllowances) || payrollEarnings(r);
+    const net = n(r.net);
     grossTotal += earnings;
-    netTotal += earnings - deductions;
+    netTotal += Number.isFinite(net) ? net : earnings - payrollDeductions(r);
   }
   return { grossTotal: Math.round(grossTotal), netTotal: Math.round(netTotal) };
 }
@@ -425,11 +486,10 @@ export function payrollPeriodJournalBreakdown(rows: PayrollStoredRow[]): Payroll
   let companySi = 0;
   let martyrs = 0;
   for (const r of rows) {
-    const recomputed = recomputeNet(r);
-    tax += n(recomputed.monthlyIncomeTax);
-    employeeSi += n(recomputed.insuranceAmount || recomputed.employeeSiShare || recomputed.socialInsurance);
-    companySi += n(recomputed.companyInsurance);
-    martyrs += n(recomputed.martyrsWage);
+    tax += n(r.monthlyIncomeTax);
+    employeeSi += n(r.insuranceAmount || r.employeeSiShare || r.socialInsurance);
+    companySi += n(r.companyInsurance);
+    martyrs += n(r.martyrsWage);
   }
   return {
     ...totals,
@@ -440,38 +500,50 @@ export function payrollPeriodJournalBreakdown(rows: PayrollStoredRow[]): Payroll
   };
 }
 
-const seed: PayrollStoredRow[] = [
-  {
-    id: "EMP-001",
-    name: "أحمد محمد علي",
-    baseSalary: "3,000",
-    incentives: "2,000",
-    deductions: "0",
-    extraIncentive: "0",
-    extraDeduction: "0",
-    holidayPay: "0",
-    tax: "0",
-    insurance: "0",
-    net: "7,000",
-    incentiveFixed: "2,000",
-    incentiveVariable: "1,000",
-    mealAllowance: "1,000",
-    workPercent: "100",
-    socialInsurance: "0",
-    medicalInsurance: "0",
-    penalties: "200",
-    latenessDeduction: "150",
-    absenceDeduction: "200",
-    incomeTax: "0",
-  },
-];
+/** صف الشيت بالكود يغني عن صف حساب الموظف — حتى لا يظهر الموظف مرتين */
+export function dedupePayrollRowsByEmployee(rows: PayrollStoredRow[]): PayrollStoredRow[] {
+  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const drop = new Set<string>();
+  for (const emp of employees) {
+    const hasSheetTwin = rows.some((r) => r.id !== emp.id && !r.isDemo && payrollRowMatchesEmployee(r, emp));
+    if (hasSheetTwin && rows.some((r) => r.id === emp.id)) drop.add(emp.id);
+  }
+  return rows.filter((r) => !drop.has(r.id));
+}
+
+/** صف الشيت المطابق لموظف بالكود يندمج في صف حساب الموظف حتى لا يبقى صفّان */
+export function collapsePayrollRowsToEmployees(rows: PayrollStoredRow[]): PayrollStoredRow[] {
+  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const takenImported = new Set<string>();
+  const out: PayrollStoredRow[] = [];
+  for (const row of rows) {
+    const emp = employees.find((e) => payrollRowMatchesEmployee(row, e));
+    if (!emp) {
+      out.push(row);
+      continue;
+    }
+    if (row.id === emp.id) {
+      if (takenImported.has(emp.id)) continue;
+      out.push(row);
+      continue;
+    }
+    const absorbed = { ...row, id: emp.id };
+    const existing = out.findIndex((r) => r.id === emp.id);
+    if (existing >= 0) out[existing] = absorbed;
+    else out.push(absorbed);
+    takenImported.add(emp.id);
+  }
+  return out;
+}
 
 export function loadPayroll(periodKey?: string): PayrollStoredRow[] {
   const key = periodKey || currentPeriodKey();
   try {
     const run = loadPayrollRun(key);
     if (run && isPayrollLocked(run.status) && run.rows.length > 0) {
-      const realLocked = run.rows.filter((r) => !isPayrollDemoId(r.id));
+      const realLocked = run.rows.filter(
+        (r) => !isPayrollDemoId(r.id) && !r.isDemo && !isPayrollIdentityRemoved(key, r.id, r.code),
+      );
       const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
       return [...realLocked, ...demo];
     }
@@ -493,29 +565,16 @@ export function loadPayroll(periodKey?: string): PayrollStoredRow[] {
         } catch {
           /* ignore */
         }
-      } else if (stored.length === 0 && !isSeedDataDisabled()) {
-        stored = seed;
       }
     }
-    const employees = loadEmployees(DEFAULT_EMPLOYEES);
-    const byId = new Map(stored.map((r) => [r.id, r]));
-    const empIds = new Set(employees.map((e) => e.id));
-    const removed = new Set(loadPayrollSheetRemoved(key));
-    const real = employees
-      .filter((e) => !removed.has(e.id))
-      .map((e) => {
-        const prev = byId.get(e.id);
-        return recomputeNet(rowFromEmployee(e, prev), key);
-      });
-    const imported = stored
-      .filter((r) => !empIds.has(r.id) && !removed.has(r.id) && !isPayrollDemoId(r.id) && !r.isDemo)
+    const sheetRows = stored
+      .filter((r) => !isPayrollIdentityRemoved(key, r.id, r.code) && !isPayrollDemoId(r.id) && !r.isDemo)
       .map((r) => recomputeNet({ ...r, periodKey: key }, key));
     const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
-    return withDebtInstallments([...real, ...imported, ...demo], key);
+    return withDebtInstallments(dedupePayrollRowsByEmployee([...sheetRows, ...demo]), key);
   } catch {
     const demo = getDemoPayrollRows(key).map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key));
-    const base = isSeedDataDisabled() ? [] : seed.map((r) => recomputeNet(r, key));
-    return withDebtInstallments([...base, ...demo], key);
+    return withDebtInstallments(demo, key);
   }
 }
 
@@ -534,17 +593,28 @@ export function withDebtInstallments(rows: PayrollStoredRow[], periodKey: string
   return changed ? next : rows;
 }
 
-export function savePayroll(rows: PayrollStoredRow[], periodKey?: string) {
+const lastPayrollFingerprint = new Map<string, string>();
+
+export function savePayroll(rows: PayrollStoredRow[], periodKey?: string, options?: { recompute?: boolean }) {
   const key = periodKey || rows[0]?.periodKey || currentPeriodKey();
   const demoRows = rows.filter((r) => isPayrollDemoId(r.id) || r.isDemo);
-  const realRows = rows.filter((r) => !isPayrollDemoId(r.id) && !r.isDemo);
+  const realRows = dedupePayrollRowsByEmployee(rows.filter((r) => !isPayrollDemoId(r.id) && !r.isDemo));
   if (demoRows.length > 0) {
     setDemoPayrollRows(key, demoRows.map((r) => recomputeNet({ ...r, isDemo: true, periodKey: key }, key)));
   }
   const existing = loadPayrollRun(key);
   const locked = existing ? isPayrollLocked(existing.status) : false;
   const withDebts = locked ? realRows : withDebtInstallments(realRows, key);
-  const nextRows = locked ? withDebts : withDebts.map((r) => recomputeNet({ ...r, periodKey: key }, key));
+  const nextRows =
+    locked || options?.recompute !== true
+      ? withDebts
+      : withDebts.map((r) => recomputeNet({ ...r, periodKey: key }, key));
+  const fingerprint = JSON.stringify(nextRows);
+  if (lastPayrollFingerprint.get(key) === fingerprint && JSON.stringify(existing?.rows || []) === fingerprint) {
+    return;
+  }
+  lastPayrollFingerprint.set(key, fingerprint);
+  markPayrollLocalEdit();
   const run: PayrollRun = {
     periodKey: key,
     status: existing?.status || "draft",
@@ -557,8 +627,76 @@ export function savePayroll(rows: PayrollStoredRow[], periodKey?: string) {
   savePayrollRun(run);
   if (key === currentPeriodKey()) {
     if (nextRows.length > 0) markSystemDataActive();
-    localStorage.setItem(KEY, JSON.stringify(nextRows));
+    try {
+      localStorage.setItem(KEY, JSON.stringify(nextRows));
+    } catch (error) {
+      if (!isQuotaExceededError(error)) throw error;
+      warnQuotaOnce(KEY, error);
+      reclaimLocalStorageSpace();
+      try {
+        localStorage.setItem(KEY, JSON.stringify(nextRows));
+      } catch (retry) {
+        warnQuotaOnce(KEY, retry);
+      }
+    }
   }
+  publishPayrollLiveSnapshots(nextRows, key);
+  notifyPayrollSheetChanged();
+}
+
+export const ERP_PAYROLL_CHANGED_EVENT = "erp-payroll-changed";
+const PAYROLL_LIVE_CHANNEL = "erp-payroll-live";
+let payrollLive: BroadcastChannel | null = null;
+
+function payrollLiveChannel() {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return null;
+  if (!payrollLive) payrollLive = new BroadcastChannel(PAYROLL_LIVE_CHANNEL);
+  return payrollLive;
+}
+
+/** صفوف الكشف المحفوظة بدون إعادة توليد من ملف الموظفين */
+export function loadStoredPayrollRows(periodKey?: string): PayrollStoredRow[] {
+  const key = periodKey || currentPeriodKey();
+  const run = loadPayrollRun(key);
+  if (run?.rows?.length) return run.rows;
+  if (key === currentPeriodKey()) {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PayrollStoredRow[];
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return [];
+}
+
+let notifyPayrollTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function notifyPayrollSheetChanged() {
+  if (typeof window === "undefined") return;
+  if (notifyPayrollTimer) return;
+  notifyPayrollTimer = setTimeout(() => {
+    notifyPayrollTimer = null;
+    window.dispatchEvent(new Event(ERP_PAYROLL_CHANGED_EVENT));
+    try {
+      payrollLiveChannel()?.postMessage({ type: "payroll", at: Date.now() });
+    } catch {
+      /* ignore */
+    }
+  }, 80);
+}
+
+export function subscribePayrollLive(onChange: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const channel = payrollLiveChannel();
+  const onMessage = () => onChange();
+  channel?.addEventListener("message", onMessage);
+  return () => {
+    channel?.removeEventListener("message", onMessage);
+  };
 }
 
 export function notifyPayrollAdvancesChanged() {
@@ -594,11 +732,11 @@ export function syncPayrollFromHr(periodKey: string): PayrollStoredRow[] {
 }
 
 /** يحدّث قسط السلفة/المديونية على كشف الفترة من جداول السداد المعتمدة */
-export function applyDebtInstallmentsToPayroll(periodKey: string): PayrollStoredRow[] {
+export function applyDebtInstallmentsToPayroll(periodKey: string, persist = false): PayrollStoredRow[] {
   const run = loadPayrollRun(periodKey);
   if (run && isPayrollLocked(run.status)) return loadPayroll(periodKey);
   const rows = withDebtInstallments(loadPayroll(periodKey), periodKey);
-  savePayroll(rows, periodKey);
+  if (persist) savePayroll(rows, periodKey);
   return rows;
 }
 
@@ -613,23 +751,20 @@ export function ensureMonthlyPayrollAutoDeposit() {
 
   const employees = loadEmployees(DEFAULT_EMPLOYEES);
   const rows = loadPayroll();
-  const byId = new Map(rows.map((r) => [r.id, r]));
-  const next = employees.filter((e) => !e.isDemo).map((e) => {
-    const prev = byId.get(e.id);
-    const base = parseNum(e.salary);
+  const next = rows.map((r) => {
+    if (isPayrollDemoId(r.id) || r.isDemo) return r;
+    const emp = employees.find((e) => e.id === r.id || payrollRowMatchesEmployee(r, e));
+    if (!emp || emp.isDemo) return r;
+    const base = parseNum(emp.salary);
     return recomputeNet(
-      rowFromEmployee(e, {
-        ...prev,
+      rowFromEmployee(emp, {
+        ...r,
         baseSalary: fmt(base),
         otherNotes: `إيداع راتب تلقائي — ${month}`,
-      } as PayrollStoredRow)
+      } as PayrollStoredRow),
     );
   });
-
-  const extra = rows.filter(
-    (r) => !employees.some((e) => e.id === r.id) && !isPayrollDemoId(r.id) && !r.isDemo,
-  );
-  savePayroll([...next, ...extra]);
+  savePayroll(next);
   localStorage.setItem(flagKey, "1");
   return true;
 }

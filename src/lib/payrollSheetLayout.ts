@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { fmtSheetNumber, n as parseNum } from "@/lib/islamPayrollEngine";
 import {
   DEFAULT_SALARY_COLUMN_LABELS,
   loadSalaryColumnLabels,
@@ -61,7 +62,23 @@ export const PAYROLL_CORE_COLUMN_KEYS = [
 ] as const;
 
 const COMPUTED = new Set<string>(SALARY_COMPUTED_FIELDS);
-const TEXT_KEYS = new Set(["code", "name", "jobTitle"]);
+/** مفاتيح نصية — تحويلها لأرقام كان بيحرّف الأكواد زي EMP-642748 إلى -642748 */
+const TEXT_KEYS = new Set([
+  "code",
+  "name",
+  "jobTitle",
+  "id",
+  "employeeId",
+  "payrollRowId",
+  "employee_id",
+  "payroll_row_id",
+  "paymentStatus",
+  "payment_status",
+  "overrideReason",
+  "otherNotes",
+  "periodKey",
+  "rowHash",
+]);
 
 export const FORMULA_EXTRA_PREFIX = "__f_";
 export const VALUE_OVERRIDE_PREFIX = "__v_";
@@ -76,10 +93,47 @@ export function valueOverrideKey(colKey: string): string {
 
 const PROTECTED_ROW_KEYS = new Set(["id", "extra", "isDemo", "periodKey"]);
 
+function sanitizeRowNumbers(row: PayrollStoredRow): PayrollStoredRow {
+  let next = row;
+  for (const [key, value] of Object.entries(row)) {
+    if (key === "extra" || PROTECTED_ROW_KEYS.has(key) || isPayrollTextKey(key) || typeof value !== "string") continue;
+    const cleaned = sanitizePayrollCellText(value, true);
+    if (cleaned === value) continue;
+    if (next === row) next = { ...row };
+    (next as Record<string, unknown>)[key] = cleaned;
+  }
+  if (row.extra) {
+    let extraChanged = false;
+    const cleanedExtra: Record<string, unknown> = { ...row.extra };
+    for (const [key, value] of Object.entries(row.extra)) {
+      if (typeof value !== "string" || isCellFormula(value)) continue;
+      if (!INVALID_SHEET_NUMBER.test(value.trim())) continue;
+      cleanedExtra[key] = "0";
+      extraChanged = true;
+    }
+    if (extraChanged) {
+      if (next === row) next = { ...row };
+      next.extra = cleanedExtra as PayrollStoredRow["extra"];
+    }
+  }
+  return next;
+}
+
+let overrideColsCache: PayrollSheetColumn[] | null = null;
+let overrideColsAt = 0;
+
+function columnsForOverrides(): PayrollSheetColumn[] {
+  if (!overrideColsCache || Date.now() - overrideColsAt > 1500) {
+    overrideColsCache = visiblePayrollSheetColumns();
+    overrideColsAt = Date.now();
+  }
+  return overrideColsCache;
+}
+
 /** يثبت القيم اللي المستخدم عدّلها يدوي في الأعمدة المحسوبة */
 export function applyPayrollValueOverrides(row: PayrollStoredRow): PayrollStoredRow {
   const extra = row.extra;
-  if (!extra) return row;
+  if (!extra) return sanitizeRowNumbers(row);
   let next = row;
   for (const [key, value] of Object.entries(extra)) {
     if (!key.startsWith(VALUE_OVERRIDE_PREFIX) || value == null || value === "") continue;
@@ -88,11 +142,35 @@ export function applyPayrollValueOverrides(row: PayrollStoredRow): PayrollStored
     if (next === row) next = { ...row };
     (next as Record<string, unknown>)[field] = value;
   }
-  return next;
+  const columns = columnsForOverrides();
+  for (const [key, value] of Object.entries(extra)) {
+    if (!key.startsWith(FORMULA_EXTRA_PREFIX) || !isCellFormula(String(value || ""))) continue;
+    const field = key.slice(FORMULA_EXTRA_PREFIX.length);
+    if (!field || PROTECTED_ROW_KEYS.has(field)) continue;
+    const computed = evalExcelFormulaOnRow(String(value), next, columns);
+    if (computed == null) continue;
+    if (next === row) next = { ...row };
+    (next as Record<string, unknown>)[field] = computed;
+  }
+  return sanitizeRowNumbers(next);
 }
 
 export function isCellFormula(value: string): boolean {
   return String(value || "").trim().startsWith("=");
+}
+
+const INVALID_SHEET_NUMBER = /^(nan|-?infinity|ليس رقمًا|∞)$/i;
+
+/** يمنع ظهور NaN في الشيت ويحوّل الأرقام العربية لصيغة المعادلات تفهمها */
+export function sanitizePayrollCellText(value: unknown, numeric = false): string {
+  const text = String(value ?? "").trim();
+  if (!text) return numeric ? "0" : "";
+  if (INVALID_SHEET_NUMBER.test(text)) return "0";
+  if (isCellFormula(text)) return text;
+  if (!numeric) return text;
+  if (!/[0-9٠-٩۰-۹]/.test(text)) return text;
+  const num = parseNum(text);
+  return Number.isFinite(num) ? fmtSheetNumber(num) : "0";
 }
 
 /**
@@ -283,6 +361,26 @@ export function appendFormulaOperator(formula: string, op: FormulaOperator): str
   return `${base}${op}`;
 }
 
+/** إحداثيات خلية الشيت من عنصر الدوس — data-x/data-y أو موقع الـ td */
+export function cellCoordsFromEventTarget(target: EventTarget | null): { x: number; y: number } | null {
+  const node = target instanceof Element ? target : (target as Node | null)?.parentElement ?? null;
+  const td = node?.closest?.("td");
+  if (!td) return null;
+  const tr = td.parentElement;
+  if (!tr || tr.parentElement?.tagName.toLowerCase() !== "tbody") return null;
+  const xAttr = td.getAttribute("data-x");
+  const yAttr = td.getAttribute("data-y");
+  if (xAttr != null && yAttr != null && xAttr !== "" && yAttr !== "") {
+    const x = Number(xAttr);
+    const y = Number(yAttr);
+    if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0) return { x, y };
+  }
+  const x = td.cellIndex - 1;
+  const y = (tr as HTMLTableRowElement).sectionRowIndex;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) return null;
+  return { x, y };
+}
+
 /** نطاق إكسل من خليتين — زي ما تسحب المؤشر في إكسل */
 export function excelRangeRef(a: { x: number; y: number }, b: { x: number; y: number }): string {
   const x1 = Math.min(a.x, b.x);
@@ -305,16 +403,42 @@ export function formulaForApplyScope(
   return formula;
 }
 
-export function excelCellRef(columns: PayrollSheetColumn[], key: string, row1: number): string {
-  const visible = columns.filter((c) => !c.hidden);
-  const index = visible.findIndex((c) => c.key === key);
+export function excelCellRef(
+  columns: PayrollSheetColumn[],
+  key: string,
+  row1: number,
+  includeHidden = false,
+): string {
+  const pool = includeHidden ? columns : columns.filter((c) => !c.hidden);
+  const index = pool.findIndex((c) => c.key === key);
   if (index < 0) return "0";
   return `${excelColumnLetter(index)}${row1}`;
 }
 
-/** صيغة إكسل حسب ترتيب الأعمدة الحالي — الصف 1-based مثل الشيت */
-export function statutoryFormulaFor(key: string, columns: PayrollSheetColumn[], row1: number): string | null {
-  const r = (k: string) => excelCellRef(columns, k, row1);
+/**
+ * شيت Google بـ locale عربي بيعتبر "12187.48" نص مش رقم، فـ DIVIDE يطلع #VALUE!.
+ * نحاول الرقم كما هو، ثم النقطة→فاصلة، ثم الفاصلة→نقطة.
+ */
+export function excelCoerceNumber(ref: string): string {
+  if (!ref || ref === "0") return "0";
+  return `IFERROR(${ref}*1,IFERROR(1*SUBSTITUTE(SUBSTITUTE(TRIM(${ref}&"")," ",""),".",","),IFERROR(1*SUBSTITUTE(SUBSTITUTE(TRIM(${ref}&"")," ",""),",","."),0)))`;
+}
+
+/**
+ * صيغة إكسل حسب ترتيب الأعمدة الحالي — الصف 1-based مثل الشيت.
+ * `includeHidden` مهم لشيت Google لأن أعمدة الربط المخفية بتشغل حروف فعلية فيه.
+ */
+export function statutoryFormulaFor(
+  key: string,
+  columns: PayrollSheetColumn[],
+  row1: number,
+  includeHidden = false,
+  coerceTextNumbers = false,
+): string | null {
+  const r = (k: string) => {
+    const ref = excelCellRef(columns, k, row1, includeHidden);
+    return coerceTextNumbers ? excelCoerceNumber(ref) : ref;
+  };
   switch (key) {
     case "totalExtra":
       return `=${r("allowance1")}+${r("incentiveFixed")}+${r("bonuses")}+${r("grants")}+${r("overtimePay")}`;
@@ -504,31 +628,170 @@ export function withColumnFormula(columns: PayrollSheetColumn[], key: string, fo
   });
 }
 
+/** يقيّم =E2+F2 / =SUM(E2:H2) على صف الشيت — رقم الصف يُعامل كصف الموظف الحالي */
+export function evalExcelFormulaOnRow(
+  formula: string,
+  row: PayrollStoredRow,
+  columns: PayrollSheetColumn[],
+): string | null {
+  const text = repairStuckCellRefs(String(formula || "").trim());
+  if (!isCellFormula(text)) return null;
+  const colNum = (letter: string) => {
+    const col = columns[excelColumnIndex(letter)];
+    if (!col) return 0;
+    const raw = columnFieldValue(row, col.key);
+    if (isCellFormula(raw)) return 0;
+    const n = parseNum(raw);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const sumSpan = (a: string, b: string) => {
+    const x1 = Math.min(excelColumnIndex(a), excelColumnIndex(b));
+    const x2 = Math.max(excelColumnIndex(a), excelColumnIndex(b));
+    let sum = 0;
+    for (let x = x1; x <= x2 && x >= 0; x += 1) {
+      const col = columns[x];
+      if (!col) continue;
+      const raw = columnFieldValue(row, col.key);
+      if (isCellFormula(raw)) continue;
+      const n = parseNum(raw);
+      if (Number.isFinite(n)) sum += n;
+    }
+    return sum;
+  };
+  let body = text.slice(1);
+  body = body.replace(
+    /\bSUM\(\s*\$?([A-Za-z]+)\$?\d+\s*:\s*\$?([A-Za-z]+)\$?\d+\s*\)/gi,
+    (_m, a, b) => String(sumSpan(a, b)),
+  );
+  body = body.replace(/\bAVERAGE\(([^)]*)\)/gi, (_m, inner) => {
+    const parts = String(inner)
+      .split(",")
+      .map((p) => parseNum(p.replace(/\$?[A-Za-z]+\$?\d+/g, (ref) => String(colNum(ref.replace(/\$|\d+/g, ""))))))
+      .filter((n) => Number.isFinite(n));
+    return String(parts.length ? parts.reduce((s, n) => s + n, 0) / parts.length : 0);
+  });
+  body = body.replace(/\bMIN\(([^)]*)\)/gi, (_m, inner) => {
+    const parts = String(inner).match(/\$?[A-Za-z]+\$?\d+|-?\d+(?:\.\d+)?/g) || [];
+    const nums = parts.map((p) => (/[A-Za-z]/.test(p) ? colNum(p.replace(/\$|\d+/g, "")) : Number(p)));
+    return String(nums.length ? Math.min(...nums) : 0);
+  });
+  body = body.replace(/\bMAX\(([^)]*)\)/gi, (_m, inner) => {
+    const parts = String(inner).match(/\$?[A-Za-z]+\$?\d+|-?\d+(?:\.\d+)?/g) || [];
+    const nums = parts.map((p) => (/[A-Za-z]/.test(p) ? colNum(p.replace(/\$|\d+/g, "")) : Number(p)));
+    return String(nums.length ? Math.max(...nums) : 0);
+  });
+  body = body.replace(/\bROUND\(([^,]+),\s*(-?\d+)\)/gi, (_m, expr, digits) => {
+    const replaced = String(expr).replace(/\$?([A-Za-z]+)\$?\d+/g, (_r, letter) => String(colNum(letter)));
+    const value = parseNum(replaced);
+    const d = Number(digits) || 0;
+    const f = 10 ** d;
+    return String(Math.round(value * f) / f);
+  });
+  body = body.replace(/\$?([A-Za-z]+)\$?\d+/g, (_m, letter) => String(colNum(letter)));
+  body = body.replace(/\bIF\(([^,]+),([^,]+),([^)]+)\)/gi, (_m, cond, a, b) => {
+    const cmp = String(cond);
+    let ok = parseNum(cond) !== 0;
+    const rel = cmp.match(/(.+?)(>=|<=|<>|!=|>|<|=)(.+)/);
+    if (rel) {
+      const lv = parseNum(rel[1]);
+      const rv = parseNum(rel[3]);
+      if (rel[2] === ">") ok = lv > rv;
+      else if (rel[2] === "<") ok = lv < rv;
+      else if (rel[2] === ">=") ok = lv >= rv;
+      else if (rel[2] === "<=") ok = lv <= rv;
+      else if (rel[2] === "<>" || rel[2] === "!=") ok = lv !== rv;
+      else ok = lv === rv;
+    }
+    return ok ? String(parseNum(a)) : String(parseNum(b));
+  });
+  const safe = body.replace(/\s+/g, "");
+  if (!safe || /[^0-9+\-*/().,%]/.test(safe)) return null;
+  try {
+    const result = Function(`"use strict"; return (${safe.replace(/%/g, "/100")})`)();
+    return Number.isFinite(Number(result)) ? fmtSheetNumber(Number(result)) : "0";
+  } catch {
+    return null;
+  }
+}
+
+export function payrollCellDisplayValue(
+  row: PayrollStoredRow,
+  col: PayrollSheetColumn,
+  columns?: PayrollSheetColumn[],
+  rowIndex0?: number,
+): string {
+  const cols = columns || visiblePayrollSheetColumns();
+  const storedFormula = row.extra?.[formulaExtraKey(col.key)];
+  if (isCellFormula(storedFormula || "")) {
+    return evalExcelFormulaOnRow(String(storedFormula), row, cols) ?? "0";
+  }
+  const raw = payrollCellValue(row, col, cols, rowIndex0);
+  if (isCellFormula(raw)) return evalExcelFormulaOnRow(raw, row, cols) ?? "0";
+  return raw;
+}
+
 export function payrollCellValue(row: PayrollStoredRow, col: PayrollSheetColumn, columns?: PayrollSheetColumn[], rowIndex0?: number): string {
+  const numeric = !isPayrollTextKey(col.key);
   const storedFormula = row.extra?.[formulaExtraKey(col.key)];
   if (isCellFormula(storedFormula || "")) return storedFormula as string;
-  if (col.columnFormula && columns && rowIndex0 != null) {
-    const expanded = columnFormulaToExcel(parseColumnFormula(col.columnFormula), columns, rowIndex0 + 1);
-    if (expanded) return expanded;
+  if (col.columnFormula && columns) {
+    const evaluated = evalColumnFormulaTokens(parseColumnFormula(col.columnFormula), row, columns);
+    if (evaluated != null) return evaluated;
   }
   const override = row.extra?.[valueOverrideKey(col.key)];
-  if (override != null && override !== "") return String(override);
+  if (override != null && override !== "") return sanitizePayrollCellText(override, numeric);
   if (col.custom) {
     const extra = row.extra?.[col.key];
-    if (extra != null && extra !== "") return String(extra);
-  }
-  if (col.computed && columns && rowIndex0 != null) {
-    return statutoryFormulaFor(col.key, columns, rowIndex0 + 1) || engineCellValue(row, col);
+    if (extra != null && extra !== "") return sanitizePayrollCellText(extra, numeric);
+    return numeric ? "0" : "";
   }
   return engineCellValue(row, col);
 }
 
-function engineCellValue(row: PayrollStoredRow, col: PayrollSheetColumn): string {
-  if (col.custom) return String(row.extra?.[col.key] ?? "");
-  if (col.key === "insuranceAmount") return String(row.insuranceAmount ?? row.employeeSiShare ?? "");
-  const value = row[col.key as keyof PayrollStoredRow];
-  if (value == null || typeof value === "object") return "";
+function columnFieldValue(row: PayrollStoredRow, key: string): string {
+  if (key === "insuranceAmount") return String(row.insuranceAmount ?? row.employeeSiShare ?? "");
+  const value = row[key as keyof PayrollStoredRow];
+  if (value == null || typeof value === "object") return String(row.extra?.[key] ?? "");
   return String(value);
+}
+
+export function evalColumnFormulaTokens(
+  tokens: ColumnFormulaToken[],
+  row: PayrollStoredRow,
+  columns: PayrollSheetColumn[],
+): string | null {
+  if (!tokens.length) return null;
+  if (tokens[0]?.kind === "op" || tokens[tokens.length - 1]?.kind === "op") return null;
+  let acc: number | null = null;
+  let op: "+" | "-" | "*" | "/" | null = null;
+  for (const token of tokens) {
+    if (token.kind === "op") {
+      op = token.op;
+      continue;
+    }
+    const value =
+      token.kind === "num" ? Number(token.value) : parseNum(columnFieldValue(row, token.key));
+    const next = Number.isFinite(value) ? value : 0;
+    if (acc == null) acc = next;
+    else if (op === "+") acc += next;
+    else if (op === "-") acc -= next;
+    else if (op === "*") acc *= next;
+    else if (op === "/") acc = next === 0 ? 0 : acc / next;
+    else acc = next;
+    op = null;
+  }
+  return acc == null || !Number.isFinite(acc) ? "0" : fmtSheetNumber(acc);
+}
+
+function engineCellValue(row: PayrollStoredRow, col: PayrollSheetColumn): string {
+  const numeric = !isPayrollTextKey(col.key);
+  if (col.custom) return sanitizePayrollCellText(row.extra?.[col.key], numeric);
+  if (col.key === "insuranceAmount") {
+    return sanitizePayrollCellText(row.insuranceAmount ?? row.employeeSiShare ?? "", numeric);
+  }
+  const value = row[col.key as keyof PayrollStoredRow];
+  if (value == null || typeof value === "object") return numeric ? "0" : "";
+  return sanitizePayrollCellText(value, numeric);
 }
 
 export function payrollPatchFromCell(
@@ -536,14 +799,20 @@ export function payrollPatchFromCell(
   col: PayrollSheetColumn,
   value: string,
 ): Partial<PayrollStoredRow> | null {
-  const text = String(value ?? "");
+  const raw = String(value ?? "");
   const extra = { ...(row.extra || {}) };
-  if (isCellFormula(text)) {
-    extra[formulaExtraKey(col.key)] = text;
+  if (isCellFormula(raw.trim())) {
+    extra[formulaExtraKey(col.key)] = raw.trim();
     delete extra[valueOverrideKey(col.key)];
-    if (col.custom) extra[col.key] = text;
+    if (col.custom) extra[col.key] = raw.trim();
     return { extra };
   }
+  if (col.computed && !raw.trim()) {
+    delete extra[formulaExtraKey(col.key)];
+    delete extra[valueOverrideKey(col.key)];
+    return { extra };
+  }
+  const text = sanitizePayrollCellText(raw, !isPayrollTextKey(col.key));
   delete extra[formulaExtraKey(col.key)];
   if (col.custom) {
     extra[col.key] = text;
@@ -551,10 +820,6 @@ export function payrollPatchFromCell(
     return { extra };
   }
   if (col.computed) {
-    if (!text.trim()) {
-      delete extra[valueOverrideKey(col.key)];
-      return { extra };
-    }
     extra[valueOverrideKey(col.key)] = text;
     return { [col.key]: text, extra } as Partial<PayrollStoredRow>;
   }
@@ -566,6 +831,32 @@ export function payrollPatchFromCell(
     patch.allowance4 = "0";
   }
   return patch;
+}
+
+/** يثبّت قيم الشبكة الحالية على الصفوف من غير ما يمسّ معادلات محفوظة */
+export function mergeGridValuesIntoPayrollRows(
+  rows: PayrollStoredRow[],
+  columns: PayrollSheetColumn[],
+  getCell: (x: number, y: number) => string,
+): PayrollStoredRow[] {
+  return rows.map((row, y) => {
+    let next = { ...row, extra: { ...(row.extra || {}) } };
+    let changed = false;
+    columns.forEach((col, x) => {
+      const entered = String(getCell(x, y) ?? "");
+      const storedFormula = String(next.extra?.[formulaExtraKey(col.key)] || "");
+      if (isCellFormula(storedFormula) && !isCellFormula(entered)) return;
+      const shown = payrollCellDisplayValue(next, col, columns, y);
+      if (entered === shown) return;
+      const stored = payrollCellValue(next, col, columns, y);
+      if (entered === stored) return;
+      const patch = payrollPatchFromCell(next, col, entered);
+      if (!patch) return;
+      next = { ...next, ...patch, extra: { ...(next.extra || {}), ...(patch.extra || {}) } };
+      changed = true;
+    });
+    return changed ? next : row;
+  });
 }
 
 export function renamePayrollSheetColumn(columns: PayrollSheetColumn[], key: string, label: string): PayrollSheetColumn[] {

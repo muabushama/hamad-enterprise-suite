@@ -1,5 +1,6 @@
 import { hashAccountPassword, matchesAccountPassword, normalizeLoginId, type DemoSession } from "@/lib/demoAuth";
-import type { StoredEmployee } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { employeeMatchesPayrollCode } from "@/lib/payrollRowMatch";
 
 const KEY = "erp_portal_logins_v1";
 
@@ -62,15 +63,37 @@ export async function tryPortalEmployeeLogin(email: string, password: string): P
   if (!needle || !password) return null;
   const rows = loadPortalLogins();
   const hit = rows.find(
-    (x) => normalizeLoginId(x.loginEmail) === needle || normalizeLoginId(x.employeeId) === needle,
+    (x) =>
+      normalizeLoginId(x.loginEmail) === needle ||
+      normalizeLoginId(x.employeeId) === needle ||
+      employeeMatchesPayrollCode({ id: x.employeeId }, email),
   );
-  if (!hit) return null;
-  if (!(await matchesAccountPassword(password, { loginPasswordHash: hit.loginPasswordHash }))) return null;
+  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const emp =
+    employees.find((x) => normalizeLoginId(x.loginEmail || "") === needle) ||
+    employees.find((x) => normalizeLoginId(x.id) === needle || employeeMatchesPayrollCode(x, email));
+  const resolved = hit
+    ? {
+        employeeId: hit.employeeId,
+        employeeName: hit.employeeName,
+        loginEmail: hit.loginEmail,
+        loginPasswordHash: hit.loginPasswordHash,
+      }
+    : emp?.loginPasswordHash
+      ? {
+          employeeId: emp.id,
+          employeeName: emp.name,
+          loginEmail: emp.loginEmail || emp.id,
+          loginPasswordHash: emp.loginPasswordHash,
+        }
+      : null;
+  if (!resolved) return null;
+  if (!(await matchesAccountPassword(password, { loginPasswordHash: resolved.loginPasswordHash }))) return null;
   return {
-    email: hit.loginEmail,
+    email: resolved.loginEmail,
     mode: "employee",
-    employeeId: hit.employeeId,
-    employeeName: hit.employeeName,
+    employeeId: resolved.employeeId,
+    employeeName: resolved.employeeName,
   };
 }
 
@@ -89,7 +112,8 @@ export function hasLocalEmployeeIdentity(email: string, employees: StoredEmploye
   return employees.some(
     (x) =>
       normalizeLoginId(x.loginEmail || "") === needle ||
-      normalizeLoginId(x.id) === needle,
+      normalizeLoginId(x.id) === needle ||
+      employeeMatchesPayrollCode(x, email),
   );
 }
 

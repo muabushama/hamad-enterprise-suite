@@ -38,9 +38,12 @@ import { loadPurchaseInvoiceRows, savePurchaseInvoiceRows } from "@/lib/purchase
 import { receiveStock, getMovementsByRef } from "@/lib/stockMovementsStorage";
 import { applyPurchaseInvoiceStock } from "@/lib/invoiceStockOps";
 import { loadSuppliers } from "@/lib/suppliersStorage";
+import { findPostedJournal, repostPurchaseInvoiceJournal } from "@/lib/journalEntries";
+import { getExchangeRate, toEGP } from "@/lib/currencyRatesStorage";
 import {
   loadCatalog,
   DEFAULT_CATALOG,
+  catalogUnitCost,
   resolveSupplierLinks,
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
@@ -246,6 +249,24 @@ export default function ReceiptsPage() {
           allPo.map((p) => (p.id === po.id ? { ...p, confirmed: true } : p))
         );
       }
+      const poSupplier =
+        loadSuppliers().find((s) => s.id === po.supplierId) ||
+        loadSuppliers().find((s) => s.name === po.supplier);
+      if (poSupplier && !findPostedJournal(po.id, "purchase_invoice")) {
+        const discount = Number(po.discountEGP) || Number(po.discount) || 0;
+        repostPurchaseInvoiceJournal({
+          invoiceId: po.id,
+          supplier: { id: poSupplier.id, name: poSupplier.name },
+          subtotal: po.subtotalEGP,
+          discount,
+          tax: 0,
+          date: po.date || row.date,
+          statement: po.statement || `فاتورة شراء ${po.id}`,
+          currency: po.currency,
+          exchangeRate: po.exchangeRate,
+          amountForeign: Number(String(po.amountForeign || "").replace(/,/g, "")) || undefined,
+        });
+      }
     }
     setReceipts((prev) =>
       prev.map((r) => (r.id === row.id ? { ...r, status: "completed" } : r))
@@ -274,6 +295,34 @@ export default function ReceiptsPage() {
             salePrice: product.openingUnitCost,
           });
           stocked = 1;
+        } catch (err) {
+          toast.error((err as Error).message);
+          return;
+        }
+      }
+    }
+    if (!row.purchaseInvoiceRef?.trim()) {
+      const supplier = loadSuppliers().find((s) => s.name === row.supplier || s.id === row.supplier);
+      const product = row.productId
+        ? loadCatalog(DEFAULT_CATALOG).find((p) => p.id === row.productId)
+        : undefined;
+      const qty = Math.max(0, Number(row.qty) || Number(product?.openingQty) || 0);
+      const unit = product ? catalogUnitCost(product) : 0;
+      const foreign = qty * unit;
+      if (supplier && foreign > 0 && !findPostedJournal(row.id, "purchase_invoice")) {
+        try {
+          const currency = supplier.currency || "EGP";
+          repostPurchaseInvoiceJournal({
+            invoiceId: row.id,
+            supplier: { id: supplier.id, name: supplier.name },
+            subtotal: toEGP(foreign, currency),
+            tax: 0,
+            date: row.date,
+            statement: `استلام بضاعة ${row.id}${product ? ` — ${product.nameAr}` : ""}`,
+            currency,
+            exchangeRate: getExchangeRate(currency),
+            amountForeign: foreign,
+          });
         } catch (err) {
           toast.error((err as Error).message);
           return;

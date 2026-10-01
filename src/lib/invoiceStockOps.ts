@@ -9,6 +9,7 @@ import {
   purgeStockMovementsByRef,
   receiveStock,
   reverseStockByRef,
+  canonicalStockSku,
 } from "@/lib/stockMovementsStorage";
 import { getSellableQty } from "@/lib/salesHoldStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
@@ -139,11 +140,12 @@ export function assertSalesStockAvailable(
     }
   }
   for (const it of items) {
-    if (!it.sku || it.qty <= 0) continue;
+    const sku = canonicalStockSku(it.sku, it.productId);
+    if (!sku || it.qty <= 0) continue;
     const need = it.side === "pair" ? it.qty * 2 : it.qty;
     const available =
-      getSellableQty(it.sku, { excludeSessionId: opts?.holdSessionId }) +
-      (creditBySku[it.sku] || 0);
+      getSellableQty(sku, { excludeSessionId: opts?.holdSessionId }) +
+      (creditBySku[sku] || creditBySku[it.sku || ""] || 0);
     if (available < need) {
       throw new Error(
         `الصنف «${it.name}» غير متاح إلا ${available.toLocaleString("ar-EG")} — المطلوب ${need}`
@@ -168,14 +170,15 @@ export function applySalesInvoiceStock(params: {
   if (getMovementsByRef(params.invoiceId, "sales_invoice").length > 0) return 0;
   let count = 0;
   for (const it of params.items) {
-    if (!it.sku || it.qty <= 0) continue;
+    const sku = canonicalStockSku(it.sku, it.productId);
+    if (!sku || it.qty <= 0) continue;
     const stockQty = it.side === "pair" ? it.qty * 2 : it.qty;
     const sideNote =
       it.sideKind && it.side
         ? ` · ${sideLabels(it.sideKind)[it.side]}`
         : "";
     dispenseStock({
-      sku: it.sku,
+      sku,
       productName: it.name,
       qty: stockQty,
       refType: "sales_invoice",
@@ -193,6 +196,54 @@ export function applySalesInvoiceStock(params: {
   }
   deductSideStockFromCatalog(params.items);
   return count;
+}
+
+/**
+ * إرجاع أصناف مرتجع بيع للمخزون — مرآة applySalesInvoiceStock:
+ * نفس قاعدة كمية الجوز ونفس استعادة عدّادات الجوانب، وإلا المخزون يرجع ناقص.
+ */
+export function applySalesReturnStock(params: {
+  returnId: string;
+  items: InvoiceStockLine[];
+  note?: string;
+  date?: string;
+}): number {
+  if (getMovementsByRef(params.returnId, "sales_return").length > 0) return 0;
+  let count = 0;
+  for (const it of params.items) {
+    const sku = canonicalStockSku(it.sku, it.productId);
+    if (!sku || it.qty <= 0) continue;
+    const stockQty = it.side === "pair" ? it.qty * 2 : it.qty;
+    const sideNote = it.sideKind && it.side ? ` · ${sideLabels(it.sideKind)[it.side]}` : "";
+    receiveStock({
+      sku,
+      productName: it.name,
+      qty: stockQty,
+      refType: "sales_return",
+      refId: params.returnId,
+      date: params.date,
+      note: `${params.note || ""}${sideNote}`.trim() || undefined,
+      warehouseId: it.warehouseId,
+      warehouseName: it.warehouseName,
+      bayName: it.bayName,
+      shelfName: it.shelfName,
+      columnName: it.columnName,
+      roomName: it.roomName,
+    });
+    count += 1;
+  }
+  restoreSideStockFromCatalog(params.items);
+  return count;
+}
+
+/** إلغاء مرتجع: يشيل الكمية اللي رجعت بالغلط بدل ما تفضل متضخّمة في المخزون */
+export function reverseSalesReturnStock(returnId: string, items?: InvoiceStockLine[]) {
+  const movements = getMovementsByRef(returnId, "sales_return");
+  if (!movements.length) return 0;
+  reverseStockByRef(returnId, "sales_return");
+  purgeStockMovementsByRef(returnId, "sales_return");
+  if (items?.length) deductSideStockFromCatalog(items);
+  return movements.length;
 }
 
 /** علّم أصناف الشراء في الكتالوج إنها محتاجة تسكين (لما الموقع مؤقت) */

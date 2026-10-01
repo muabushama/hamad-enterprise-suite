@@ -24,6 +24,9 @@ import {
 import { listSalesParties, listPurchaseParties } from "@/lib/partyOptions";
 import { applyInvoicePayment, outstandingInvoicesForParty } from "@/lib/invoiceOutstanding";
 import { createCustomerReceiptJournal, createSupplierPaymentJournal } from "@/lib/journalEntries";
+import { creditPartyOverpay } from "@/lib/partyPayments";
+import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
+import { needsOverpaymentDecision, type OverpaymentChoice } from "@/lib/overpaymentDecision";
 
 const statusLabels: Record<PromissoryStatus, string> = {
   issued: "محررة",
@@ -40,6 +43,12 @@ export default function PromissoryNotesPage() {
   const [viewItem, setViewItem] = useState<PromissoryNote | null>(null);
   const [deleteItem, setDeleteItem] = useState<PromissoryNote | null>(null);
   const [collectAmount, setCollectAmount] = useState("");
+  const [overpayAsk, setOverpayAsk] = useState<{
+    row: PromissoryNote;
+    raw: string;
+    paid: number;
+    due: number;
+  } | null>(null);
   const [partyQuery, setPartyQuery] = useState("");
   const [form, setForm] = useState({
     partyKind: "customer" as PromissoryPartyKind,
@@ -111,13 +120,24 @@ export default function PromissoryNotesPage() {
     toast.success("تم تحرير الكمبيالة");
   };
 
-  const collect = (row: PromissoryNote, rawAmount?: string) => {
+  const collect = (
+    row: PromissoryNote,
+    rawAmount?: string,
+    overpayChoice?: OverpaymentChoice
+  ) => {
     const remain = noteRemaining(row);
     if (remain <= 0 || row.status === "cancelled") {
       toast.info("لا يمكن التحصيل");
       return;
     }
-    const amount = Math.min(remain, Number(rawAmount || remain) || remain);
+    const requested = Number(rawAmount || remain) || remain;
+    // الزيادة فوق قيمة الكمبيالة كانت تُقص صامتة — المستخدم يقرر
+    if (needsOverpaymentDecision(requested, remain) && !overpayChoice) {
+      setOverpayAsk({ row, raw: rawAmount || "", paid: requested, due: remain });
+      return;
+    }
+    const amount = Math.min(remain, requested);
+    const overpay = overpayChoice === "wallet" ? Math.max(0, Math.round(requested - remain)) : 0;
     if (amount <= 0) {
       toast.error("أدخل مبلغ التحصيل");
       return;
@@ -149,13 +169,29 @@ export default function PromissoryNotesPage() {
     if (row.invoiceId && row.invoiceKind) {
       applyInvoicePayment(row.invoiceKind, row.invoiceId, amount);
     }
+    if (overpay > 0) {
+      creditPartyOverpay({
+        partyKind: row.partyKind === "supplier" ? "supplier" : "customer",
+        party: { id: row.partyId, name: row.partyName },
+        amount: overpay,
+        channel: payTo,
+        statement: `فائض تحصيل كمبيالة ${row.id}`,
+      });
+    }
     const collectedAmount = (row.collectedAmount || 0) + amount;
     const status: PromissoryStatus = collectedAmount + 0.001 >= row.amount ? "collected" : "partial";
     const next = { ...row, collectedAmount, status, collectedAt: new Date().toISOString() };
     setRows((prev) => prev.map((r) => (r.id === row.id ? next : r)));
     setViewItem(next);
     setCollectAmount("");
-    toast.success(status === "collected" ? "تم تحصيل الكمبيالة بالكامل" : `تحصيل جزئي ${amount.toLocaleString("ar-EG")} ج.م`);
+    setOverpayAsk(null);
+    toast.success(
+      overpay > 0
+        ? `تم التحصيل و ${overpay.toLocaleString("ar-EG")} ج.م فائض أُضيف لرصيد «${row.partyName}»`
+        : status === "collected"
+          ? "تم تحصيل الكمبيالة بالكامل"
+          : `تحصيل جزئي ${amount.toLocaleString("ar-EG")} ج.م`
+    );
   };
 
   const columns = [
@@ -330,6 +366,21 @@ export default function PromissoryNotesPage() {
             setDeleteItem(null);
             toast.success("تم الحذف");
           }
+        }}
+      />
+
+      <OverpaymentDialog
+        open={Boolean(overpayAsk)}
+        onOpenChange={(v) => { if (!v) setOverpayAsk(null); }}
+        paid={overpayAsk?.paid ?? 0}
+        due={overpayAsk?.due ?? 0}
+        partyName={overpayAsk?.row.partyName}
+        partyKind={overpayAsk?.row.partyKind === "supplier" ? "supplier" : "customer"}
+        onChoose={(choice) => {
+          if (!overpayAsk) return;
+          const { row, raw } = overpayAsk;
+          setOverpayAsk(null);
+          collect(row, raw, choice);
         }}
       />
     </div>
