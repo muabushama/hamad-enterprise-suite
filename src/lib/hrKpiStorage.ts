@@ -20,6 +20,8 @@ export type KpiReview = {
   reviewedAt: string;
   workErrors?: KpiManualCut;
   tasks?: KpiManualCut;
+  /** مكافأة إتمام المهام — مبلغ أو نسبة من الراتب الأساسي، بتتضاف على المرتب الشهري */
+  taskBonus?: KpiManualCut;
 };
 
 export function loadKpiReviews(): KpiReview[] {

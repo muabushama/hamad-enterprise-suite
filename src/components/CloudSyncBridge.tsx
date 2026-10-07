@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { installGooglePayrollLiveSync } from "@/lib/googlePayrollSync";
+import { installEmployeeGooglePayrollMirror } from "@/lib/payrollEmployeeSync";
 
 /**
  * مزامنة حية بدون إعادة تركيب الشاشة.
@@ -8,7 +8,7 @@ import { installGooglePayrollLiveSync } from "@/lib/googlePayrollSync";
  */
 export function CloudSyncBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
-    installGooglePayrollLiveSync();
+    installEmployeeGooglePayrollMirror();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onStorage = (event: StorageEvent) => {
       if (!event.key || !event.key.startsWith("erp_")) return;

@@ -22,6 +22,10 @@ function emptyCut(): DraftCut {
   return { mode: "percent", value: "", note: "" };
 }
 
+function emptyBonus(): DraftCut {
+  return { mode: "amount", value: "", note: "" };
+}
+
 function toDraft(cut?: KpiManualCut): DraftCut {
   if (!cut || !(cut.value > 0)) return emptyCut();
   return { mode: cut.mode === "amount" ? "amount" : "percent", value: String(cut.value), note: cut.note || "" };
@@ -117,6 +121,66 @@ function CutEditor({
   );
 }
 
+function BonusEditor({
+  salary,
+  draft,
+  onChange,
+  canEdit,
+}: {
+  salary: number;
+  draft: DraftCut;
+  onChange: (next: DraftCut) => void;
+  canEdit: boolean;
+}) {
+  const bonus = parseDraft(draft);
+  const amount = bonus ? (bonus.mode === "amount" ? bonus.value : (bonus.value * salary) / 100) : 0;
+  const percentNeedsSalary = draft.mode === "percent" && Boolean(bonus) && !(salary > 0);
+
+  return (
+    <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+      <p className="text-sm font-extrabold">مكافأة إتمام المهام</p>
+      <div className="flex gap-1">
+        {(["amount", "percent"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            disabled={!canEdit}
+            onClick={() => onChange({ ...draft, mode })}
+            className={cn(
+              "rounded-lg border px-3 py-1.5 text-xs font-bold",
+              draft.mode === mode ? "border-emerald-600 bg-emerald-600 text-white" : "bg-card",
+            )}
+          >
+            {mode === "percent" ? "نسبة من الأساسي %" : "مبلغ ج.م"}
+          </button>
+        ))}
+      </div>
+      <Input
+        type="number"
+        min={0}
+        step={draft.mode === "amount" ? 1 : 0.5}
+        readOnly={!canEdit}
+        value={draft.value}
+        onChange={(e) => onChange({ ...draft, value: e.target.value })}
+        placeholder={draft.mode === "amount" ? "مثال 300" : "مثال 5"}
+      />
+      <Input
+        placeholder="سبب المكافأة (اختياري)"
+        readOnly={!canEdit}
+        value={draft.note}
+        onChange={(e) => onChange({ ...draft, note: e.target.value })}
+      />
+      <p className={cn("text-xs font-bold", amount > 0 ? "text-emerald-700" : "text-muted-foreground")}>
+        {percentNeedsSalary
+          ? "مفيش راتب أساسي — سجّل الراتب أو اكتب المكافأة بالمبلغ."
+          : amount > 0
+            ? `هتتضاف ${money(amount)} على المرتب الشهري${bonus?.mode === "percent" ? ` (${nf(bonus.value)}% × ${money(salary)})` : ""}`
+            : "بدون مكافأة"}
+      </p>
+    </div>
+  );
+}
+
 export function KpiManualEvalPanel({
   employeeId,
   periodKey,
@@ -138,18 +202,25 @@ export function KpiManualEvalPanel({
 }) {
   const [errors, setErrors] = useState<DraftCut>(emptyCut);
   const [tasks, setTasks] = useState<DraftCut>(emptyCut);
+  const [bonus, setBonus] = useState<DraftCut>(emptyBonus);
   const [note, setNote] = useState("");
 
   useEffect(() => {
     const existing = findKpiReview(employeeId, periodKey);
     setErrors(toDraft(existing?.workErrors));
     setTasks(toDraft(existing?.tasks));
+    setBonus(existing?.taskBonus ? toDraft(existing.taskBonus) : emptyBonus());
     setNote(existing?.note || "");
   }, [employeeId, periodKey]);
 
   const save = () => {
     const workCut = parseDraft(errors);
     const taskCut = parseDraft(tasks);
+    const taskBonus = parseDraft(bonus);
+    if (bonus.mode === "percent" && taskBonus && !(baseSalary > 0)) {
+      toast.error("المكافأة بالنسبة محتاجة راتب أساسي على ملف الموظف");
+      return;
+    }
     if (errors.mode === "amount" && workCut && !(baseSalary > 0)) {
       toast.error("خصم أخطاء العمل بالمبلغ محتاج راتب أساسي على ملف الموظف");
       return;
@@ -166,6 +237,7 @@ export function KpiManualEvalPanel({
       reviewedBy: reviewerName,
       workErrors: workCut,
       tasks: taskCut,
+      taskBonus,
     });
     toast.success("تم حفظ التقييم اليدوي");
     onSaved?.();
@@ -175,6 +247,7 @@ export function KpiManualEvalPanel({
     deleteKpiReview(employeeId, periodKey);
     setErrors(emptyCut());
     setTasks(emptyCut());
+    setBonus(emptyBonus());
     setNote("");
     toast.success("تم حذف التقييم اليدوي");
     onSaved?.();
@@ -190,6 +263,7 @@ export function KpiManualEvalPanel({
         <CutEditor title="أخطاء عمل" weight={errW} salary={baseSalary} draft={errors} onChange={setErrors} canEdit={canEdit} />
         <CutEditor title="إنجاز مهام" weight={taskW} salary={baseSalary} draft={tasks} onChange={setTasks} canEdit={canEdit} />
       </div>
+      <BonusEditor salary={baseSalary} draft={bonus} onChange={setBonus} canEdit={canEdit} />
       <div>
         <Label className="text-xs">ملاحظة التقييم</Label>
         <Textarea className="mt-1" rows={2} readOnly={!canEdit} value={note} onChange={(e) => setNote(e.target.value)} />

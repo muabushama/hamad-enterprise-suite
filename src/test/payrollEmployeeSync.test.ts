@@ -3,6 +3,7 @@ import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees } from "@/lib/employees
 import { currentPeriodKey, dedupePayrollRowsByEmployee, loadPayroll, markPayrollRowsRemoved, savePayroll, type PayrollStoredRow } from "@/lib/payrollStorage";
 import {
   applyEmployeeToCurrentPayroll,
+  syncMissingEmployeesToGooglePayroll,
   findEmployeeForPayrollRow,
   findPayrollRowForEmployee,
   linkPayrollRowToEmployee,
@@ -10,10 +11,13 @@ import {
   payslipRowForEmployee,
   removeEmployeePayrollRow,
 } from "@/lib/payrollEmployeeSync";
-import { employeeAccountLabel, ensureEmployeeFromPayrollRow } from "@/lib/payrollEmployeeEnsure";
+import { employeeAccountLabel, ensureEmployeeFromPayrollRow, syncSheetPayrollToEmployees } from "@/lib/payrollEmployeeEnsure";
 import { loadPortalLogins, upsertPortalLogin } from "@/lib/portalLogins";
-import { wipeHrOperationalData } from "@/lib/systemDataBackup";
-import { loadGooglePayrollRun, loadGooglePayrollSettings, saveGooglePayrollSettings } from "@/lib/googlePayrollStorage";
+import { HR_RESET_FLAG_KEY, HR_RESET_PUSH_KEY, GOOGLE_PAYROLL_RESET_FLAG_KEY, applyMandatoryHrReset, applyMandatoryGooglePayrollReset, wipeHrOperationalData } from "@/lib/systemDataBackup";
+import { loadGooglePayrollRun, loadGooglePayrollSettings, saveGooglePayrollRun, saveGooglePayrollSettings } from "@/lib/googlePayrollStorage";
+import { loadPayrollRun, savePayrollRun } from "@/lib/payrollIslamStorage";
+import { mergeSyncValues } from "@/lib/cloudSyncMerge";
+import { applyRemoteSyncRows } from "@/lib/cloudSync";
 
 function sheetRow(partial: Partial<PayrollStoredRow>): PayrollStoredRow {
   return {
@@ -199,6 +203,83 @@ describe("payroll row links to employee by code", () => {
     expect(slip?.incentives).toBe("44");
   });
 
+  it("copies EMP-018 sheet salary 9500 onto the employee file and reapplies when unchanged", () => {
+    saveEmployees([
+      {
+        id: "EMP-018",
+        name: "موظف 18",
+        department: "المحاسبة",
+        position: "محاسب",
+        phone: "",
+        salary: "8000",
+        joinDate: "2026-01-01",
+        status: "active",
+        salaryCode: "EMP-018",
+      },
+    ]);
+    const row = sheetRow({
+      id: "payrow_018",
+      code: "EMP-018",
+      name: "موظف 18",
+      jobTitle: "محاسب أول",
+      baseSalary: "9500",
+    });
+    syncSheetPayrollToEmployees([row]);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.position).toBe("محاسب أول");
+    saveEmployees(
+      loadEmployees([]).map((emp) => (emp.id === "EMP-018" ? { ...emp, salary: "8000" } : emp)),
+    );
+    syncSheetPayrollToEmployees([{ ...row, computed: { baseSalary: "9500" } }]);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
+  });
+
+  it("keeps EMP-018 sheet salary 9500 when a stale cloud employee list arrives", async () => {
+    saveEmployees([
+      {
+        id: "EMP-018",
+        name: "موظف 18",
+        department: "المحاسبة",
+        position: "محاسب",
+        phone: "",
+        salary: "8000",
+        joinDate: "2026-01-01",
+        status: "active",
+        salaryCode: "EMP-018",
+      },
+    ]);
+    await syncSheetPayrollToEmployees([
+      sheetRow({
+        id: "payrow_018",
+        code: "EMP-018",
+        name: "موظف 18",
+        jobTitle: "محاسب أول",
+        baseSalary: "9500",
+      }),
+    ]);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
+    applyRemoteSyncRows([
+      {
+        storage_key: "erp_employees_v1",
+        value: JSON.stringify([
+          {
+            id: "EMP-018",
+            name: "موظف 18",
+            department: "المحاسبة",
+            position: "محاسب",
+            phone: "",
+            salary: "8000",
+            joinDate: "2026-01-01",
+            status: "active",
+            salaryCode: "EMP-018",
+          },
+        ]),
+        updated_at_ms: Date.now() + 60_000,
+      },
+    ]);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
+  });
+
   it("creates or renames the employee in the accounts list from the sheet code", () => {
     const created = ensureEmployeeFromPayrollRow(
       sheetRow({ id: "payrow_newcode", name: "نورا علي", code: "EMP-018", jobTitle: "محاسبة" }),
@@ -309,6 +390,153 @@ describe("payroll row links to employee by code", () => {
     applyEmployeeToCurrentPayroll(emp!);
     const rows = loadPayroll(key).filter((row) => !row.isDemo);
     expect(rows.some((row) => row.code === "012" || row.id === "EMP-012" || row.id === "payrow_012")).toBe(true);
+  });
+
+  it("creates the google payroll run when a new employee is added from employees", () => {
+    const key = currentPeriodKey();
+    const emp = {
+      id: "EMP-077",
+      name: "موظف من الملف",
+      department: "الحسابات",
+      position: "محاسب",
+      phone: "011",
+      salary: "6400",
+      joinDate: "2026-02-01",
+      status: "active" as const,
+      salaryCode: "077",
+    };
+    saveEmployees([emp]);
+    applyEmployeeToCurrentPayroll(emp);
+    expect(loadPayroll(key).some((row) => row.id === "EMP-077" && row.code === "EMP-077")).toBe(true);
+    expect(loadGooglePayrollRun(key)?.rows.some((row) => row.code === "EMP-077" && row.employeeId === "EMP-077")).toBe(true);
+    expect(loadEmployees([]).find((row) => row.id === "EMP-077")?.salary).toBe("6400");
+  });
+
+  it("adds a cloud-synced employee into google payroll on the other device", () => {
+    const key = currentPeriodKey();
+    saveEmployees([
+      {
+        id: "EMP-201",
+        name: "تجربة تمنة",
+        department: "المبيعات",
+        position: "مندوب",
+        phone: "010",
+        salary: "3000",
+        joinDate: "2026-10-01",
+        status: "active",
+        salaryCode: "0201",
+      },
+    ]);
+    expect(loadGooglePayrollRun(key)?.rows.some((row) => row.employeeId === "EMP-201")).toBeFalsy();
+    expect(syncMissingEmployeesToGooglePayroll(key)).toBe(1);
+    expect(loadGooglePayrollRun(key)?.rows.some((row) => row.employeeId === "EMP-201" && row.code === "EMP-201")).toBe(true);
+    expect(syncMissingEmployeesToGooglePayroll(key)).toBe(0);
+  });
+
+  it("unlocks an approved payroll 1 run and writes the employee plus google row", () => {
+    const key = currentPeriodKey();
+    savePayrollRun({ periodKey: key, status: "approved", rows: [], audit: [] });
+    saveGooglePayrollRun({ periodKey: key, status: "review", syncVersion: 1, syncStatus: "SYNCED", rows: [] });
+    const emp = {
+      id: "EMP-088",
+      name: "موظف جديد 88",
+      department: "المبيعات",
+      position: "بائع",
+      phone: "010",
+      salary: "5000",
+      joinDate: "2026-01-01",
+      status: "active" as const,
+      salaryCode: "088",
+    };
+    saveEmployees([...loadEmployees([]), emp]);
+    applyEmployeeToCurrentPayroll(emp);
+    expect(loadPayrollRun(key)?.status).toBe("review");
+    expect(loadPayroll(key).some((row) => row.code === "088" || row.id === "EMP-088")).toBe(true);
+    expect(loadGooglePayrollRun(key)?.rows.some((row) => row.code === "088" || row.employeeId === "EMP-088")).toBe(true);
+  });
+
+  it("mandatory google payroll reset clears leftover sheet rows and wins over cloud", () => {
+    const key = currentPeriodKey();
+    saveGooglePayrollRun({
+      periodKey: key,
+      status: "review",
+      syncVersion: 4,
+      syncStatus: "SYNCED",
+      spreadsheetId: "OLD-SHEET",
+      rows: [{ employeeId: "EMP-001", payrollRowId: "grow_old", id: "EMP-001", name: "قديم", code: "0001", baseSalary: "0" } as never],
+    });
+    expect(applyMandatoryGooglePayrollReset()).toBe(true);
+    expect(applyMandatoryGooglePayrollReset()).toBe(false);
+    expect(loadGooglePayrollRun(key)).toBeNull();
+    const merged = mergeSyncValues(
+      localStorage.getItem("erp_google_payroll_v1"),
+      JSON.stringify({ [key]: { periodKey: key, rows: [{ employeeId: "EMP-001" }] } }),
+      "erp_google_payroll_v1",
+      {},
+      "right",
+    );
+    expect(JSON.parse(merged || "{}")).toEqual({});
+    expect(localStorage.getItem(GOOGLE_PAYROLL_RESET_FLAG_KEY)).toBe("1");
+  });
+
+  it("mandatory reset keeps employees empty when cloud still has the old roster", () => {
+    saveEmployees(DEFAULT_EMPLOYEES);
+    savePayroll([sheetRow({ id: "payrow_old", code: "012", name: "محمد است" })], currentPeriodKey());
+    expect(applyMandatoryHrReset()).toBe(true);
+    expect(applyMandatoryHrReset()).toBe(false);
+    expect(loadEmployees([]).length).toBe(0);
+    const merged = mergeSyncValues(
+      localStorage.getItem("erp_employees_v1"),
+      JSON.stringify(DEFAULT_EMPLOYEES),
+      "erp_employees_v1",
+      {},
+      "right",
+    );
+    expect(JSON.parse(merged || "[]")).toEqual([]);
+    expect(loadPayroll(currentPeriodKey()).filter((row) => !row.isDemo)).toHaveLength(0);
+    const fresh = {
+      id: "EMP-001",
+      name: "موظف جديد",
+      department: "المبيعات",
+      position: "بائع",
+      phone: "010",
+      salary: "5000",
+      joinDate: "2026-01-01",
+      status: "active" as const,
+      salaryCode: "001",
+    };
+    saveEmployees([fresh]);
+    applyEmployeeToCurrentPayroll(fresh);
+    expect(loadEmployees([]).some((row) => row.id === "EMP-001")).toBe(true);
+    expect(loadPayroll(currentPeriodKey()).some((row) => row.code === "001" || row.id === "EMP-001")).toBe(true);
+  });
+
+  it("does not resurrect old payroll after wipe when merging cloud", () => {
+    wipeHrOperationalData();
+    localStorage.setItem(HR_RESET_FLAG_KEY, "1");
+    localStorage.setItem(HR_RESET_PUSH_KEY, "pending");
+    const mergedRuns = mergeSyncValues(
+      localStorage.getItem("erp_payroll_runs_v1") || "{}",
+      JSON.stringify({
+        "2026-01": { periodKey: "2026-01", status: "paid", rows: [{ id: "old", name: "قديم" }], audit: [] },
+      }),
+      "erp_payroll_runs_v1",
+      {},
+      "right",
+    );
+    const mergedEmployees = mergeSyncValues(
+      localStorage.getItem("erp_employees_v1") || "[]",
+      JSON.stringify([{ id: "EMP-OLD", name: "قديم" }]),
+      "erp_employees_v1",
+      {},
+      "right",
+    );
+    expect(JSON.parse(mergedRuns || "{}")).toEqual({});
+    expect(JSON.parse(mergedEmployees || "[]")).toEqual([]);
+    expect(loadEmployees([]).length).toBe(0);
+    expect(loadPayroll(currentPeriodKey()).filter((row) => !row.isDemo)).toHaveLength(0);
+    localStorage.removeItem(HR_RESET_FLAG_KEY);
+    localStorage.removeItem(HR_RESET_PUSH_KEY);
   });
 
   it("zeros HR operational data and keeps google connection settings", () => {

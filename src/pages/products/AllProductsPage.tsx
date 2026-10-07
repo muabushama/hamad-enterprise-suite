@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Edit, Eye, ImageIcon, LayoutGrid, LayoutList, Trash2 } from "lucide-react";
+import { Edit, Eye, ImageIcon, LayoutGrid, LayoutList, Trash2, Upload } from "lucide-react";
 import {
   loadCatalog,
   DEFAULT_CATALOG,
@@ -12,6 +12,8 @@ import {
   CATALOG_UPDATED_EVENT,
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
+import { applyCatalogSheetBuffer, downloadCatalogXlsx } from "@/lib/productCatalogSheetIo";
+import { flushCloudSyncNow } from "@/lib/cloudSync";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { toast } from "sonner";
@@ -47,7 +49,9 @@ function productCode(p: CatalogProduct): string {
 export default function AllProductsPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const fileRef = useRef<HTMLInputElement>(null);
   const [tick, setTick] = useState(0);
+  const [importing, setImporting] = useState(false);
   const [deleteItem, setDeleteItem] = useState<CatalogProduct | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() => loadViewMode());
   const [filters, setFilters] = useState<InventoryFilters>({ stockState: "all" });
@@ -107,6 +111,38 @@ export default function AllProductsPage() {
 
   const openCard = (row: CatalogProduct) => navigate(`/products/${row.id}/card`);
   const openEdit = (row: CatalogProduct) => navigate(`/products/${row.id}/edit`);
+
+  const exportCatalogSheet = () => {
+    downloadCatalogXlsx(loadCatalog(DEFAULT_CATALOG), "المنتجات.xlsx");
+  };
+
+  const importCatalogSheet = async (file: File) => {
+    setImporting(true);
+    try {
+      const result = applyCatalogSheetBuffer(await file.arrayBuffer());
+      void flushCloudSyncNow().catch(() => {});
+      const ok: string[] = [];
+      if (result.added) ok.push(`أُضيف ${result.added.toLocaleString("ar-EG")}`);
+      if (result.updated) ok.push(`اتحدّث ${result.updated.toLocaleString("ar-EG")}`);
+      if (ok.length) toast.success(`${ok.join(" · ")} — اتعمل mapping على أعمدة الشيت`);
+      else if (!result.rejected.length) toast.message("لا تغييرات في الشيت");
+      if (result.rejected.length) {
+        const sample = result.rejected
+          .slice(0, 3)
+          .map((r) => `صف ${r.row}${r.sku ? ` (${r.sku})` : ""}: ${r.message}`)
+          .join(" — ");
+        toast.error(`اترفض ${result.rejected.length.toLocaleString("ar-EG")} صف. ${sample}`);
+      }
+      if (result.warnings.length) {
+        toast.warning(result.warnings.slice(0, 2).join(" — "));
+      }
+      setTick((t) => t + 1);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "تعذر قراءة ملف الإكسل");
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const actionButtons = (row: CatalogProduct) => (
     <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
@@ -224,10 +260,22 @@ export default function AllProductsPage() {
     <div className="space-y-6">
       <PageHeader
         title="جميع المنتجات"
-        subtitle="كل منتجات الكتالوج مع الكمية المتاحة للبيع"
+        subtitle="كل منتجات الكتالوج مع الكمية المتاحة للبيع — التصدير والرفع نفس شيت الإكسل"
         actionLabel="إضافة منتج"
         onAction={() => navigate("/products/new")}
         onPrint={() => printTable({ title: "جميع المنتجات", columns, data: rows })}
+        onExportExcel={exportCatalogSheet}
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".xlsx,.xls"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importCatalogSheet(file);
+        }}
       />
 
       <div className="grid gap-3 rounded-xl border bg-card p-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -337,7 +385,19 @@ export default function AllProductsPage() {
             ? ` · ${report.totals.lowStock.toLocaleString("ar-EG")} منخفض`
             : ""}
         </p>
-        <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5"
+            disabled={importing}
+            onClick={() => fileRef.current?.click()}
+          >
+            <Upload className="h-4 w-4" />
+            {importing ? "جاري الرفع…" : "رفع شيت"}
+          </Button>
+          <div className="inline-flex rounded-lg border bg-muted/40 p-0.5">
           <Button
             type="button"
             size="sm"
@@ -358,6 +418,7 @@ export default function AllProductsPage() {
             <LayoutGrid className="h-4 w-4" />
             كروت
           </Button>
+          </div>
         </div>
       </div>
 

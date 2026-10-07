@@ -144,6 +144,7 @@ const PATH_PERMISSIONS: { prefix: string; key: PermissionKey }[] = [
   { prefix: "/hr/leaves", key: "manageLeaves" },
   { prefix: "/hr/payroll-2", key: "managePayroll" },
   { prefix: "/hr/payroll", key: "managePayroll" },
+  { prefix: "/hr/debts", key: "managePayroll" },
   { prefix: "/hr/tasks", key: "manageTasks" },
   { prefix: "/hr/kpis", key: "managePerformance" },
   { prefix: "/messages", key: "manageMessages" },
@@ -185,6 +186,7 @@ const MENU_ITEM_PERMISSION: Record<string, PermissionKey> = {
   "/hr/employees/holidays": "managePolicy",
   "/hr/payroll": "managePayroll",
   "/hr/payroll-2": "managePayroll",
+  "/hr/debts": "managePayroll",
   "/hr/tasks": "manageTasks",
   "/hr/kpis": "managePerformance",
   "/messages": "manageMessages",
@@ -281,7 +283,7 @@ export function filterMenuByPermissions<T extends { items: { url: string }[] }>(
 export function firstAllowedStaffPath(perms: PermissionMap): string {
   if (perms.manageAttendance) return "/hr/attendance";
   if (perms.manageEmployees) return "/hr/employees";
-  if (perms.managePayroll) return "/hr/payroll";
+  if (perms.managePayroll) return "/hr/payroll-2";
   if (perms.manageSales) return "/sales/invoices";
   if (perms.manageWarehouses) return "/warehouse/inventory";
   if (perms.manageFinance) return "/finance/treasury";

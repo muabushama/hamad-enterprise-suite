@@ -1,8 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
-import { durableSet, restoreDurableBackup } from "@/lib/durableLocalBackup";
+import { durableDelete, durableSet, restoreDurableBackup } from "@/lib/durableLocalBackup";
 import { ERP_CLOUD_ORIGIN, ERP_SYNC_API_URL } from "@/lib/cloudEndpoints";
-import { EMPTY_ARRAY_KEYS, isPreservedWipeKey, listHrWipeKeys } from "@/lib/systemDataBackup";
+import { HR_DIRECT_FLAG_KEY, HR_DIRECT_KEY_SET } from "@/lib/hrDirectKeys";
+import { EMPTY_ARRAY_KEYS, isPreservedWipeKey, listHrWipeKeys, HR_RESET_PUSH_KEY, GOOGLE_PAYROLL_RESET_PUSH_KEY, GOOGLE_PAYROLL_WIPE_KEYS } from "@/lib/systemDataBackup";
 import { compactStorageValue, isQuotaExceededError, reclaimLocalStorageSpace, warnQuotaOnce } from "@/lib/localStorageQuota";
+import { ERP_EMPLOYEES_CHANGED_EVENT, purgeDefaultSeedEmployeesFromStorage, sanitizeEmployeesStorageValue } from "@/lib/employeesStorage";
 import {
   ERP_SYNC_TOMBSTONE_KEY,
   PAYROLL_SHEET_REMOVED_SYNC_KEY,
@@ -51,10 +53,20 @@ const EXCLUDED_KEYS = new Set([
   "erp_client_ready_v2",
   "erp_low_stock_notified_v1",
   "erp_ai_learning_v1",
+  "erp_hr_reset_v20261001",
+  "erp_hr_reset_v20261002",
+  "erp_hr_reset_push_v20261002",
+  "erp_hr_reset_at_ms",
+  "erp_google_payroll_reset_v20261003",
+  "erp_google_payroll_reset_push_v20261003",
+  "erp_google_payroll_cleared_v1",
+  "erp_google_payroll_wiped_sheets_v1",
+  HR_DIRECT_FLAG_KEY,
 ]);
 
 type SyncMeta = Record<string, number>;
 type SyncRow = { storage_key: string; value: string; updated_at_ms: number };
+export type CloudSyncKvRow = SyncRow;
 type SyncBackend = "api" | "supabase" | "none";
 type PendingChange =
   | { kind: "set"; value: string; updated_at_ms: number }
@@ -62,6 +74,8 @@ type PendingChange =
 
 let bridgeInstalled = false;
 let applyingRemote = false;
+let nativeSetItem: typeof Storage.prototype.setItem | null = null;
+let nativeRemoveItem: typeof Storage.prototype.removeItem | null = null;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let backend: SyncBackend = "none";
@@ -89,6 +103,23 @@ let realtimeGen = 0;
 let pullDebounce: ReturnType<typeof setTimeout> | null = null;
 let lastRemoteKeysAt = 0;
 const lastRemoteKeys = new Set<string>();
+const LOCAL_PIN_UNTIL = new Map<string, number>();
+const DEFAULT_LOCAL_PIN_MS = 8_000;
+
+/** يمنع سحب سحابة أقدم من مسح كتابة محلية حديثة (راتب الشيت → الموظفين) */
+export function pinLocalSyncKey(key: string, ms = DEFAULT_LOCAL_PIN_MS) {
+  if (!key) return;
+  LOCAL_PIN_UNTIL.set(key, Date.now() + Math.max(0, ms));
+}
+
+export function isLocalSyncKeyPinned(key: string): boolean {
+  const until = LOCAL_PIN_UNTIL.get(key) || 0;
+  if (until <= Date.now()) {
+    LOCAL_PIN_UNTIL.delete(key);
+    return false;
+  }
+  return true;
+}
 
 function markRecentRemoteKeys(keys: string[]) {
   lastRemoteKeysAt = Date.now();
@@ -152,16 +183,28 @@ function apiBase(): string {
 function apiHeaders(extra?: Record<string, string>): Record<string, string> {
   const token = import.meta.env.VITE_ERP_API_TOKEN;
   return {
+    "Cache-Control": "no-cache",
+    Pragma: "no-cache",
     ...(extra || {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
+}
+
+function cacheBustUrl(url: string) {
+  const join = url.includes("?") ? "&" : "?";
+  return `${url}${join}t=${Date.now()}`;
 }
 
 async function fetchJson(url: string, init?: RequestInit, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
+    const headers = {
+      "Cache-Control": "no-cache",
+      Pragma: "no-cache",
+      ...(init?.headers as Record<string, string> | undefined),
+    };
+    const response = await fetch(url, { ...init, cache: "no-store", headers, signal: controller.signal });
     const text = await response.text();
     let body: Record<string, unknown> = {};
     try {
@@ -354,6 +397,7 @@ async function pushKeysSupabase(rows: Array<{ key: string; value: string; update
 async function pushKeyApi(key: string, value: string, updatedAtMs = Date.now()): Promise<SyncRow | null> {
   const response = await fetch(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}`, {
     method: "PUT",
+    cache: "no-store",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ key, value, updated_at_ms: updatedAtMs }),
   });
@@ -368,6 +412,7 @@ async function pushKeysApi(rows: Array<{ key: string; value: string; updated_at_
   if (!rows.length) return [];
   const response = await fetch(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}`, {
     method: "POST",
+    cache: "no-store",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       keys: rows.map((row) => ({
@@ -408,8 +453,10 @@ async function fetchCloudVersion(): Promise<number> {
   try {
     const url =
       backend === "api"
-        ? `${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}&meta=1`
-        : `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/erp_sync_kv?select=updated_at_ms&workspace_id=eq.${encodeURIComponent(WORKSPACE_ID)}&order=updated_at_ms.desc&limit=1`;
+        ? cacheBustUrl(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}&meta=1`)
+        : cacheBustUrl(
+            `${import.meta.env.VITE_SUPABASE_URL}/rest/v1/erp_sync_kv?select=updated_at_ms&workspace_id=eq.${encodeURIComponent(WORKSPACE_ID)}&order=updated_at_ms.desc&limit=1`,
+          );
     const { response, body } = await fetchJson(
       url,
       backend === "supabase"
@@ -446,8 +493,10 @@ async function fetchCloudRows(incremental = true): Promise<SyncRow[]> {
 
   if (backend === "api") {
     const since = incremental ? readLastSeen() : 0;
-    const url = `${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}${since > 0 ? `&since=${since}` : ""}`;
-    const response = await fetch(url, { headers: apiHeaders() });
+    const url = cacheBustUrl(
+      `${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}${since > 0 ? `&since=${since}` : ""}`,
+    );
+    const response = await fetch(url, { cache: "no-store", headers: apiHeaders() });
     if (!response.ok) throw new Error(`pull failed (${response.status})`);
     const body = await response.json();
     const rows = Array.isArray(body?.keys) ? body.keys : [];
@@ -640,8 +689,64 @@ export async function flushCloudSyncNow() {
   await flushQueues();
 }
 
+function employeeIdsFromValue(raw?: string | null): string[] {
+  try {
+    const parsed = JSON.parse(String(raw || "[]")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => (item && typeof item === "object" ? String((item as { id?: unknown }).id || "") : ""))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+async function readCloudEmployeeValue(): Promise<string | null> {
+  if (backend === "supabase") {
+    const { data, error } = await db
+      .from("erp_sync_kv")
+      .select("value")
+      .eq("workspace_id", WORKSPACE_ID)
+      .eq("storage_key", "erp_employees_v1")
+      .maybeSingle();
+    if (error) throw error;
+    return data?.value == null ? null : String(data.value);
+  }
+  const rows = await fetchCloudRows(false);
+  return rows.find((row) => row.storage_key === "erp_employees_v1")?.value ?? null;
+}
+
+export async function pushEmployeesNow(): Promise<void> {
+  const key = "erp_employees_v1";
+  const value = typeof localStorage === "undefined" ? null : localStorage.getItem(key);
+  if (value == null || isAbsentSyncValue(value)) {
+    throw new Error("لا توجد قائمة موظفين للرفع");
+  }
+  if (!hasCloudSync()) {
+    throw new Error("المزامنة السحابية غير متاحة على الجهاز ده. الموظف اتحفظ هنا فقط.");
+  }
+  queueCloudPush(key, value);
+  await flushCloudSyncNow();
+  const remote = await readCloudEmployeeValue();
+  const localIds = employeeIdsFromValue(value);
+  const remoteIds = new Set(employeeIdsFromValue(remote));
+  const missing = localIds.filter((id) => !remoteIds.has(id));
+  if (missing.length) {
+    throw new Error(`الموظف ما وصلش السحابة: ${missing.join("، ")}`);
+  }
+}
+
+export function withApplyingRemote(fn: () => void) {
+  applyingRemote = true;
+  try {
+    fn();
+  } finally {
+    applyingRemote = false;
+  }
+}
+
 export function queueCloudPush(key: string, value: string) {
-  if (applyingRemote || !shouldSyncKey(key)) return;
+  if (!shouldSyncKey(key)) return;
   const updatedAtMs = Date.now();
   touchMeta(key, updatedAtMs);
   persistSet(key, value, updatedAtMs);
@@ -652,7 +757,7 @@ export function queueCloudPush(key: string, value: string) {
 }
 
 function queueCloudRemove(key: string) {
-  if (applyingRemote || !shouldSyncKey(key)) return;
+  if (!shouldSyncKey(key)) return;
   const updatedAtMs = Date.now();
   touchMeta(key, updatedAtMs);
   persistRemove(key, updatedAtMs);
@@ -675,17 +780,19 @@ function notifyRemoteChange() {
 }
 
 function writeLocalProtected(key: string, value: string) {
-  const stored = value === "" ? "" : compactStorageValue(key, value);
+  const stored = value === "" ? "" : compactStorageValue(key, key === "erp_employees_v1" ? sanitizeEmployeesStorageValue(value) : value);
+  const setNative = nativeSetItem || Storage.prototype.setItem;
+  const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
   try {
-    if (stored === "") Storage.prototype.removeItem.call(localStorage, key);
-    else Storage.prototype.setItem.call(localStorage, key, stored);
+    if (stored === "") removeNative.call(localStorage, key);
+    else setNative.call(localStorage, key, stored);
   } catch (error) {
     if (isQuotaExceededError(error)) {
       warnQuotaOnce(key, error);
       reclaimLocalStorageSpace();
       try {
-        if (stored === "") Storage.prototype.removeItem.call(localStorage, key);
-        else Storage.prototype.setItem.call(localStorage, key, compactStorageValue(key, stored));
+        if (stored === "") removeNative.call(localStorage, key);
+        else setNative.call(localStorage, key, compactStorageValue(key, stored));
       } catch (retry) {
         warnQuotaOnce(key, retry);
         console.warn("[cloudSync] skipped local write", key, retry);
@@ -696,7 +803,59 @@ function writeLocalProtected(key: string, value: string) {
       return;
     }
   }
-  void durableSet(key, stored);
+  void (stored === "" ? durableDelete(key) : durableSet(key, stored));
+  if (key === "erp_employees_v1" && typeof window !== "undefined") {
+    window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
+  }
+}
+
+/** Wipe local KV + meta/outbox without queuing a cloud push (native writes). */
+export function clearLocalSyncKeys(keys: string[], opts?: { clearLastSeen?: boolean }) {
+  applyingRemote = true;
+  try {
+    const meta = readMeta();
+    for (const key of keys) {
+      writeLocalProtected(key, "");
+      discardPending(key);
+      delete meta[key];
+    }
+    writeMeta(meta);
+    if (opts?.clearLastSeen) {
+      const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
+      removeNative.call(localStorage, LAST_SEEN_KEY);
+    }
+  } finally {
+    applyingRemote = false;
+  }
+}
+
+/** Write remote values as-is. No last_seen cursor, no LWW skip, no pin skip. */
+export function applyAuthoritativeSyncRows(rows: CloudSyncKvRow[]): boolean {
+  if (!rows.length) return false;
+  let changed = false;
+  const meta = readMeta();
+  suppressTabBroadcast = true;
+  applyingRemote = true;
+  try {
+    for (const row of rows) {
+      if (!shouldSyncKey(row.storage_key)) continue;
+      const remoteValue = row.value ?? "";
+      const remoteTs = Number(row.updated_at_ms) || 0;
+      const localVal = localStorage.getItem(row.storage_key);
+      if (remoteValue !== localVal && !(remoteValue === "" && localVal === null)) {
+        writeLocalProtected(row.storage_key, remoteValue);
+        changed = true;
+      }
+      meta[row.storage_key] = remoteTs;
+      discardPending(row.storage_key);
+    }
+    writeMeta(meta);
+    if (changed) notifyRemoteChange();
+    return changed;
+  } finally {
+    applyingRemote = false;
+    suppressTabBroadcast = false;
+  }
 }
 
 async function broadcastCommittedKeys(keys: Iterable<string>) {
@@ -730,6 +889,10 @@ function keepPendingSet(key: string, value: string, updatedAtMs: number) {
 function applyRemoteValue(key: string, value: string, updatedAtMs: number) {
   if (!shouldSyncKey(key)) return;
   applyRemoteRows([{ storage_key: key, value, updated_at_ms: updatedAtMs }]);
+}
+
+export function applyRemoteSyncRows(rows: SyncRow[]): boolean {
+  return applyRemoteRows(rows);
 }
 
 function applyRemoteRows(rows: SyncRow[], _forceRemote = false): boolean {
@@ -778,6 +941,14 @@ function applyRemoteRows(rows: SyncRow[], _forceRemote = false): boolean {
       const localTs = meta[row.storage_key] || 0;
       const pending = readOutbox()[row.storage_key];
       const localVal = pending?.kind === "set" ? pending.value : localStorage.getItem(row.storage_key);
+      if (isLocalSyncKeyPinned(row.storage_key)) {
+        const keep = localVal ?? remoteValue;
+        if (keep != null) {
+          keepPendingSet(row.storage_key, keep, Math.max(pending?.updated_at_ms || 0, localTs, Date.now()));
+        }
+        meta[row.storage_key] = Math.max(remoteTs, localTs, Date.now());
+        continue;
+      }
       const structuredMerge =
         row.storage_key !== PAYROLL_SHEET_REMOVED_SYNC_KEY &&
         Boolean(
@@ -887,6 +1058,47 @@ export async function pullCloudData(full = false): Promise<void> {
 
 export async function wipeCloudData(): Promise<void> {
   await pushEmptyOperationalKeys();
+}
+
+export async function ensureHrResetAfterCloud(): Promise<void> {
+  if (typeof localStorage === "undefined") return;
+  // متصفح جديد / Incognito يسحب السحابة. رفع الفاضي للزر فقط.
+  if (localStorage.getItem(HR_RESET_PUSH_KEY) === "pending") {
+    localStorage.setItem(HR_RESET_PUSH_KEY, "done");
+  }
+  if (localStorage.getItem(GOOGLE_PAYROLL_RESET_PUSH_KEY) === "pending") {
+    localStorage.setItem(GOOGLE_PAYROLL_RESET_PUSH_KEY, "done");
+  }
+}
+
+export async function pushEmptyGooglePayrollKeys(): Promise<void> {
+  if (!hasCloudSync()) return;
+  const ts = Date.now();
+  const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
+  for (const key of GOOGLE_PAYROLL_WIPE_KEYS) {
+    if (!shouldSyncKey(key)) continue;
+    const value = localStorage.getItem(key);
+    if (value == null) continue;
+    touchMeta(key, ts);
+    pending.push({ key, value, updated_at_ms: ts });
+  }
+  if (!pending.length) return;
+  if (backend === "supabase" && pending.length > 1) {
+    try {
+      const savedRows = await pushKeysSupabase(pending);
+      bumpLastSeen(savedRows);
+      return;
+    } catch (error) {
+      console.warn("[cloudSync] google payroll wipe supabase batch failed", error);
+    }
+  }
+  for (const row of pending) {
+    try {
+      await pushKey(row.key, row.value, row.updated_at_ms);
+    } catch (error) {
+      console.warn("[cloudSync] google payroll wipe push failed", row.key, error);
+    }
+  }
 }
 
 export async function pushEmptyHrKeys(): Promise<void> {
@@ -1005,7 +1217,8 @@ function subscribeRealtime() {
         if (!row?.storage_key) return;
         if (payload.eventType === "DELETE") return;
         if (typeof row.value === "string") {
-          applyRemoteValue(row.storage_key, row.value, Number(row.updated_at_ms) || Date.now());
+          const remoteTs = Number(row.updated_at_ms);
+          applyRemoteValue(row.storage_key, row.value, Number.isFinite(remoteTs) && remoteTs > 0 ? remoteTs : 0);
         }
       }
     );
@@ -1179,10 +1392,12 @@ export function installStorageCloudBridge() {
   const originalSetItem = proto.setItem;
   const originalGetItem = proto.getItem;
   const originalRemoveItem = proto.removeItem;
+  nativeSetItem = originalSetItem;
+  nativeRemoveItem = originalRemoveItem;
 
   proto.setItem = function setItem(key: string, value: string) {
     let stored = this === localStorage ? compactStorageValue(key, value) : value;
-    if (this === localStorage && shouldSyncKey(key) && !applyingRemote && key !== ERP_SYNC_TOMBSTONE_KEY) {
+    if (this === localStorage && shouldSyncKey(key) && key !== ERP_SYNC_TOMBSTONE_KEY) {
       const previous = originalGetItem.call(this, key);
       const prepared = prepareStoredArrayValue(key, previous, stored, readTombstones());
       stored = compactStorageValue(key, prepared.value);
@@ -1222,22 +1437,29 @@ export function installStorageCloudBridge() {
   };
 }
 
-export async function pushAllLocalData(): Promise<void> {
-  if (!hasCloudSync()) return;
-
+export function collectLocalPushRows(): Array<{ key: string; value: string; updated_at_ms: number }> {
   const meta = readMeta();
+  const outbox = readOutbox();
   const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
-
   for (let i = 0; i < localStorage.length; i += 1) {
     const key = localStorage.key(i);
     if (!key || !shouldSyncKey(key)) continue;
+    if (HR_DIRECT_KEY_SET.has(key) && outbox[key]?.kind !== "set") continue;
     const value = localStorage.getItem(key);
     if (value === null || isAbsentSyncValue(value)) continue;
     if (value.trim() === "[]" || value.trim() === "{}") continue;
+    const localTs = Number(meta[key]) || 0;
+    if (!localTs) continue;
     const filtered = applyTombstonesToValue(key, value, readTombstones());
-    const localTs = meta[key] || Date.now();
     pending.push({ key, value: filtered, updated_at_ms: localTs });
   }
+  return pending;
+}
+
+export async function pushAllLocalData(): Promise<void> {
+  if (!hasCloudSync()) return;
+
+  const pending = collectLocalPushRows();
 
   if (!pending.length) return;
 
@@ -1294,7 +1516,7 @@ async function importCloudflareToSupabaseOnce(): Promise<void> {
 
   try {
     const { response, body } = await fetchJson(
-      `${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}&export=1`,
+      cacheBustUrl(`${apiBase()}?workspace=${encodeURIComponent(WORKSPACE_ID)}&export=1`),
       undefined,
       20000,
     );
@@ -1323,28 +1545,58 @@ async function importCloudflareToSupabaseOnce(): Promise<void> {
   Storage.prototype.setItem.call(localStorage, CLOUDFLARE_MIGRATED_KEY, "supabase");
 }
 
+let markCloudHydrated: (ok: boolean) => void = () => undefined;
+const cloudHydratePromise = new Promise<boolean>((resolve) => {
+  markCloudHydrated = resolve;
+});
+let cloudHydrateStarted = false;
+
+export function whenCloudHydrated(): Promise<boolean> {
+  return cloudHydratePromise;
+}
+
 export async function initializeCloudSync(): Promise<void> {
-  installStorageCloudBridge();
-  installLifecycleHooks();
-  try {
-    await restoreDurableBackup();
-  } catch (error) {
-    console.warn("[cloudSync] durable restore failed", error);
-  }
-  backend = await detectBackend();
-  if (!hasCloudSync()) {
-    console.warn("[cloudSync] cloud sync unavailable — data stays on this device only");
+  if (cloudHydrateStarted) {
+    await cloudHydratePromise;
     return;
   }
-  await importCloudflareToSupabaseOnce();
-  await pullCloudData(false);
-  await flushQueues();
-  await pushAllLocalData();
-  installTabBroadcast();
-  subscribeRealtime();
-  startPolling();
-  notifyRemoteChange();
-  console.info(`[cloudSync] live sync via ${backendLabel} workspace=${WORKSPACE_ID}`);
+  cloudHydrateStarted = true;
+  try {
+    installStorageCloudBridge();
+    installLifecycleHooks();
+    try {
+      await restoreDurableBackup();
+    } catch (error) {
+      console.warn("[cloudSync] durable restore failed", error);
+    }
+    try {
+      const { purgePoisonedHrCursor } = await import("@/lib/hrDirectFetch");
+      await purgePoisonedHrCursor();
+    } catch (error) {
+      console.warn("[cloudSync] HR direct purge failed", error);
+    }
+    purgeDefaultSeedEmployeesFromStorage();
+    backend = await detectBackend();
+    await ensureHrResetAfterCloud();
+    if (!hasCloudSync()) {
+      console.warn("[cloudSync] cloud sync unavailable — data stays on this device only");
+      markCloudHydrated(true);
+      return;
+    }
+    await importCloudflareToSupabaseOnce();
+    await pullCloudData(false);
+    await flushQueues();
+    await pushAllLocalData();
+    installTabBroadcast();
+    subscribeRealtime();
+    startPolling();
+    notifyRemoteChange();
+    console.info(`[cloudSync] live sync via ${backendLabel} workspace=${WORKSPACE_ID}`);
+    markCloudHydrated(true);
+  } catch (error) {
+    console.warn("[cloudSync] initialize failed", error);
+    markCloudHydrated(false);
+  }
 }
 
 export const ERP_CLOUD_SYNC_EVENT = SYNC_EVENT;

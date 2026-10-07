@@ -23,6 +23,7 @@ import {
 import { priceForUnit, ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { loadCategoryTree, productMatchesCategory } from "@/lib/categoriesStorage";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
+import { STOCK_UPDATED_EVENT } from "@/lib/stockMovementsStorage";
 
 export type InvoiceLine = {
   id: string;
@@ -151,9 +152,11 @@ export function useInvoiceSuggestions(
   useEffect(() => {
     const bump = () => setCatalogTick((n) => n + 1);
     window.addEventListener(CATALOG_UPDATED_EVENT, bump);
+    window.addEventListener(STOCK_UPDATED_EVENT, bump);
     window.addEventListener("erp-cloud-data-updated", bump);
     return () => {
       window.removeEventListener(CATALOG_UPDATED_EVENT, bump);
+      window.removeEventListener(STOCK_UPDATED_EVENT, bump);
       window.removeEventListener("erp-cloud-data-updated", bump);
     };
   }, []);

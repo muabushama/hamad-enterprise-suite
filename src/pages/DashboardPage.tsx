@@ -119,7 +119,7 @@ export default function DashboardPage() {
             value="كشوف ومراجعة"
             icon={DollarSign}
             iconColor="bg-success/10 text-success"
-            onClick={() => navigate("/hr/payroll")}
+            onClick={() => navigate("/hr/payroll-2")}
           />
           <StatCard
             title="رفع شيت المرتبات"

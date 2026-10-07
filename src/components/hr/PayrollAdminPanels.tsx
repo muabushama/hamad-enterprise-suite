@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +15,7 @@ import {
   type EmployeeDebt,
   type IslamPayrollSettings,
 } from "@/lib/payrollIslamStorage";
-import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { ERP_EMPLOYEES_CHANGED_EVENT, loadEmployees } from "@/lib/employeesStorage";
 import { fmtMoney, n, type TaxBracket } from "@/lib/islamPayrollEngine";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
 import { AdminAdvanceInbox } from "@/components/hr/EmployeeAdvancesCard";
@@ -209,7 +209,7 @@ function Field({
 
 export function PayrollCustomItemsPanel({ canEdit, onChanged }: { canEdit: boolean; onChanged: () => void }) {
   const [items, setItems] = useState<CustomPayrollItem[]>(() => loadCustomPayrollItems());
-  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const employees = loadEmployees([]);
 
   const persist = (next: CustomPayrollItem[]) => {
     setItems(next);
@@ -333,7 +333,16 @@ export function PayrollCustomItemsPanel({ canEdit, onChanged }: { canEdit: boole
 
 export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { canEdit: boolean; actor?: string; onChanged?: () => void }) {
   const [rows, setRows] = useState<EmployeeDebt[]>(() => loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
-  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const [employees, setEmployees] = useState(() => loadEmployees([]));
+
+  useEffect(() => {
+    const refresh = () => {
+      setEmployees(loadEmployees([]));
+      setRows(loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
+    };
+    window.addEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
+    return () => window.removeEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
+  }, []);
 
   const persist = (next: EmployeeDebt[]) => {
     setRows(next);
@@ -359,7 +368,10 @@ export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { can
             size="sm"
             onClick={() => {
               const e = employees[0];
-              if (!e) return;
+              if (!e) {
+                toast.error("أضف موظفين أولاً");
+                return;
+              }
               persist([
                 ...rows,
                 {

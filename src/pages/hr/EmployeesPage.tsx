@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -11,20 +11,49 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
   loadEmployees,
   saveEmployees,
-  DEFAULT_EMPLOYEES,
+  ERP_EMPLOYEES_CHANGED_EVENT,
   type StoredEmployee,
 } from "@/lib/employeesStorage";
-import { removeEmployeePayrollRow } from "@/lib/payrollEmployeeSync";
+import { payslipRowForEmployee, removeEmployeePayrollRow } from "@/lib/payrollEmployeeSync";
 import { ERP_CLOUD_SYNC_EVENT, flushCloudSyncNow, pushEmptyHrKeys } from "@/lib/cloudSync";
+import { refreshHrFromServer, useHrServerRefresh } from "@/lib/hrDirectFetch";
+import { currentPeriodKey, ERP_PAYROLL_CHANGED_EVENT } from "@/lib/payrollStorage";
+import { ERP_GOOGLE_PAYROLL_EVENT, loadGooglePayrollRun } from "@/lib/googlePayrollStorage";
+import { getGooglePayrollFocusPeriod, installGooglePayrollLiveSync } from "@/lib/googlePayrollSync";
+import { employeeMatchesPayrollCode } from "@/lib/payrollRowMatch";
+import { dailySalaryOf } from "@/lib/employeeSalaryLedger";
+import { fmtMoney } from "@/lib/islamPayrollEngine";
 import { wipeHrOperationalData } from "@/lib/systemDataBackup";
 import { useAuth } from "@/hooks/useAuth";
 
+function employeeListSalary(emp: StoredEmployee): string {
+  const periods = [getGooglePayrollFocusPeriod(), currentPeriodKey()].filter(Boolean);
+  const unique = [...new Set(periods)];
+  for (const periodKey of unique) {
+    const grow = loadGooglePayrollRun(periodKey)?.rows.find(
+      (row) => row.employeeId === emp.id || row.id === emp.id || employeeMatchesPayrollCode(emp, row.code),
+    );
+    const fromGoogle = String(grow?.computed?.baseSalary || grow?.baseSalary || "").trim();
+    if (fromGoogle) return fromGoogle;
+  }
+  for (const periodKey of unique) {
+    const slip = String(payslipRowForEmployee(emp.id, periodKey)?.baseSalary || "").trim();
+    if (slip) return slip;
+  }
+  return String(emp.salary || "").trim();
+}
+
 export default function EmployeesPage() {
   const navigate = useNavigate();
-  const { isAdmin } = useAuth();
-  const [employees, setEmployees] = useState<StoredEmployee[]>(() =>
-    loadEmployees(DEFAULT_EMPLOYEES)
-  );
+  const { isAdmin, isHrStaff, isEmployeePortal } = useAuth();
+  const canSyncGoogle = (isAdmin || isHrStaff) && !isEmployeePortal;
+
+  useEffect(() => {
+    if (canSyncGoogle) installGooglePayrollLiveSync();
+  }, [canSyncGoogle]);
+  const [employees, setEmployees] = useState<StoredEmployee[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<StoredEmployee | null>(null);
   const [wipingHr, setWipingHr] = useState(false);
@@ -50,20 +79,55 @@ export default function EmployeesPage() {
     }
   };
 
+  const reload = useCallback(() => setEmployees(loadEmployees([])), []);
+
+  const afterServerRefresh = useCallback((ok: boolean) => {
+    reload();
+    setLoading(false);
+    if (!ok && loadEmployees([]).length === 0) {
+      setLoadError("تعذر جلب الموظفين من السحابة");
+    } else if (ok) {
+      setLoadError(null);
+    }
+  }, [reload]);
+
+  useHrServerRefresh(true, afterServerRefresh);
+
+  const retryLoad = useCallback(async () => {
+    setLoading(true);
+    try {
+      await refreshHrFromServer();
+      afterServerRefresh(true);
+    } catch {
+      afterServerRefresh(false);
+    }
+  }, [afterServerRefresh]);
+
   useEffect(() => {
-    const reload = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));
     const onSync = () => {
       const el = document.activeElement;
       if (el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) return;
       reload();
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, onSync);
+    window.addEventListener(ERP_EMPLOYEES_CHANGED_EVENT, reload);
+    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, reload);
+    window.addEventListener(ERP_GOOGLE_PAYROLL_EVENT, reload);
     window.addEventListener("focus", reload);
     return () => {
       window.removeEventListener(ERP_CLOUD_SYNC_EVENT, onSync);
+      window.removeEventListener(ERP_EMPLOYEES_CHANGED_EVENT, reload);
+      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, reload);
+      window.removeEventListener(ERP_GOOGLE_PAYROLL_EVENT, reload);
       window.removeEventListener("focus", reload);
     };
-  }, []);
+  }, [reload]);
+
+  const listRows = employees.map((emp) => {
+    const salary = employeeListSalary(emp);
+    const daily = dailySalaryOf(salary);
+    return { ...emp, salary, dailySalary: daily > 0 ? fmtMoney(daily) : "—" };
+  });
 
   const columns = [
     { key: "id", label: "كود الموظف" },
@@ -80,6 +144,7 @@ export default function EmployeesPage() {
     { key: "position", label: "الوظيفة" },
     { key: "phone", label: "الهاتف" },
     { key: "salary", label: "الراتب (ج.م)" },
+    { key: "dailySalary", label: "اليومي (÷30)" },
     {
       key: "loginEmail",
       label: "بريد الدخول",
@@ -140,7 +205,7 @@ export default function EmployeesPage() {
         actionLabel="موظف جديد"
         onAction={() => navigate("/hr/employees/new")}
         onPrint={() =>
-          printTable({ title: "الموظفين", columns, data: employees })
+          printTable({ title: "الموظفين", columns, data: listRows })
         }
       />
       <div className="flex flex-wrap gap-2">
@@ -164,9 +229,18 @@ export default function EmployeesPage() {
           </Button>
         ) : null}
       </div>
+      {loadError ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+          <span>{loadError}</span>
+          <Button variant="outline" size="sm" onClick={() => void retryLoad()} disabled={loading}>
+            إعادة المحاولة
+          </Button>
+        </div>
+      ) : null}
       <DataTable
         columns={columns}
-        data={employees}
+        data={listRows}
+        emptyMessage={loading ? "جارٍ جلب الموظفين…" : "لا توجد بيانات"}
         onRowClick={(row) => navigate(`/hr/employees/${row.id}`)}
       />
 
@@ -174,7 +248,7 @@ export default function EmployeesPage() {
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="حذف الموظف"
-        description="هيتم حذف الموظف من القائمة، ويتشال صفّه من شيت المرتبات عن طريق الكود بتاعه."
+        description="هيتم حذف الموظف من القائمة ومن كشف المرتبات في السيستم. لو صفّه لسه في شيت جوجل، لوّن الصف بالأحمر في الشيت واضغط «حذف نهائي» في رفع شيت المرتبات عشان يتمسح من الشيت كمان."
         onConfirm={() => {
           if (!deleteItem) return;
           removeEmployeePayrollRow(deleteItem);
@@ -185,7 +259,7 @@ export default function EmployeesPage() {
             setDeleteItem(null);
             return;
           }
-          toast.success("تم حذف الموظف وصفه من شيت المرتبات");
+          toast.success("تم حذف الموظف من السيستم");
           setDeleteItem(null);
         }}
       />

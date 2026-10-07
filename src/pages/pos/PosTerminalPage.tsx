@@ -35,18 +35,19 @@ import {
   type Customer,
 } from "@/lib/customersStorage";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
-import { getJournalEntries, createSalesInvoiceJournal, upsertCustomerReceiptJournal, createCustomerAdvanceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { getJournalEntries, createCustomerAdvanceJournal } from "@/lib/journalEntries";
+import { commitPosSale } from "@/lib/posSaleCommit";
 import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
 import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
-import { applySalesInvoiceStock, assertSalesStockAvailable } from "@/lib/invoiceStockOps";
+import { assertSalesStockAvailable } from "@/lib/invoiceStockOps";
 import { STOCK_UPDATED_EVENT } from "@/lib/stockMovementsStorage";
+import { hydratePosLiveQty, patchPosLiveQty, posStockKey, readPosLiveQty } from "@/lib/posLiveStock";
 import { CATALOG_UPDATED_EVENT } from "@/lib/productCatalogStorage";
 import {
   newHoldSessionId,
   upsertLineHold,
   releaseLineHold,
   releaseSessionHolds,
-  getSellableQty,
 } from "@/lib/salesHoldStorage";
 import { formatMoney, lineId, linesToStored } from "@/lib/invoiceFormUtils";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
@@ -57,7 +58,6 @@ import {
   ensurePosWalkInCustomer,
   loadPosInvoiceRows,
   posInvoiceAmount,
-  upsertPosInvoiceDoc,
   type PosPaymentMethod,
 } from "@/lib/posInvoicesStorage";
 import { localIsoDate } from "@/lib/invoiceFormUtils";
@@ -163,6 +163,7 @@ export default function PosTerminalPage() {
   const [reviewInvoice, setReviewInvoice] = useState<SalesInvoiceRow | null>(null);
   const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number; andPrint: boolean } | null>(null);
   const [stockTick, setStockTick] = useState(0);
+  const [liveQtyBySku, setLiveQtyBySku] = useState<Record<string, number>>({});
 
   const suggestions = useInvoiceSuggestions(search, saleType, undefined, {
     browseAll: true,
@@ -174,29 +175,46 @@ export default function PosTerminalPage() {
     [lines, discountAmount]
   );
 
-  /** المتاح للبيع لكل صنف = المخزون الفعلي ناقص حجوزات الجلسات التانية (بدون سلتنا) */
-  const sellableBySku = useMemo(() => {
-    const map = new Map<string, number>();
-    const skus = new Set<string>();
-    for (const s of suggestions) if (s.line.sku) skus.add(s.line.sku);
-    for (const l of lines) if (l.sku) skus.add(l.sku);
-    for (const sku of skus) map.set(sku, getSellableQty(sku, { excludeSessionId: holdSessionId }));
-    return map;
-  }, [suggestions, lines, holdSessionId, invoices, stockTick]);
+  const stockKey = (sku?: string, productId?: string) => posStockKey(sku, productId);
+
+  const liveSellable = (sku?: string, productId?: string) =>
+    readPosLiveQty(liveQtyBySku, sku, productId, holdSessionId);
 
   /** الكمية المحجوزة في سلتنا الحالية — الزوج يستهلك قطعتين */
   const cartQtyBySku = useMemo(() => {
     const map = new Map<string, number>();
     for (const l of lines) {
-      if (!l.sku) continue;
-      map.set(l.sku, (map.get(l.sku) || 0) + (l.side === "pair" ? l.qty * 2 : l.qty));
+      const key = stockKey(l.sku, l.productId);
+      if (!key) continue;
+      map.set(key, (map.get(key) || 0) + (l.side === "pair" ? l.qty * 2 : l.qty));
     }
     return map;
   }, [lines]);
 
-  const sellableFor = (sku?: string) => (sku ? sellableBySku.get(sku) ?? 0 : 0);
-  const remainingFor = (sku?: string) =>
-    sku ? Math.max(0, sellableFor(sku) - (cartQtyBySku.get(sku) || 0)) : 0;
+  const sellableFor = (sku?: string, productId?: string) => liveSellable(sku, productId);
+  const remainingFor = (sku?: string, productId?: string) => {
+    const key = stockKey(sku, productId);
+    return key ? Math.max(0, sellableFor(sku, productId) - (cartQtyBySku.get(key) || 0)) : 0;
+  };
+
+  const confirmBlocked = useMemo(() => {
+    if (!lines.length) return true;
+    const needByKey = new Map<string, { need: number; sku?: string; productId?: string }>();
+    for (const l of lines) {
+      const key = stockKey(l.sku, l.productId);
+      if (!key) return true;
+      const prev = needByKey.get(key);
+      needByKey.set(key, {
+        need: (prev?.need || 0) + (l.side === "pair" ? l.qty * 2 : l.qty),
+        sku: l.sku,
+        productId: l.productId,
+      });
+    }
+    for (const row of needByKey.values()) {
+      if (row.need > liveSellable(row.sku, row.productId) + 0.001) return true;
+    }
+    return false;
+  }, [lines, liveQtyBySku, holdSessionId]);
 
   const paidDefault = totals.total;
   const tenderedNum = tendered === "" ? paidDefault : Math.max(0, Number(tendered) || 0);
@@ -225,6 +243,14 @@ export default function PosTerminalPage() {
   }, []);
 
   useEffect(() => {
+    const keys = [
+      ...suggestions.map((s) => ({ sku: s.line.sku, productId: s.line.productId })),
+      ...lines.map((l) => ({ sku: l.sku, productId: l.productId })),
+    ];
+    setLiveQtyBySku((prev) => hydratePosLiveQty(prev, keys, holdSessionId));
+  }, [suggestions, lines, holdSessionId, stockTick]);
+
+  useEffect(() => {
     return () => releaseSessionHolds(holdSessionId);
   }, [holdSessionId]);
 
@@ -244,7 +270,8 @@ export default function PosTerminalPage() {
       toast.error(`«${s.line.name}» غير مربوط بصنف في المخزون`);
       return;
     }
-    const remaining = remainingFor(s.line.sku);
+    const key = stockKey(s.line.sku, s.line.productId);
+    const remaining = Math.max(0, liveSellable(s.line.sku, s.line.productId) - (key ? cartQtyBySku.get(key) || 0 : 0));
     const need = s.line.side === "pair" ? 2 : 1;
     if (remaining < need) {
       toast.error(`لا يوجد مخزون متاح لـ «${s.line.name}»`);
@@ -316,12 +343,13 @@ export default function PosTerminalPage() {
       prev.map((l) => {
         if (l.id !== id) return l;
         if (l.sku) {
+          const lineKey = stockKey(l.sku, l.productId);
           const others = prev.reduce((sum, row) => {
-            if (row.sku !== l.sku || row.id === l.id) return sum;
+            if (stockKey(row.sku, row.productId) !== lineKey || row.id === l.id) return sum;
             return sum + (row.side === "pair" ? row.qty * 2 : row.qty);
           }, 0);
           const perUnit = l.side === "pair" ? 2 : 1;
-          const limit = Math.max(0, Math.floor((sellableFor(l.sku) - others) / perUnit));
+          const limit = Math.max(0, Math.floor((liveSellable(l.sku, l.productId) - others) / perUnit));
           if (nextQty > limit) {
             toast.error(`الكمية المتاحة من «${l.name}» ${limit.toLocaleString("ar-EG")} فقط`);
             return l;
@@ -401,8 +429,9 @@ export default function PosTerminalPage() {
       return;
     }
     const invoiceItems = linesToStored(lines);
-    const stockLines = invoiceItems.map((it) => ({
+    const stockLines = lines.map((it) => ({
       sku: it.sku,
+      productId: it.productId,
       name: it.name,
       qty: it.qty,
       side: it.side,
@@ -410,6 +439,22 @@ export default function PosTerminalPage() {
     }));
     // الفحص قبل أي قيد — قبل كده كان القيد بيتعمل ثم يتلغى لما الصرف يفشل
     try {
+      const needByKey = new Map<string, { need: number; name: string; sku?: string; productId?: string }>();
+      for (const it of stockLines) {
+        const key = stockKey(it.sku, it.productId);
+        if (!key) {
+          throw new Error(`الصنف «${it.name}» غير مربوط بكود مخزون ولا يمكن إتمام البيع`);
+        }
+        const add = it.side === "pair" ? it.qty * 2 : it.qty;
+        const prev = needByKey.get(key);
+        needByKey.set(key, { need: (prev?.need || 0) + add, name: it.name, sku: it.sku, productId: it.productId });
+      }
+      for (const row of needByKey.values()) {
+        const live = liveSellable(row.sku, row.productId);
+        if (row.need > live + 0.001) {
+          throw new Error(`الصنف «${row.name}» غير متاح إلا ${live.toLocaleString("ar-EG")} — المطلوب ${row.need}`);
+        }
+      }
       assertSalesStockAvailable(stockLines, { holdSessionId });
     } catch (stockErr) {
       toast.error((stockErr as Error).message);
@@ -454,22 +499,17 @@ export default function PosTerminalPage() {
       branch,
       warehouse,
     };
+    let remaining = [] as { sku: string; productId?: string; remaining: number }[];
     try {
-      createSalesInvoiceJournal({
-        invoiceId: newInv.id,
+      const committed = commitPosSale({
+        invoice: newInv,
+        items: stockLines,
         customer: { id: customer.id, name: customer.name },
-        subtotal: totals.subtotal,
-        discount: totals.discount,
-        tax: 0,
-        statement: newInv.statement,
       });
-      upsertCustomerReceiptJournal({
-        customer: { id: customer.id, name: customer.name },
-        amount: paidTowardInvoice,
-        payTo: paymentMethod === "cash" ? "cash" : "bank",
-        reference: `PAY-${newInv.id}`,
-        statement: `تحصيل نقطة بيع ${newInv.id} — ${POS_PAYMENT_LABELS[paymentMethod]}`,
-      });
+      remaining = committed.remaining;
+      if (committed.errors.length) {
+        toast.error(committed.errors.join(" · "));
+      }
       if (overpayCredit > 0) {
         createCustomerAdvanceJournal({
           customer: { id: customer.id, name: customer.name },
@@ -480,36 +520,15 @@ export default function PosTerminalPage() {
         adjustCustomerWallet(customer.id, overpayCredit);
         setCustomers(listSalesParties());
       }
-      try {
-        applySalesInvoiceStock({
-          invoiceId: newInv.id,
-          items: stockLines,
-          note: customer.name,
-          date: newInv.date,
-        });
-      } catch (stockErr) {
-        voidInvoiceWithRelatedPayments(newInv.id, "sales");
-        if (overpayCredit > 0) {
-          createCustomerAdvanceJournal({
-            customer: { id: customer.id, name: customer.name },
-            amount: overpayCredit,
-            payTo: paymentMethod === "cash" ? "cash" : "bank",
-            reverse: true,
-            statement: `تسوية فائض ${newInv.id} بعد فشل الصرف`,
-          });
-          adjustCustomerWallet(customer.id, -overpayCredit);
-        }
-        throw stockErr;
-      }
     } catch (err) {
+      setInvoices(loadPosInvoiceRows());
       toast.error((err as Error).message);
       return;
     }
+    setLiveQtyBySku((prev) => patchPosLiveQty(prev, remaining));
     releaseSessionHolds(holdSessionId);
     setHoldSessionId(newHoldSessionId());
-    const next = [newInv, ...invoices];
-    setInvoices(next);
-    upsertPosInvoiceDoc(newInv);
+    setInvoices(loadPosInvoiceRows());
     setStockTick((t) => t + 1);
     setOverpayAsk(null);
     toast.success(
@@ -524,6 +543,7 @@ export default function PosTerminalPage() {
     if (andPrint) printPosReceipt(newInv);
     setReviewInvoice(newInv);
     resetCart();
+    setStockTick((t) => t + 1);
   };
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
@@ -645,7 +665,7 @@ export default function PosTerminalPage() {
             </div>
             <div className="grid max-h-[62vh] grid-cols-2 gap-2 overflow-auto sm:grid-cols-3 lg:grid-cols-4">
               {suggestions.map((s) => {
-                const remaining = remainingFor(s.line.sku);
+                const remaining = remainingFor(s.line.sku, s.line.productId);
                 const soldOut = Boolean(s.line.sku) && remaining <= 0;
                 return (
                   <button
@@ -711,8 +731,8 @@ export default function PosTerminalPage() {
                         <div className="text-xs text-muted-foreground">{l.sku} · {l.unit}</div>
                         {l.sku ? (
                           <div className="text-[11px] text-muted-foreground">
-                            المتاح {sellableFor(l.sku).toLocaleString("ar-EG")} · الباقي بعد السلة{" "}
-                            {remainingFor(l.sku).toLocaleString("ar-EG")}
+                            المتاح {sellableFor(l.sku, l.productId).toLocaleString("ar-EG")} · الباقي بعد السلة{" "}
+                            {remainingFor(l.sku, l.productId).toLocaleString("ar-EG")}
                           </div>
                         ) : null}
                       </div>
@@ -797,10 +817,10 @@ export default function PosTerminalPage() {
                 <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="اختياري" />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <Button className="h-12" onClick={() => completeSale(false)} disabled={!lines.length}>
+                <Button className="h-12" onClick={() => completeSale(false)} disabled={confirmBlocked}>
                   إتمام البيع
                 </Button>
-                <Button className="h-12" variant="secondary" onClick={() => completeSale(true)} disabled={!lines.length}>
+                <Button className="h-12" variant="secondary" onClick={() => completeSale(true)} disabled={confirmBlocked}>
                   <Printer className="ml-1 h-4 w-4" /> إتمام وطباعة
                 </Button>
               </div>

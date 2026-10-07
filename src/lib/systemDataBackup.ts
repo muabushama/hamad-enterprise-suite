@@ -29,6 +29,10 @@ const PRESERVED_WIPE_KEYS = new Set([
   SYSTEM_DATA_WIPED_KEY,
   "erp_demo_data_cleared",
   "theme",
+  "erp_hr_reset_v20261001",
+  "erp_hr_reset_v20261002",
+  "erp_hr_reset_push_v20261002",
+  "erp_hr_reset_at_ms",
 ]);
 
 export function isPreservedWipeKey(key: string): boolean {
@@ -342,6 +346,129 @@ const HR_PRESERVED_KEYS = new Set([
   "erp_departments_v1",
 ]);
 
+export const HR_RESET_FLAG_KEY = "erp_hr_reset_v20261002";
+export const HR_RESET_PUSH_KEY = "erp_hr_reset_push_v20261002";
+export const HR_RESET_AT_KEY = "erp_hr_reset_at_ms";
+export const GOOGLE_PAYROLL_RESET_FLAG_KEY = "erp_google_payroll_reset_v20261003";
+export const GOOGLE_PAYROLL_RESET_PUSH_KEY = "erp_google_payroll_reset_push_v20261003";
+export const GOOGLE_PAYROLL_CLEARED_KEY = "erp_google_payroll_cleared_v1";
+export const GOOGLE_PAYROLL_WIPE_KEYS = [
+  "erp_google_payroll_v1",
+  "erp_google_payroll_audit_v1",
+  "erp_google_payroll_snapshots_v1",
+  "erp_google_payroll_live_v1",
+];
+export const HR_OPERATIONAL_WIPED_EVENT = "erp-hr-operational-wiped";
+const HR_SYNC_META_KEY = "erp_cloud_sync_meta_v1";
+
+export function isHrResetDone() {
+  return localStorage.getItem(HR_RESET_FLAG_KEY) === "1";
+}
+
+export function markHrResetDone() {
+  localStorage.setItem(HR_RESET_FLAG_KEY, "1");
+}
+
+export function hrResetAtMs(): number {
+  const ts = Number(localStorage.getItem(HR_RESET_AT_KEY) || 0);
+  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+export function isHrResetPushPending() {
+  return localStorage.getItem(HR_RESET_PUSH_KEY) === "pending";
+}
+
+export function isGooglePayrollResetDone() {
+  return localStorage.getItem(GOOGLE_PAYROLL_RESET_FLAG_KEY) === "1";
+}
+
+export function isGooglePayrollResetPushPending() {
+  return localStorage.getItem(GOOGLE_PAYROLL_RESET_PUSH_KEY) === "pending";
+}
+
+export function isGooglePayrollCleared() {
+  return localStorage.getItem(GOOGLE_PAYROLL_CLEARED_KEY) === "1";
+}
+
+export function markGooglePayrollCleared() {
+  if (typeof localStorage === "undefined") return;
+  localStorage.setItem(GOOGLE_PAYROLL_CLEARED_KEY, "1");
+}
+
+export function clearGooglePayrollCleared() {
+  if (typeof localStorage === "undefined") return;
+  localStorage.removeItem(GOOGLE_PAYROLL_CLEARED_KEY);
+}
+
+export function isGooglePayrollWipeKey(key: string) {
+  const root = key.split("::")[0] || key;
+  return GOOGLE_PAYROLL_WIPE_KEYS.includes(root);
+}
+
+function bumpHrSyncMeta(keys: string[], ts = Date.now()) {
+  try {
+    const raw = localStorage.getItem(HR_SYNC_META_KEY);
+    const meta = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    for (const key of keys) meta[key] = ts;
+    localStorage.setItem(HR_SYNC_META_KEY, JSON.stringify(meta));
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearHrTombstones(keys: string[]) {
+  try {
+    const raw = localStorage.getItem("erp_sync_tombstones_v1");
+    if (!raw) return;
+    const map = JSON.parse(raw) as Record<string, Record<string, number>>;
+    let changed = false;
+    for (const key of keys) {
+      if (map[key]) {
+        delete map[key];
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem("erp_sync_tombstones_v1", JSON.stringify(map));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** مسح فوري قبل الرسم/السحب — العلم يتثبت قبل أي await عشان السحابة ما ترجّعش الصفوف */
+export function applyMandatoryHrReset(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  if (isHrResetDone()) {
+    if (!localStorage.getItem(HR_RESET_AT_KEY)) localStorage.setItem(HR_RESET_AT_KEY, String(Date.now()));
+    return false;
+  }
+  const wiped = wipeHrOperationalData();
+  const ts = Date.now();
+  localStorage.setItem(HR_RESET_AT_KEY, String(ts));
+  clearHrTombstones(wiped);
+  bumpHrSyncMeta(wiped, ts);
+  markHrResetDone();
+  localStorage.setItem(HR_RESET_PUSH_KEY, "pending");
+  return true;
+}
+
+/** يصفّر كشف رفع شيت المرتبات مرة واحدة — ربط Google يفضل */
+export function applyMandatoryGooglePayrollReset(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  if (isGooglePayrollResetDone()) return false;
+  const ts = Date.now();
+  for (const key of GOOGLE_PAYROLL_WIPE_KEYS) {
+    localStorage.setItem(key, emptyValueForKey(key, localStorage.getItem(key)));
+  }
+  clearHrTombstones(GOOGLE_PAYROLL_WIPE_KEYS);
+  bumpHrSyncMeta(GOOGLE_PAYROLL_WIPE_KEYS, ts);
+  localStorage.setItem(GOOGLE_PAYROLL_RESET_FLAG_KEY, "1");
+  localStorage.setItem(GOOGLE_PAYROLL_RESET_PUSH_KEY, "pending");
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("erp-google-payroll-changed"));
+  }
+  return true;
+}
+
 const HR_WIPE_KNOWN_KEYS = [
   "erp_employees_v1",
   "erp_portal_logins_v1",
@@ -359,6 +486,7 @@ const HR_WIPE_KNOWN_KEYS = [
   "erp_payroll_debts_v1",
   "erp_payroll_advance_requests_v1",
   "erp_payroll_live_employees_v1",
+  "erp_payroll_sync_log_v1",
   "erp_google_payroll_v1",
   "erp_google_payroll_audit_v1",
   "erp_google_payroll_snapshots_v1",
@@ -374,7 +502,7 @@ const HR_WIPE_KNOWN_KEYS = [
   "erp_payroll_demo_bundle_v1",
 ];
 
-function isHrOperationalKey(key: string): boolean {
+export function isHrOperationalKey(key: string): boolean {
   if (!key.startsWith("erp_") || HR_PRESERVED_KEYS.has(key) || PRESERVED_WIPE_KEYS.has(key)) return false;
   return (
     key.startsWith("erp_employees") ||
@@ -431,6 +559,7 @@ export function wipeHrOperationalData(): string[] {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("erp-payroll-changed"));
     window.dispatchEvent(new Event("erp-google-payroll-changed"));
+    window.dispatchEvent(new Event(HR_OPERATIONAL_WIPED_EVENT));
   }
   return wiped;
 }

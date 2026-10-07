@@ -23,6 +23,7 @@ import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { applyPayrollValueOverrides } from "@/lib/payrollSheetLayout";
 import { PAYROLL_SHEET_REMOVED_SYNC_KEY } from "@/lib/cloudSyncMerge";
 import { payrollCodesMatch, payrollRowMatchesEmployee } from "@/lib/payrollRowMatch";
+import { stampChangedPayrollRows } from "@/lib/payrollRowVersion";
 import { publishPayrollLiveSnapshots } from "@/lib/payrollLiveSnapshot";
 import { isQuotaExceededError, reclaimLocalStorageSpace, warnQuotaOnce } from "@/lib/localStorageQuota";
 
@@ -234,6 +235,10 @@ export type PayrollStoredRow = {
   /** الفروق = ضريبة الفترة − الضريبة المسددة */
   taxDifference?: string;
   totalDeductedPlusExtra?: string;
+  rowVersion?: number;
+  updatedAtMs?: number;
+  updatedBy?: string;
+  source?: "system" | "google_sheet" | "xlsx";
 };
 
 /** الإعفاء الشخصي السنوي — نموذج اسلام = 20000 */
@@ -595,7 +600,11 @@ export function withDebtInstallments(rows: PayrollStoredRow[], periodKey: string
 
 const lastPayrollFingerprint = new Map<string, string>();
 
-export function savePayroll(rows: PayrollStoredRow[], periodKey?: string, options?: { recompute?: boolean }) {
+export function savePayroll(
+  rows: PayrollStoredRow[],
+  periodKey?: string,
+  options?: { recompute?: boolean; stamp?: boolean; source?: "system" | "google_sheet" | "xlsx"; actor?: string },
+) {
   const key = periodKey || rows[0]?.periodKey || currentPeriodKey();
   const demoRows = rows.filter((r) => isPayrollDemoId(r.id) || r.isDemo);
   const realRows = dedupePayrollRowsByEmployee(rows.filter((r) => !isPayrollDemoId(r.id) && !r.isDemo));
@@ -605,10 +614,14 @@ export function savePayroll(rows: PayrollStoredRow[], periodKey?: string, option
   const existing = loadPayrollRun(key);
   const locked = existing ? isPayrollLocked(existing.status) : false;
   const withDebts = locked ? realRows : withDebtInstallments(realRows, key);
-  const nextRows =
+  const computedRows =
     locked || options?.recompute !== true
       ? withDebts
       : withDebts.map((r) => recomputeNet({ ...r, periodKey: key }, key));
+  const nextRows =
+    options?.stamp === false
+      ? computedRows
+      : stampChangedPayrollRows(existing?.rows || [], computedRows, options?.source || "system", options?.actor);
   const fingerprint = JSON.stringify(nextRows);
   if (lastPayrollFingerprint.get(key) === fingerprint && JSON.stringify(existing?.rows || []) === fingerprint) {
     return;
@@ -680,6 +693,7 @@ export function notifyPayrollSheetChanged() {
   if (notifyPayrollTimer) return;
   notifyPayrollTimer = setTimeout(() => {
     notifyPayrollTimer = null;
+    if (typeof window === "undefined") return;
     window.dispatchEvent(new Event(ERP_PAYROLL_CHANGED_EVENT));
     try {
       payrollLiveChannel()?.postMessage({ type: "payroll", at: Date.now() });

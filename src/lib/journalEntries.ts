@@ -218,7 +218,9 @@ function nextId(rows: JournalEntry[]) {
     const n = Number(r.id.replace(/[^\d]/g, ""));
     return Number.isFinite(n) ? Math.max(m, n) : m;
   }, 0);
-  return `JE-${String(max + 1).padStart(3, "0")}`;
+  let next = Math.max(max + 1, 7);
+  while (SEED_JOURNAL_IDS.has(`JE-${String(next).padStart(3, "0")}`)) next += 1;
+  return `JE-${String(next).padStart(3, "0")}`;
 }
 
 export function getJournalEntries(): JournalEntry[] {

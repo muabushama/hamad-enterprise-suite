@@ -74,7 +74,32 @@ export function isGoogleEditableKey(key: string) {
 }
 
 export function requiredGoogleColumnKeys(): string[] {
-  return ["employee_id", "payroll_row_id", "code", "baseSalary", "net"];
+  return ["employee_id", "code", "name", "baseSalary"];
+}
+
+/** عمود الصافي في شيت العميل لو مفيش عمود بمفتاح net */
+export const GOOGLE_NET_HEADER_DEFAULT = "معامل حساب الاضافى";
+
+export const GOOGLE_SYSTEM_COLUMNS = [
+  { key: "sys_advances", label: "سلف (السيستم)" },
+  { key: "sys_kpi", label: "خصومات/إضافات KPI (السيستم)" },
+  { key: "sys_final_net", label: "الصافي النهائي (السيستم)" },
+] as const;
+
+export type GoogleSystemKey = (typeof GOOGLE_SYSTEM_COLUMNS)[number]["key"];
+
+export function isGoogleSystemKey(key: string): key is GoogleSystemKey {
+  return GOOGLE_SYSTEM_COLUMNS.some((c) => c.key === key);
+}
+
+export function compactHeader(text: string) {
+  return String(text || "").replace(/\s+/g, "").trim();
+}
+
+/** مفتاح ثابت من عنوان العمود — ما يتزحلقش لما العميل يضيف عمود قبله */
+export function customKeyForHeader(header: string, index: number) {
+  const slug = compactHeader(header).replace(/[^\p{L}\p{N}_]+/gu, "");
+  return slug ? `custom_${slug}` : `custom_${index}`;
 }
 
 /** حروف أعمدة Google تحسب أعمدة الربط المخفية كمان، وإلا المعادلات تطلع مزاحة */
@@ -107,14 +132,37 @@ export function isLegacyGoogleFormula(key: string, row1: number, formula?: strin
   return value === legacy.replace(/\s+/g, "");
 }
 
-export function mapHeadersToKeys(headerRow: string[], keyRow?: string[]): string[] {
+export function mapHeadersToKeys(headerRow: string[], keyRow?: string[], options?: { netHeader?: string }): string[] {
   const columns = googlePayrollColumns();
-  const byKey = new Map(columns.map((c) => [c.key, c.key]));
-  const byLabel = new Map(columns.map((c) => [c.label.replace(/\s+/g, "").trim(), c.key]));
-  return headerRow.map((header, index) => {
+  const byKey = new Set<string>([...columns.map((c) => c.key), ...GOOGLE_SYSTEM_COLUMNS.map((c) => c.key)]);
+  const byLabel = new Map(columns.map((c) => [compactHeader(c.label), c.key]));
+  const width = Math.max(headerRow.length, keyRow?.length || 0);
+  const used = new Set<string>();
+  const out: string[] = new Array(width).fill("");
+  const take = (index: number, key: string) => {
+    out[index] = key;
+    used.add(key);
+  };
+  for (let index = 0; index < width; index += 1) {
     const fromKeyRow = String(keyRow?.[index] || "").trim();
-    if (fromKeyRow && byKey.has(fromKeyRow)) return fromKeyRow;
-    const compact = String(header || "").replace(/\s+/g, "").trim();
-    return byLabel.get(compact) || fromKeyRow || `custom_${index}`;
-  });
+    if (fromKeyRow && byKey.has(fromKeyRow) && !used.has(fromKeyRow)) take(index, fromKeyRow);
+  }
+  for (let index = 0; index < width; index += 1) {
+    if (out[index]) continue;
+    const label = byLabel.get(compactHeader(headerRow[index]));
+    if (label && !used.has(label)) take(index, label);
+  }
+  if (!used.has("net")) {
+    const wanted = compactHeader(options?.netHeader || GOOGLE_NET_HEADER_DEFAULT);
+    const netIndex = out.findIndex((key, index) => !key && compactHeader(headerRow[index]) === wanted);
+    if (netIndex >= 0) take(netIndex, "net");
+  }
+  for (let index = 0; index < width; index += 1) {
+    if (out[index]) continue;
+    const fromKeyRow = String(keyRow?.[index] || "").trim();
+    let key = fromKeyRow && !used.has(fromKeyRow) ? fromKeyRow : customKeyForHeader(headerRow[index], index);
+    if (used.has(key)) key = `${key}__${index}`;
+    take(index, key);
+  }
+  return out;
 }

@@ -42,6 +42,7 @@ export function linesToStored(lines: InvoiceLine[]): StoredInvoiceItem[] {
     const t = Math.max(0, l.qty * l.price - disc);
     return {
       sku: l.sku || undefined,
+      productId: l.productId,
       name: l.name,
       category: l.category || undefined,
       serial: l.serial || undefined,

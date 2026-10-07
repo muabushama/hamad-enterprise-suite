@@ -160,18 +160,50 @@ function defaultWarehouse() {
   return list.find((w) => w.isActive) || list[0];
 }
 
+export type SalesStockRemaining = {
+  sku: string;
+  productId?: string;
+  remaining: number;
+};
+
+export type SalesStockApplyResult = {
+  deducted: number;
+  remaining: SalesStockRemaining[];
+};
+
+function remainingAfterSale(items: InvoiceStockLine[]): SalesStockRemaining[] {
+  const seen = new Set<string>();
+  const out: SalesStockRemaining[] = [];
+  for (const it of items) {
+    const sku = canonicalStockSku(it.sku, it.productId);
+    if (!sku || seen.has(sku)) continue;
+    seen.add(sku);
+    out.push({
+      sku,
+      productId: it.productId,
+      remaining: getAvailableQty(sku),
+    });
+  }
+  return out;
+}
+
 /** صرف أصناف فاتورة بيع من المخزون (مرة واحدة لكل فاتورة) */
 export function applySalesInvoiceStock(params: {
   invoiceId: string;
   items: InvoiceStockLine[];
   note?: string;
   date?: string;
-}): number {
-  if (getMovementsByRef(params.invoiceId, "sales_invoice").length > 0) return 0;
+}): SalesStockApplyResult {
+  if (getMovementsByRef(params.invoiceId, "sales_invoice").length > 0) {
+    return { deducted: 0, remaining: remainingAfterSale(params.items) };
+  }
   let count = 0;
   for (const it of params.items) {
+    if (it.qty <= 0) continue;
     const sku = canonicalStockSku(it.sku, it.productId);
-    if (!sku || it.qty <= 0) continue;
+    if (!sku) {
+      throw new Error(`الصنف «${it.name}» غير مربوط بكود مخزون ولا يمكن صرفه`);
+    }
     const stockQty = it.side === "pair" ? it.qty * 2 : it.qty;
     const sideNote =
       it.sideKind && it.side
@@ -179,6 +211,7 @@ export function applySalesInvoiceStock(params: {
         : "";
     dispenseStock({
       sku,
+      productId: it.productId,
       productName: it.name,
       qty: stockQty,
       refType: "sales_invoice",
@@ -195,7 +228,7 @@ export function applySalesInvoiceStock(params: {
     count += 1;
   }
   deductSideStockFromCatalog(params.items);
-  return count;
+  return { deducted: count, remaining: remainingAfterSale(params.items) };
 }
 
 /**
@@ -318,7 +351,7 @@ export function replaceSalesInvoiceStock(params: {
   note?: string;
   date?: string;
   previousItems?: InvoiceStockLine[];
-}): number {
+}): SalesStockApplyResult {
   if (params.previousItems?.length) {
     restoreSideStockFromCatalog(params.previousItems);
   }

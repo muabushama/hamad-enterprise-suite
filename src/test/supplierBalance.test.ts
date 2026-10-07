@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { partyLiveBalance } from "@/lib/partyLedger";
 import { getSupplierOpening, nextSupplierId, type Supplier } from "@/lib/suppliersStorage";
+import { supplierBalanceView, supplierInvoiceAccountDisplay } from "@/lib/partyBalanceDisplay";
 
 function supplier(partial: Partial<Supplier> = {}): Supplier {
   return {
@@ -81,5 +82,37 @@ describe("supplier live balance", () => {
     );
     expect(partyLiveBalance("supplier", "SUP-005", 0)).toBe(49000);
     expect(partyLiveBalance("supplier", "SUP-006", 0)).toBe(0);
+  });
+
+  it("credit purchase increases what we owe the supplier (له)", () => {
+    localStorage.setItem(
+      "erp_journal_entries_v3",
+      JSON.stringify([
+        {
+          id: "JE-500",
+          date: "2026-10-03",
+          description: "فاتورة شراء آجلة",
+          reference: "PO-500",
+          referenceType: "purchase_invoice",
+          partyType: "supplier",
+          partyId: "SUP-100",
+          partyName: "مورد اختبار",
+          lines: [
+            { accountCode: "131", accountName: "المخزون", debit: 500, credit: 0 },
+            { accountCode: "321", accountName: "الموردون", debit: 0, credit: 500 },
+          ],
+          createdAt: "2026-10-03T10:00:00",
+          status: "posted",
+        },
+      ]),
+    );
+    const live = partyLiveBalance("supplier", "SUP-100", 1000);
+    expect(live).toBe(1500);
+    const view = supplierBalanceView(live);
+    expect(view.label).toBe("له");
+    expect(view.amount).toBe(1500);
+    const sides = supplierInvoiceAccountDisplay(live);
+    expect(sides.owedToCustomer).toBe(1500);
+    expect(sides.owedByCustomer).toBe(0);
   });
 });

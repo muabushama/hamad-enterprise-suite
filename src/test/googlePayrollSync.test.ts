@@ -9,10 +9,11 @@ import {
   requiredGoogleColumnKeys,
 } from "@/lib/googlePayrollColumns";
 import { detectGoogleConflicts, previewGoogleSync, rowContentHash, runRowsHash, applyGoogleFieldChoices } from "@/lib/googlePayrollDiff";
-import { applyGoogleRowsToMainPayroll, assertCanForcePull, canMutateGooglePayroll, importGooglePayrollXlsx } from "@/lib/googlePayrollSync";
+import { applyGoogleRowsToMainPayroll, assertCanForcePull, canMutateGooglePayroll, confirmedGoogleDeletes, importGooglePayrollXlsx } from "@/lib/googlePayrollSync";
 import { googleSheetsOpenUrl, parseGoogleSpreadsheetId } from "@/lib/googlePayrollApi";
 import { buildGoogleDataRows, parseGoogleGrid, parseGooglePayrollXlsx, stripLegacyGoogleFormulas } from "@/lib/googlePayrollSheet";
-import { seedGooglePayrollRows, buildGoogleRowsFromEmployees, type GooglePayrollRow } from "@/lib/googlePayrollStorage";
+import { alignGooglePayrollCodesFromEmployees, seedGooglePayrollRows, buildGoogleRowsFromEmployees, ensureGooglePayrollRun, isWipedGoogleSpreadsheet, loadGooglePayrollRun, saveGooglePayrollRun, wipeGooglePayrollSection, type GooglePayrollRow } from "@/lib/googlePayrollStorage";
+import { loadPayrollRun, savePayrollRun } from "@/lib/payrollIslamStorage";
 import { parsePayrollJsonNumber } from "@/lib/islamPayrollEngine";
 import { statutoryFormulaFor } from "@/lib/payrollSheetLayout";
 import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees } from "@/lib/employeesStorage";
@@ -117,7 +118,8 @@ describe("google payroll mapping and sync", () => {
       periodKey: "2026-09",
       rows: [[{ input: "علي", effective: "علي" }]],
     });
-    expect(parsed.missingRequiredColumns).toEqual(expect.arrayContaining(["employee_id", "net"]));
+    expect(parsed.missingRequiredColumns).toEqual(expect.arrayContaining(["employee_id", "baseSalary"]));
+    expect(parsed.missingRequiredColumns).not.toContain("net");
   });
 
   it("drops leftover google rows that only have hidden ids", () => {
@@ -141,6 +143,112 @@ describe("google payroll mapping and sync", () => {
     });
     expect(parsed.rows).toHaveLength(1);
     expect(parsed.rows[0].code).toBe("EMP-642749");
+  });
+
+  it("starts an empty google run instead of seeding leftover employees", () => {
+    const periodKey = currentPeriodKey();
+    savePayroll([], periodKey);
+    saveEmployees([
+      {
+        id: "EMP-077",
+        name: "موظف من الملف",
+        department: "الحسابات",
+        position: "محاسب",
+        phone: "011",
+        salary: "6400",
+        joinDate: "2026-02-01",
+        status: "active",
+        salaryCode: "077",
+      },
+    ]);
+    const run = ensureGooglePayrollRun(periodKey);
+    expect(run.rows).toHaveLength(0);
+  });
+
+  it("replaces google payroll codes with the employee system id and keeps pay numbers", () => {
+    const periodKey = currentPeriodKey();
+    saveEmployees([
+      {
+        id: "EMP-020",
+        name: "امل تجربي",
+        department: "المبيعات",
+        position: "مندوب",
+        phone: "010",
+        salary: "47000",
+        joinDate: "2026-10-01",
+        status: "active",
+        salaryCode: "0201",
+      },
+    ]);
+    saveGooglePayrollRun({
+      periodKey,
+      status: "review",
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [
+        row({
+          employeeId: "EMP-020",
+          payrollRowId: "grow_aml",
+          code: "0201",
+          name: "امل تجربي",
+          baseSalary: "47000",
+          bonuses: "25000",
+          net: "53800",
+        }),
+      ],
+    });
+    expect(alignGooglePayrollCodesFromEmployees(periodKey)).toBe(1);
+    const aligned = loadGooglePayrollRun(periodKey)?.rows[0];
+    expect(aligned?.code).toBe("EMP-020");
+    expect(aligned?.employeeId).toBe("EMP-020");
+    expect(aligned?.name).toBe("امل تجربي");
+    expect(aligned?.baseSalary).toBe("47000");
+    expect(aligned?.bonuses).toBe("25000");
+    expect(alignGooglePayrollCodesFromEmployees(periodKey)).toBe(0);
+  });
+
+  it("wipes leftover google payroll rows so a deleted employee cannot return", () => {
+    const periodKey = currentPeriodKey();
+    saveEmployees([
+      {
+        id: "EMP-001",
+        name: "عبدالله السبكي",
+        department: "المبيعات",
+        position: "مندوب",
+        phone: "010",
+        salary: "0",
+        joinDate: "2026-01-01",
+        status: "active",
+        salaryCode: "0001",
+      },
+    ]);
+    saveGooglePayrollRun({
+      periodKey,
+      status: "review",
+      syncVersion: 3,
+      syncStatus: "SYNCED",
+      spreadsheetId: "OLD-SABKI-SHEET",
+      rows: [
+        row({
+          employeeId: "EMP-001",
+          payrollRowId: "grow_sabki",
+          code: "0001",
+          name: "عبدالله السبكي",
+          baseSalary: "0",
+        }),
+      ],
+    });
+    const wiped = wipeGooglePayrollSection();
+    expect(wiped.employeeIds).toContain("EMP-001");
+    expect(loadGooglePayrollRun(periodKey)).toBeNull();
+    expect(loadEmployees([]).some((emp) => emp.id === "EMP-001" || emp.name.includes("السبكي"))).toBe(false);
+    expect(isWipedGoogleSpreadsheet("OLD-SABKI-SHEET")).toBe(true);
+    applyGoogleRowsToMainPayroll(periodKey, [
+      row({ employeeId: "EMP-001", payrollRowId: "grow_back", code: "0001", name: "عبدالله السبكي", baseSalary: "9000" }),
+    ]);
+    expect(loadPayroll(periodKey).some((item) => item.id === "EMP-001" || item.code === "0001")).toBe(false);
+    expect(loadEmployees([]).some((emp) => emp.id === "EMP-001")).toBe(false);
+    expect(ensureGooglePayrollRun(periodKey).rows).toHaveLength(0);
   });
 
   it("seeds a new google run from saved sheet rows only", () => {
@@ -427,7 +535,7 @@ describe("google payroll mapping and sync", () => {
     expect(built).toHaveLength(2);
     expect(built.some((row) => row.code === "099" || row.employeeId === "payrow_old")).toBe(false);
     const first = built.find((row) => row.employeeId === "EMP-012");
-    expect(first?.code).toBe("012");
+    expect(first?.code).toBe("EMP-012");
     expect(first?.baseSalary).toBe("8800");
     expect(first?.jobTitle).toBe("بائع");
     const second = built.find((row) => row.employeeId === "EMP-002");
@@ -436,7 +544,7 @@ describe("google payroll mapping and sync", () => {
     const sheet = loadPayroll(periodKey).filter((row) => !row.isDemo);
     expect(sheet).toHaveLength(2);
     expect(sheet.some((row) => row.code === "099")).toBe(false);
-    expect(sheet.find((row) => row.code === "012" || row.id === "EMP-012")?.baseSalary).toBe("8800");
+    expect(sheet.find((row) => row.code === "EMP-012" || row.code === "012" || row.id === "EMP-012" || row.id === "payrow_012")?.baseSalary).toBe("8800");
   });
 
   it("does not restore a deleted code from google sync", () => {
@@ -482,5 +590,195 @@ describe("google payroll mapping and sync", () => {
     expect(result.applied).toBe(true);
     expect(isPayrollIdentityRemoved(periodKey, "EMP-001", "0001")).toBe(false);
     expect(loadPayroll(periodKey).find((item) => item.id === "EMP-001")?.baseSalary).toBe("17600");
+  });
+
+  it("imports a paid google run xlsx into payroll 1 and the employee file", async () => {
+    const periodKey = currentPeriodKey();
+    saveEmployees([]);
+    savePayroll([], periodKey);
+    savePayrollRun({ periodKey, status: "paid", rows: [], audit: [] });
+    saveGooglePayrollRun({
+      periodKey,
+      status: "paid",
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [],
+    });
+    const buffer = googleFormatXlsx([
+      ["EMP-088", "grow_088", "088", "موظف جديد 88", "بائع", "5000", "0", "5000"],
+    ]);
+    const result = await importGooglePayrollXlsx(periodKey, buffer, "tester");
+    expect(result.applied).toBe(true);
+    expect(loadGooglePayrollRun(periodKey)?.status).toBe("review");
+    expect(loadPayrollRun(periodKey)?.status).toBe("review");
+    expect(loadPayroll(periodKey).some((row) => row.code === "088" || row.id === "EMP-088")).toBe(true);
+    expect(loadEmployees([]).some((emp) => emp.id === "EMP-088" || emp.salaryCode === "088")).toBe(true);
+    expect((loadPayroll(periodKey).find((row) => row.code === "088" || row.id === "EMP-088")?.rowVersion || 0) > 0).toBe(true);
+  });
+
+  it("applies a newer google salary into payroll 1 and the employee file", () => {
+    const periodKey = currentPeriodKey();
+    saveEmployees([
+      {
+        id: "EMP-001",
+        name: "أحمد محمد علي",
+        department: "المبيعات",
+        position: "مندوب مبيعات",
+        phone: "010",
+        salary: "8000",
+        joinDate: "2026-01-01",
+        status: "active",
+        salaryCode: "0001",
+      },
+    ]);
+    savePayroll(
+      [
+        {
+          id: "EMP-001",
+          name: "أحمد محمد علي",
+          code: "0001",
+          baseSalary: "8000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "8000",
+          rowVersion: 2,
+          updatedAtMs: 1_000,
+          source: "system",
+        },
+      ],
+      periodKey,
+    );
+    applyGoogleRowsToMainPayroll(periodKey, [
+      row({
+        employeeId: "EMP-001",
+        payrollRowId: "grow_live",
+        code: "0001",
+        name: "أحمد محمد علي",
+        jobTitle: "مشرف مبيعات",
+        baseSalary: "17600",
+        source: "google_sheet",
+      }),
+    ]);
+    expect(loadPayroll(periodKey).find((item) => item.id === "EMP-001")?.baseSalary).toBe("17600");
+    const emp = loadEmployees([]).find((item) => item.id === "EMP-001");
+    expect(emp?.salary).toBe("17600");
+    expect(emp?.position).toBe("مشرف مبيعات");
+  });
+
+  it("does not treat a short google read as a wipe of the roster", () => {
+    const last = [
+      row({ employeeId: "EMP-001", payrollRowId: "a", code: "0001" }),
+      row({ employeeId: "EMP-002", payrollRowId: "b", code: "0002" }),
+      row({ employeeId: "EMP-003", payrollRowId: "c", code: "0003" }),
+      row({ employeeId: "EMP-004", payrollRowId: "d", code: "0004" }),
+    ];
+    expect(confirmedGoogleDeletes(last, [], true)).toEqual([]);
+    expect(confirmedGoogleDeletes(last, [last[0]], true)).toEqual([]);
+    expect(confirmedGoogleDeletes(last, last.slice(0, 3), true)).toHaveLength(1);
+  });
+
+  it("rejects an older google row and keeps payroll 1", () => {
+    const periodKey = currentPeriodKey();
+    savePayroll(
+      [
+        {
+          id: "EMP-001",
+          name: "أحمد محمد علي",
+          code: "0001",
+          baseSalary: "15000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "15000",
+          rowVersion: 16,
+          updatedAtMs: 2_000,
+          source: "system",
+        },
+      ],
+      periodKey,
+    );
+    applyGoogleRowsToMainPayroll(periodKey, [
+      row({
+        employeeId: "EMP-001",
+        payrollRowId: "grow_old",
+        code: "0001",
+        name: "أحمد محمد علي",
+        baseSalary: "12000",
+        rowVersion: 15,
+        updatedAtMs: 1_000,
+        source: "google_sheet",
+      }),
+    ]);
+    expect(loadPayroll(periodKey).find((item) => item.id === "EMP-001")?.baseSalary).toBe("15000");
+  });
+
+  it("keeps a system-only employee after a non-replace google pull of other rows", () => {
+    const periodKey = currentPeriodKey();
+    savePayroll(
+      [
+        {
+          id: "EMP-088",
+          name: "موظف جديد 88",
+          code: "088",
+          baseSalary: "5000",
+          incentives: "0",
+          deductions: "0",
+          extraIncentive: "0",
+          extraDeduction: "0",
+          tax: "0",
+          insurance: "0",
+          net: "5000",
+          rowVersion: 2,
+          source: "system",
+        },
+      ],
+      periodKey,
+    );
+    applyGoogleRowsToMainPayroll(periodKey, [
+      row({ employeeId: "EMP-001", payrollRowId: "grow_1", code: "0001", name: "أحمد محمد علي", baseSalary: "8000" }),
+    ]);
+    const sheet = loadPayroll(periodKey).filter((item) => !item.isDemo);
+    expect(sheet.some((item) => item.code === "088" || item.id === "EMP-088")).toBe(true);
+    expect(sheet.some((item) => item.id === "EMP-001" || item.code === "0001")).toBe(true);
+  });
+
+  it("reapplies EMP-018 sheet salary onto the employee file even when the google hash is unchanged", () => {
+    const periodKey = currentPeriodKey();
+    saveEmployees([
+      {
+        id: "EMP-018",
+        name: "موظف 18",
+        department: "المحاسبة",
+        position: "محاسب",
+        phone: "",
+        salary: "8000",
+        joinDate: "2026-01-01",
+        status: "active",
+        salaryCode: "EMP-018",
+      },
+    ]);
+    const sheet = row({
+      employeeId: "EMP-018",
+      id: "EMP-018",
+      payrollRowId: "grow_018",
+      code: "EMP-018",
+      name: "موظف 18",
+      jobTitle: "محاسب أول",
+      baseSalary: "9500",
+      computed: { baseSalary: "9500" },
+    });
+    applyGoogleRowsToMainPayroll(periodKey, [sheet]);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
+    saveEmployees(loadEmployees([]).map((emp) => (emp.id === "EMP-018" ? { ...emp, salary: "8000" } : emp)));
+    applyGoogleRowsToMainPayroll(periodKey, [sheet]);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.position).toBe("محاسب أول");
   });
 });

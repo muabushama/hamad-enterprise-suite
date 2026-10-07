@@ -9,17 +9,20 @@ import {
   loadDepartments,
   getDepartmentPath,
 } from "@/lib/departmentsStorage";
-import { DEFAULT_EMPLOYEES, employeeWorkLocationIds, loadEmployees } from "@/lib/employeesStorage";
-import { EmployeePayrollSheetCard } from "@/components/hr/EmployeePayrollSheetCard";
+import { DEFAULT_EMPLOYEES, employeeWorkLocationIds, ERP_EMPLOYEES_CHANGED_EVENT, loadEmployees } from "@/lib/employeesStorage";
 import { GooglePayrollEmployeeCard } from "@/components/hr/GooglePayrollEmployeeCard";
 import { EmployeeKpiCard } from "@/components/hr/EmployeeKpiCard";
+import { EmployeeSalaryLedgerCard } from "@/components/hr/EmployeeSalaryLedgerCard";
+import { EmployeeSheetColumnsCard } from "@/components/hr/EmployeeSheetColumnsCard";
 import { EmployeeSalaryPayslips } from "@/components/hr/IslamPayslips";
 import { EmployeeAdvancesCard } from "@/components/hr/EmployeeAdvancesCard";
 import { EmployeeOvertimeHelper } from "@/components/hr/OvertimeHelper";
 import { useAuth } from "@/hooks/useAuth";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { ERP_PAYROLL_CHANGED_EVENT, subscribePayrollLive } from "@/lib/payrollStorage";
+import { ERP_GOOGLE_PAYROLL_EVENT } from "@/lib/googlePayrollStorage";
 import { payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
+import { installGooglePayrollLiveSync } from "@/lib/googlePayrollSync";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
 import { loadWarehouses } from "@/lib/warehouses";
@@ -38,6 +41,10 @@ export default function EmployeeDetailPage() {
   const { isAdmin, isHrStaff, isEmployeePortal } = useAuth();
   const canEditPayroll = (isAdmin || isHrStaff) && !isEmployeePortal;
 
+  useEffect(() => {
+    if (canEditPayroll) installGooglePayrollLiveSync();
+  }, [canEditPayroll]);
+
   const [empTick, setEmpTick] = useState(0);
   const emp = useMemo(() => {
     const list = loadEmployees(DEFAULT_EMPLOYEES);
@@ -48,10 +55,14 @@ export default function EmployeeDetailPage() {
     const refresh = () => setEmpTick((n) => n + 1);
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    window.addEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
+    window.addEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
     const unsubLive = subscribePayrollLive(refresh);
     return () => {
       window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
       window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      window.removeEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
+      window.removeEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
       unsubLive();
     };
   }, []);
@@ -221,17 +232,15 @@ export default function EmployeeDetailPage() {
         </CardContent>
       </Card>
 
+      <EmployeeSalaryLedgerCard employeeId={emp.id} />
+
+      <EmployeeSheetColumnsCard employeeId={emp.id} />
+
       <EmployeeSalaryPayslips employeeId={emp.id} />
 
       <EmployeeKpiCard employeeId={emp.id} />
 
       <EmployeeOvertimeHelper employeeId={emp.id} employeeName={emp.name} canEdit={canEditPayroll} />
-
-      <EmployeePayrollSheetCard
-        employeeId={emp.id}
-        canEdit={canEditPayroll}
-        onLinkedChange={() => setEmpTick((n) => n + 1)}
-      />
 
       <GooglePayrollEmployeeCard employeeId={emp.id} />
 

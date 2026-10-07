@@ -13,7 +13,6 @@ import { OWNER_ADMIN_EMAIL, hashAccountPassword } from "@/lib/demoAuth";
 import { syncPortalLoginFromEmployee } from "@/lib/portalLogins";
 import { n as parseNum } from "@/lib/islamPayrollEngine";
 import {
-  DEFAULT_EMPLOYEES,
   loadEmployees,
   saveEmployees,
   nextEmployeeId,
@@ -35,6 +34,7 @@ import { loadWarehouses } from "@/lib/warehouses";
 import { loadHrStaff } from "@/lib/hrStaffStorage";
 import { useAuth } from "@/hooks/useAuth";
 import { applyEmployeeToCurrentPayroll } from "@/lib/payrollEmployeeSync";
+import { pinLocalSyncKey, pushEmployeesNow, whenCloudHydrated } from "@/lib/cloudSync";
 
 function fmId() {
   return `fm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -183,25 +183,11 @@ export default function EmployeeFormPage() {
   const whList = loadWarehouses();
 
   const [form, setForm] = useState<FormState>(() => newFormDefaults());
-  const [ready, setReady] = useState(isNew);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (isNew) {
-      setForm(newFormDefaults());
-      setReady(true);
-      return;
-    }
-    if (!editId) {
-      setReady(false);
-      return;
-    }
-    const list = loadEmployees(DEFAULT_EMPLOYEES);
-    const row = list.find((e) => e.id === editId);
-    if (!row) {
-      toast.error("الموظف غير موجود");
-      navigate("/hr/employees", { replace: true });
-      return;
-    }
+    let cancelled = false;
+    const fillForm = (row: StoredEmployee) => {
     const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
     let departmentId = row.departmentId ?? "";
     if (!departmentId) {
@@ -288,7 +274,32 @@ export default function EmployeeFormPage() {
       emergencyName: row.emergencyName ?? "",
       emergencyPhone: row.emergencyPhone ?? "",
     });
-    setReady(true);
+    };
+
+    void (async () => {
+      setReady(false);
+      await whenCloudHydrated();
+      if (cancelled) return;
+      if (isNew) {
+        setForm(newFormDefaults());
+        setReady(true);
+        return;
+      }
+      if (!editId) return;
+      const list = loadEmployees([]);
+      const row = list.find((e) => e.id === editId);
+      if (!row) {
+        toast.error("الموظف غير موجود");
+        navigate("/hr/employees", { replace: true });
+        return;
+      }
+      fillForm(row);
+      setReady(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [isNew, editId, navigate]);
 
   const setDepartmentById = (id: string) => {
@@ -453,7 +464,8 @@ export default function EmployeeFormPage() {
       : workLocationIds[0];
     const primaryWorkLocationId = workLocationIds[0];
 
-    const list = loadEmployees(DEFAULT_EMPLOYEES);
+    await whenCloudHydrated();
+    const list = loadEmployees([]);
     if (emailLower) {
       const empHit = list.some(
         (x) => x.loginEmail?.trim().toLowerCase() === emailLower && x.id !== editId
@@ -465,15 +477,16 @@ export default function EmployeeFormPage() {
     }
 
     if (isNew) {
+      const id = nextEmployeeId(list);
       const row: StoredEmployee = {
-        id: nextEmployeeId(list),
+        id,
         name: form.name.trim(),
         department: deptLabel,
         departmentId: form.departmentId,
         position: form.position.trim(),
         phone: form.phone.trim(),
         salary: salaryFormatted,
-        salaryCode: form.salaryCode.trim() || undefined,
+        salaryCode: form.salaryCode.trim() || id,
         joinDate: form.joinDate.trim() || new Date().toISOString().split("T")[0],
         status: "active",
         loginEmail,
@@ -493,10 +506,19 @@ export default function EmployeeFormPage() {
         overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
-      saveEmployees([row, ...list]);
+      if (!saveEmployees([row, ...list])) {
+        toast.error("تعذر حفظ الموظف في ملف الموظفين. حاول مرة أخرى.");
+        return;
+      }
+      pinLocalSyncKey("erp_employees_v1");
       if (row.loginEmail && row.loginPasswordHash) syncPortalLoginFromEmployee(row);
       applyEmployeeToCurrentPayroll(row);
-      toast.success("تم إضافة الموظف");
+      try {
+        await pushEmployeesNow();
+        toast.success("تم إضافة الموظف ورفع البيانات للسحابة");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "الموظف اتحفظ هنا، لكن الرفع للسحابة فشل");
+      }
     } else if (editId) {
       const prev = list.find((e) => e.id === editId);
       if (!prev) return;
@@ -529,10 +551,19 @@ export default function EmployeeFormPage() {
         overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
-      saveEmployees(list.map((e) => (e.id === editId ? row : e)));
+      if (!saveEmployees(list.map((e) => (e.id === editId ? row : e)))) {
+        toast.error("تعذر حفظ تعديل الموظف. حاول مرة أخرى.");
+        return;
+      }
+      pinLocalSyncKey("erp_employees_v1");
       if (row.loginEmail && row.loginPasswordHash) syncPortalLoginFromEmployee(row);
       applyEmployeeToCurrentPayroll(row);
-      toast.success("تم تعديل بيانات الموظف");
+      try {
+        await pushEmployeesNow();
+        toast.success("تم تعديل بيانات الموظف ورفعها للسحابة");
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "التعديل اتحفظ هنا، لكن الرفع للسحابة فشل");
+      }
     }
     navigate("/hr/employees");
   };

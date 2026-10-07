@@ -8,6 +8,7 @@ import {
   googlePayrollColumns,
   isGoogleComputedKey,
   isGoogleIdentityKey,
+  isGoogleSystemKey,
   isLegacyGoogleFormula,
   isStaleGoogleComputedFormula,
   mapHeadersToKeys,
@@ -15,9 +16,10 @@ import {
   type GooglePayrollColumn,
 } from "@/lib/googlePayrollColumns";
 import { isFormulaError } from "@/lib/googlePayrollDiff";
-import type { GooglePayrollRow } from "@/lib/googlePayrollStorage";
+import type { GooglePayrollRow, GoogleSheetColumnMeta } from "@/lib/googlePayrollStorage";
 import { mergeImportedPayrollSheet, parsePayrollXlsx } from "@/lib/payrollSheetIo";
-import { parsePayrollJsonNumber } from "@/lib/islamPayrollEngine";
+import { fmtMoney, n, parsePayrollJsonNumber } from "@/lib/islamPayrollEngine";
+import { isRedSheetColor, isYellowSheetColor } from "@/lib/sheetColors";
 
 export type GoogleCell = {
   input: string;
@@ -93,13 +95,52 @@ export function stripLegacyGoogleFormulas(rows: GooglePayrollRow[]): { rows: Goo
   return { rows: next, repaired };
 }
 
+export type GoogleSheetColumn = GoogleSheetColumnMeta;
+
+export const GOOGLE_SHEET_TEXT_KEYS = new Set(["code", "name", "jobTitle", "payment_status"]);
+
+/** قيمة الخلية زي ما الشيت حسبها، وإلا القيمة المحفوظة على الصف */
+export function sheetCellValue(row: GooglePayrollRow, key: string): string {
+  const computed = row.computed?.[key];
+  if (computed != null && String(computed).trim() !== "") return String(computed);
+  const value = (row as Record<string, unknown>)[key];
+  return value == null ? "" : String(value);
+}
+
+export function displaySheetCell(value: string, key: string) {
+  if (!value || GOOGLE_SHEET_TEXT_KEYS.has(key)) return value;
+  return /^-?\d+(\.\d+)?$/.test(value.trim()) ? fmtMoney(n(value)) : value;
+}
+
+export function buildGoogleSheetColumns(headers: string[], keys: string[], headerBg: string[] = []): GoogleSheetColumn[] {
+  return keys.map((key, index) => ({
+    index,
+    letter: colLetter(index),
+    key,
+    header: String(headers[index] ?? "").replace(/\s+/g, " ").trim() || key,
+    headerColor: headerBg[index] || undefined,
+    isYellow: isYellowSheetColor(headerBg[index]),
+    system: isGoogleSystemKey(key),
+    identity: isGoogleIdentityKey(key),
+  }));
+}
+
 export function parseGoogleGrid(params: {
   headers: string[];
   keyRow?: string[];
   rows: GoogleCell[][];
   periodKey: string;
-}): { rows: GooglePayrollRow[]; missingRequiredColumns: string[]; formulaErrors: string[] } {
-  const keys = mapHeadersToKeys(params.headers, params.keyRow);
+  headerBg?: string[];
+  rowBg?: string[];
+  netHeader?: string;
+}): {
+  rows: GooglePayrollRow[];
+  missingRequiredColumns: string[];
+  formulaErrors: string[];
+  columns: GoogleSheetColumn[];
+} {
+  const keys = mapHeadersToKeys(params.headers, params.keyRow, { netHeader: params.netHeader });
+  const columns = buildGoogleSheetColumns(params.headers, keys, params.headerBg);
   const missingRequiredColumns = requiredGoogleColumnKeys().filter((key) => !keys.includes(key));
   const formulaErrors: string[] = [];
   const rows = params.rows.map((line, index) => {
@@ -153,6 +194,7 @@ export function parseGoogleGrid(params: {
       ),
     };
     const recomputed = recomputeNet(raw, params.periodKey);
+    const rowColor = params.rowBg?.[index] || "";
     return {
       ...recomputed,
       ...mapped,
@@ -163,9 +205,13 @@ export function parseGoogleGrid(params: {
       remainingAmount: mapped.remaining_amount || recomputed.net,
       formulas,
       computed,
+      sheetRow: GOOGLE_DATA_START_ROW + index,
+      sheetLinked: Boolean(employeeId),
+      rowColor: rowColor || undefined,
+      isRed: isRedSheetColor(rowColor),
     } as GooglePayrollRow;
   }).filter((row): row is GooglePayrollRow => Boolean(row));
-  return { rows, missingRequiredColumns, formulaErrors };
+  return { rows, missingRequiredColumns, formulaErrors, columns };
 }
 
 export function googleRangeForSheet(tab: string, rows: number, cols: number) {

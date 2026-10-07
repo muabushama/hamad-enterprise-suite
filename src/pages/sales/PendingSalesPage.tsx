@@ -158,7 +158,7 @@ export default function PendingSalesPage() {
           items,
           note: row.customer,
           date: row.date,
-        });
+        }).deducted;
       } catch (stockErr) {
         voidInvoiceWithRelatedPayments(newId, "sales");
         throw stockErr;

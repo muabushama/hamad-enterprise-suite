@@ -1,3 +1,5 @@
+import { isHrOperationalKey, isHrResetPushPending, isGooglePayrollResetPushPending, isGooglePayrollWipeKey, isGooglePayrollCleared, hrResetAtMs } from "@/lib/systemDataBackup";
+
 /** دمج مزامنة المصفوفات: اتحاد بالإضافة + شواهد حذف حتى لا ترجع الصفوف المحذوفة. */
 
 export const ERP_SYNC_TOMBSTONE_KEY = "erp_sync_tombstones_v1";
@@ -61,6 +63,37 @@ export function stringifyTombstoneMap(map: TombstoneMap): string {
   return JSON.stringify(map);
 }
 
+export function addTombstoneIds(storageKey: string, ids: string[], ts = Date.now()) {
+  if (typeof localStorage === "undefined" || !storageKey) return;
+  const incoming = [...new Set(ids.map((id) => String(id || "").trim()).filter(Boolean))];
+  if (!incoming.length) return;
+  const extra: TombstoneMap = { [storageKey]: {} };
+  for (const id of incoming) extra[storageKey][id] = ts;
+  const merged = mergeTombstoneMaps(parseTombstoneMap(localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY)), extra);
+  localStorage.setItem(ERP_SYNC_TOMBSTONE_KEY, stringifyTombstoneMap(merged));
+}
+
+export function isIdTombstoned(storageKey: string, id?: string | null): boolean {
+  if (!id) return false;
+  const dead = parseTombstoneMap(typeof localStorage === "undefined" ? null : localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY))[storageKey] || {};
+  const deadAt = Number(dead[String(id)] || 0);
+  if (!deadAt) return false;
+  const resetAt = hrResetAtMs();
+  return !(resetAt > 0 && deadAt < resetAt);
+}
+
+export function unmarkTombstoneIds(storageKey: string, ids: string[]) {
+  if (typeof localStorage === "undefined" || !storageKey) return;
+  const drop = new Set(ids.map((id) => String(id || "").trim()).filter(Boolean));
+  if (!drop.size) return;
+  const map = parseTombstoneMap(localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY));
+  const current = map[storageKey];
+  if (!current) return;
+  for (const id of drop) delete current[id];
+  if (!Object.keys(current).length) delete map[storageKey];
+  localStorage.setItem(ERP_SYNC_TOMBSTONE_KEY, stringifyTombstoneMap(map));
+}
+
 export function mergeTombstoneMaps(left: TombstoneMap, right: TombstoneMap): TombstoneMap {
   const out: TombstoneMap = {};
   for (const src of [left, right]) {
@@ -116,12 +149,20 @@ export function applyTombstonesToValue(storageKey: string, raw: string, tombston
   if (storageKey === ERP_SYNC_TOMBSTONE_KEY) return raw;
   const dead = tombstones[storageKey];
   if (!dead || !Object.keys(dead).length) return raw;
+  const resetAt = isHrOperationalKey(storageKey.split("::")[0] || storageKey) ? hrResetAtMs() : 0;
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return raw;
     const next = parsed.filter((item, index) => {
       const id = syncItemKey(item, index);
-      return !dead[id];
+      const deadAt = Number(dead[id] || 0);
+      if (!deadAt) return true;
+      if (resetAt > 0 && deadAt < resetAt) return true;
+      if (item && typeof item === "object" && !Array.isArray(item)) {
+        const rowTs = Number((item as { updatedAtMs?: unknown }).updatedAtMs);
+        if (Number.isFinite(rowTs) && rowTs > deadAt) return true;
+      }
+      return false;
     });
     return next.length === parsed.length ? raw : JSON.stringify(next);
   } catch {
@@ -238,6 +279,93 @@ export function stampChangedArrayItems(
   }
 }
 
+export function isEmptySyncContainer(value?: string | null): boolean {
+  if (value == null) return false;
+  const text = String(value).trim();
+  return text === "[]" || text === "{}";
+}
+
+export function googlePayrollRunsAreBlank(raw?: string | null): boolean {
+  if (!raw || isEmptySyncContainer(raw)) return true;
+  try {
+    const runs = JSON.parse(raw) as unknown;
+    if (!runs || typeof runs !== "object" || Array.isArray(runs)) return false;
+    return Object.values(runs).every((run) => {
+      if (!run || typeof run !== "object") return true;
+      const row = run as { spreadsheetId?: string; rows?: unknown[] };
+      return !row.spreadsheetId && !(Array.isArray(row.rows) && row.rows.length);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function wipedGoogleSpreadsheetIds(): string[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem("erp_google_payroll_wiped_sheets_v1") || "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.map((id) => String(id || "").trim()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function sanitizeGooglePayrollRunsValue(raw?: string | null): string {
+  if (!raw || isEmptySyncContainer(raw)) return raw || "{}";
+  try {
+    const runs = JSON.parse(raw) as unknown;
+    if (!runs || typeof runs !== "object" || Array.isArray(runs)) return raw;
+    const wiped = new Set(wipedGoogleSpreadsheetIds());
+    const out: Record<string, unknown> = {};
+    for (const [period, value] of Object.entries(runs as Record<string, Record<string, unknown>>)) {
+      if (!value || typeof value !== "object") continue;
+      const next: Record<string, unknown> = { ...value };
+      const sheetId = String(next.spreadsheetId || "");
+      if (sheetId && wiped.has(sheetId)) {
+        delete next.spreadsheetId;
+        delete next.spreadsheetUrl;
+        delete next.lastSyncedRows;
+        delete next.lastSyncedHash;
+      }
+      const rows = Array.isArray(next.rows) ? next.rows : [];
+      next.rows = rows.filter((row) => {
+        if (!row || typeof row !== "object") return false;
+        const item = row as { employeeId?: string; id?: string; code?: string };
+        return !isIdTombstoned("erp_employees_v1", item.employeeId) && !isIdTombstoned("erp_employees_v1", item.id);
+      });
+      if (isGooglePayrollCleared() && !next.spreadsheetId && !(next.rows as unknown[]).length) continue;
+      out[period] = next;
+    }
+    return JSON.stringify(out);
+  } catch {
+    return raw || "{}";
+  }
+}
+
+function isHrEmptyLocalWin(
+  storageKey: string,
+  local: string | null | undefined,
+  preferred: MergePreferred,
+  cloud?: string | null,
+): boolean {
+  const rootKey = storageKey.split("::")[0] || storageKey;
+  const localRaw = local == null ? null : String(local);
+  if (storageKey === "erp_google_payroll_v1" && googlePayrollRunsAreBlank(localRaw)) {
+    if (isGooglePayrollResetPushPending()) return true;
+    if (isGooglePayrollCleared()) {
+      if (cloud == null || isAbsentSyncValue(cloud)) return true;
+      return googlePayrollRunsAreBlank(sanitizeGooglePayrollRunsValue(cloud));
+    }
+  }
+  if (!localRaw || !isEmptySyncContainer(localRaw)) return false;
+  if (rootKey === "erp_employees_v1") {
+    return isHrResetPushPending();
+  }
+  if (!isHrOperationalKey(rootKey) && !isHrOperationalKey(storageKey)) return false;
+  if (preferred === "left" || isHrResetPushPending()) return true;
+  return isGooglePayrollWipeKey(rootKey) && isGooglePayrollResetPushPending();
+}
+
 export function mergeSyncValues(
   local: string | null | undefined,
   cloud: string | null | undefined,
@@ -260,6 +388,12 @@ export function mergeSyncValues(
       return preferred === "left" ? (isAbsentSyncValue(cloud) ? null : String(cloud)) : local == null ? null : String(local);
     }
     return String(winner);
+  }
+  if (isHrEmptyLocalWin(storageKey, local == null ? null : String(local), preferred, cloud == null ? null : String(cloud))) {
+    const kept = local == null || local === "" ? "{}" : String(local);
+    return storageKey === "erp_google_payroll_v1" || storageKey.startsWith("erp_google_payroll_v1::")
+      ? sanitizeGooglePayrollRunsValue(kept)
+      : kept;
   }
   if (isAbsentSyncValue(cloud)) {
     return local == null ? null : applyTombstonesToValue(storageKey, local, tombstones);
@@ -295,13 +429,15 @@ export function mergeSyncValues(
           out[key] = preferred === "left" ? lv : rv;
         }
       }
-      return applyTombstonesToValue(storageKey, JSON.stringify(out), tombstones);
+      const merged = applyTombstonesToValue(storageKey, JSON.stringify(out), tombstones);
+      return storageKey === "erp_google_payroll_v1" ? sanitizeGooglePayrollRunsValue(merged) : merged;
     }
   } catch {
     /* scalar / non-JSON: last write on the preferred side wins */
   }
   const fallback = preferred === "left" && local != null ? String(local) : String(cloud);
-  return applyTombstonesToValue(storageKey, fallback, tombstones);
+  const applied = applyTombstonesToValue(storageKey, fallback, tombstones);
+  return storageKey === "erp_google_payroll_v1" ? sanitizeGooglePayrollRunsValue(applied) : applied;
 }
 
 export function prepareStoredArrayValue(

@@ -24,6 +24,7 @@ import {
   sideLabels,
   type ProductSideKey,
 } from "@/lib/productCatalogStorage";
+import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 
 /** مخزن مؤجل — مسؤول المخزن يسكّن لاحقاً */
 export const DEFERRED_WAREHOUSE_LABEL = "شرطة";
@@ -332,8 +333,12 @@ export function InvoiceFormOverview({
   const draftNet = Math.max(0, draftGross - draftLineDisc);
   const netInvoice = Math.max(0, grandTotal);
   const itemsCount = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
+  const paidNow = Math.max(0, Number(paidAmount) || 0);
+  const invoiceOutstanding = Math.max(0, netInvoice - paidNow);
   const customerTotal =
-    (customerAccount?.previousBalance ?? 0) + netInvoice;
+    (customerAccount?.previousBalance ?? 0) + (isPurchase ? invoiceOutstanding : netInvoice);
+  const purchasePrevView = isPurchase && customerAccount ? supplierBalanceView(customerAccount.previousBalance) : null;
+  const purchaseTotalView = isPurchase && customerAccount ? supplierBalanceView(customerTotal) : null;
 
   const brandOptions = useMemo(() => {
     const named = loadBrands().map((b) => b.name).filter(Boolean);
@@ -386,13 +391,21 @@ export function InvoiceFormOverview({
         </span>
       </FitField>
       <FitField label="الحساب السابق">
-        <span className="font-semibold">
-          {customerAccount ? `${money(customerAccount.previousBalance)} ج.م` : "—"}
+        <span className={purchasePrevView ? purchasePrevView.className : "font-semibold"}>
+          {purchasePrevView
+            ? `${money(purchasePrevView.amount)} ج.م ${purchasePrevView.label}`
+            : customerAccount
+              ? `${money(customerAccount.previousBalance)} ج.م`
+              : "—"}
         </span>
       </FitField>
       <FitField label={`إجمالي حساب ${partyLabel === "المورد" ? "المورد" : "العميل"}`}>
-        <span className="font-bold text-destructive">
-          {customerAccount ? `${money(customerTotal)} ج.م` : `${money(netInvoice)}${isPurchase ? "" : " ج.م"}`}
+        <span className={purchaseTotalView ? purchaseTotalView.className : "font-bold text-destructive"}>
+          {purchaseTotalView
+            ? `${money(purchaseTotalView.amount)} ج.م ${purchaseTotalView.label}`
+            : customerAccount
+              ? `${money(customerTotal)} ج.م`
+              : `${money(netInvoice)}${isPurchase ? "" : " ج.م"}`}
         </span>
       </FitField>
       {customerAccount ? (

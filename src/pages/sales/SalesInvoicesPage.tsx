@@ -368,7 +368,16 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   useEffect(() => {
     const refresh = () => {
       applyingCloudInvoices.current = true;
-      setInvoices(isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows());
+      if (isPos) {
+        setInvoices((prev) => {
+          const stored = loadPosInvoiceRows();
+          const map = new Map(prev.map((r) => [r.id, r]));
+          for (const row of stored) map.set(row.id, row);
+          return Array.from(map.values());
+        });
+      } else {
+        setInvoices(loadSalesInvoiceRows());
+      }
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
@@ -392,8 +401,14 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       ? localStorage.getItem("erp_pos_invoice_rows_v1")
       : localStorage.getItem("erp_sales_invoice_rows_v1");
     if (current === serialized) return;
-    if (isPos) savePosInvoiceRows(invoices);
-    else saveSalesInvoiceRows(invoices);
+    if (isPos) {
+      const stored = loadPosInvoiceRows();
+      const stateIds = new Set(invoices.map((r) => r.id));
+      if (stored.some((r) => !stateIds.has(r.id))) return;
+      savePosInvoiceRows(invoices);
+    } else {
+      saveSalesInvoiceRows(invoices);
+    }
   }, [invoices, isPos]);
 
   const resetDraftPicker = () => {
@@ -636,7 +651,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
         items,
         note: row.customer,
         date: row.date,
-      });
+      }).deducted;
     } catch (err) {
       toast.error((err as Error).message);
       return;
@@ -814,7 +829,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           side: it.side,
           sideKind: it.sideKind,
         }));
-        const stocked = editItem.confirmed
+        const stocked = (editItem.confirmed
           ? replaceSalesInvoiceStock({
               invoiceId: editItem.id,
               items: stockLines,
@@ -827,7 +842,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
               items: stockLines,
               note: customer.name,
               date: updated.date,
-            });
+            })).deducted;
         const withStock: SalesInvoiceRow = { ...updated, confirmed: true, channel: isPos ? "pos" : "sales" };
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? withStock : inv)));
         if (isPos) upsertPosInvoiceDoc(withStock);

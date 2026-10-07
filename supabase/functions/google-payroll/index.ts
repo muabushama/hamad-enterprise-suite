@@ -40,6 +40,102 @@ function cellDataForCreate(cell: unknown) {
   return { userEnteredValue: { stringValue: normalized } };
 }
 
+const MAX_COLUMNS = 52;
+const DATA_START_ROW = 3;
+const TOTALS_NAME = /^(الاجمالي|اجمالي|الإجمالي|إجمالي|المجموع|total)$/i;
+
+type Rgb = { red?: number; green?: number; blue?: number };
+type SheetTab = { title: string; sheetId: number };
+type SheetGrid = SheetTab & {
+  headers: string[];
+  keyRow: string[];
+  input: unknown[][];
+  effective: unknown[][];
+  headerBg: string[];
+  rowBg: string[];
+};
+
+function colLetter(index: number): string {
+  let n = index + 1;
+  let out = "";
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    out = String.fromCharCode(65 + rem) + out;
+    n = Math.floor((n - 1) / 26);
+  }
+  return out;
+}
+
+function a1(title: string, range: string) {
+  return `'${title.replace(/'/g, "''")}'!${range}`;
+}
+
+function compactText(value: unknown) {
+  return String(value ?? "").replace(/\s+/g, "").trim();
+}
+
+function hexFromRgb(c?: Rgb | null): string {
+  if (!c) return "";
+  const parts = [c.red ?? 0, c.green ?? 0, c.blue ?? 0].map((v) => Math.max(0, Math.min(255, Math.round(v * 255))));
+  if (parts.every((v) => v >= 250)) return "";
+  return `#${parts.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** نفس تصنيف src/lib/sheetColors.ts — الأحمر حوالين 0° والأصفر 40°–70° */
+function colorClass(hex: string): "red" | "yellow" | "" {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || "").trim());
+  if (!m) return "";
+  const [r, g, b] = [m[1], m[2], m[3]].map((h) => parseInt(h, 16) / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (max <= 0 || delta <= 0) return "";
+  const sat = delta / max;
+  let hue = 0;
+  if (max === r) hue = 60 * (((g - b) / delta) % 6);
+  else if (max === g) hue = 60 * ((b - r) / delta + 2);
+  else hue = 60 * ((r - g) / delta + 4);
+  if (hue < 0) hue += 360;
+  if (sat < 0.15) return "";
+  if ((hue >= 345 || hue <= 15) && max >= 0.4) return "red";
+  if (hue >= 40 && hue <= 70 && max >= 0.6) return "yellow";
+  return "";
+}
+
+/** لون الصف = اللون اللي مغطي نص الأعمدة الظاهرة على الأقل */
+function dominantRowColor(cells: string[], from: number, to: number): string {
+  const span = Math.max(1, to - from);
+  const byClass = new Map<string, Map<string, number>>();
+  for (let c = from; c < to; c += 1) {
+    const hex = cells[c] || "";
+    if (!hex) continue;
+    const cls = colorClass(hex) || hex;
+    const bucket = byClass.get(cls) || new Map<string, number>();
+    bucket.set(hex, (bucket.get(hex) || 0) + 1);
+    byClass.set(cls, bucket);
+  }
+  let best = "";
+  let bestCount = 0;
+  for (const bucket of byClass.values()) {
+    const total = [...bucket.values()].reduce((a, b) => a + b, 0);
+    if (total <= bestCount) continue;
+    bestCount = total;
+    best = [...bucket.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  }
+  return bestCount * 2 >= span ? best : "";
+}
+
+function isFilledLine(line: unknown[] | undefined, cols: number[]) {
+  return cols.some((c) => c >= 0 && String(line?.[c] ?? "").trim());
+}
+
+function findColumn(grid: { headers: string[]; keyRow: string[] }, key: string, headerAliases: string[] = []) {
+  const byKey = grid.keyRow.findIndex((k) => String(k ?? "").trim() === key);
+  if (byKey >= 0) return byKey;
+  const aliases = headerAliases.map(compactText).filter(Boolean);
+  return grid.headers.findIndex((h) => aliases.includes(compactText(h)));
+}
+
 function env(name: string) {
   return Deno.env.get(name) || "";
 }
@@ -128,6 +224,141 @@ function callbackUrl(req: Request) {
   if (configuredUrl) return configuredUrl;
   const url = new URL(req.url);
   return `${url.origin}/functions/v1/google-payroll?action=oauth_callback`;
+}
+
+async function spreadsheetTabs(workspace: string, spreadsheetId: string) {
+  const meta = await googleFetch(
+    workspace,
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
+  );
+  const info = await meta.json();
+  if (!meta.ok) throw new Error(info.error?.message || "تعذر قراءة الملف");
+  const tabs: SheetTab[] = (info.sheets || [])
+    .map((s: { properties?: { title?: string; sheetId?: number } }) => ({
+      title: String(s.properties?.title || ""),
+      sheetId: Number(s.properties?.sheetId ?? 0),
+    }))
+    .filter((t: SheetTab) => t.title);
+  return { info, tabs };
+}
+
+function pickTab(tabs: SheetTab[], body: Record<string, unknown>): SheetTab | undefined {
+  const rawId = body.sheetId;
+  if (rawId !== undefined && rawId !== null && String(rawId).trim() !== "") {
+    const byId = tabs.find((t) => String(t.sheetId) === String(rawId).trim());
+    if (byId) return byId;
+  }
+  const wanted = String(body.tab || "");
+  if (wanted) {
+    const byTitle = tabs.find((t) => t.title === wanted);
+    if (byTitle) return byTitle;
+  }
+  return undefined;
+}
+
+async function readGrids(workspace: string, spreadsheetId: string, tabs: SheetTab[], withColors: boolean): Promise<SheetGrid[]> {
+  if (!tabs.length) return [];
+  const ranges = tabs.flatMap((t) => [a1(t.title, "A1:AZ2"), a1(t.title, `A${DATA_START_ROW}:AZ1000`)]);
+  const fetchValues = async (render: string) => {
+    const res = await googleFetch(
+      workspace,
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${new URLSearchParams([
+        ...ranges.map((range) => ["ranges", range]),
+        ["valueRenderOption", render],
+      ])}`,
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || "تعذر قراءة قيم الشيت");
+    return data;
+  };
+  const formulas = await fetchValues("FORMULA");
+  const values = await fetchValues("UNFORMATTED_VALUE");
+  const grids: SheetGrid[] = tabs.map((tab, i) => {
+    const headerPack = formulas.valueRanges?.[i * 2]?.values || [];
+    return {
+      ...tab,
+      headers: (headerPack[0] || []).map((v: unknown) => String(v ?? "")),
+      keyRow: (headerPack[1] || []).map((v: unknown) => String(v ?? "")),
+      input: formulas.valueRanges?.[i * 2 + 1]?.values || [],
+      effective: values.valueRanges?.[i * 2 + 1]?.values || [],
+      headerBg: [],
+      rowBg: [],
+    };
+  });
+  if (!withColors) return grids;
+  const colorRanges = grids.map((g) => {
+    const width = Math.min(MAX_COLUMNS, Math.max(g.headers.length, g.keyRow.length, 1));
+    const lastRow = DATA_START_ROW - 1 + Math.max(g.input.length, 0);
+    return a1(g.title, `A1:${colLetter(width - 1)}${Math.max(lastRow, 2)}`);
+  });
+  const fmt = await googleFetch(
+    workspace,
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${new URLSearchParams([
+      ...colorRanges.map((range) => ["ranges", range]),
+      ["fields", "sheets(properties(sheetId,title),data(startRow,rowData(values(effectiveFormat(backgroundColor)))))"],
+    ])}`,
+  );
+  const formatted = await fmt.json();
+  if (!fmt.ok) throw new Error(formatted.error?.message || "تعذر قراءة ألوان الشيت");
+  for (const grid of grids) {
+    const sheet = (formatted.sheets || []).find(
+      (s: { properties?: { title?: string } }) => s.properties?.title === grid.title,
+    );
+    const width = Math.min(MAX_COLUMNS, Math.max(grid.headers.length, grid.keyRow.length, 1));
+    const matrix: string[][] = [];
+    for (const block of sheet?.data || []) {
+      const start = Number(block.startRow || 0);
+      (block.rowData || []).forEach((row: { values?: Array<{ effectiveFormat?: { backgroundColor?: Rgb } }> }, r: number) => {
+        matrix[start + r] = (row.values || []).map((cell) => hexFromRgb(cell?.effectiveFormat?.backgroundColor));
+      });
+    }
+    grid.headerBg = Array.from({ length: width }, (_, c) => matrix[0]?.[c] || "");
+    const from = width > 2 ? 2 : 0;
+    grid.rowBg = grid.input.map((_, r) => dominantRowColor(matrix[DATA_START_ROW - 1 + r] || [], from, width));
+  }
+  return grids;
+}
+
+async function readOneGrid(workspace: string, body: Record<string, unknown>, withColors: boolean) {
+  const spreadsheetId = String(body.spreadsheetId || "");
+  if (!spreadsheetId) throw new Error("spreadsheetId مطلوب");
+  const { tabs } = await spreadsheetTabs(workspace, spreadsheetId);
+  const tab = pickTab(tabs, body) || tabs.find((t) => t.title === "المرتبات") || tabs[0];
+  if (!tab) throw new Error("ورقة المرتبات غير موجودة في الملف");
+  const [grid] = await readGrids(workspace, spreadsheetId, [tab], withColors);
+  return { spreadsheetId, grid };
+}
+
+async function writeValues(workspace: string, spreadsheetId: string, data: Array<{ range: string; values: unknown[][] }>) {
+  if (!data.length) return;
+  const res = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({
+      valueInputOption: "USER_ENTERED",
+      data: data.map((d) => ({ range: d.range, values: d.values.map((row) => row.map(cellForSheetsValues)) })),
+    }),
+  });
+  const out = await res.json();
+  if (!res.ok) throw new Error(out.error?.message || "تعذر الكتابة في الشيت");
+}
+
+async function batchUpdate(workspace: string, spreadsheetId: string, requests: unknown[]) {
+  if (!requests.length) return;
+  const res = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ requests }),
+  });
+  const out = await res.json();
+  if (!res.ok) throw new Error(out.error?.message || "تعذر تعديل الشيت");
+}
+
+function employeeRowMap(grid: SheetGrid, idCol: number) {
+  const rows = new Map<string, number>();
+  grid.input.forEach((line, r) => {
+    const id = String(line?.[idCol] ?? "").trim();
+    if (id && !rows.has(id)) rows.set(id, DATA_START_ROW + r);
+  });
+  return rows;
 }
 
 Deno.serve(async (req) => {
@@ -287,51 +518,27 @@ Deno.serve(async (req) => {
 
     if (action === "sheets_get") {
       const spreadsheetId = String(body.spreadsheetId || "");
-      const wantedTab = String(body.tab || "");
-      const meta = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties.title`);
-      const info = await meta.json();
-      if (!meta.ok) return json({ ok: false, error: info.error?.message || "تعذر قراءة الملف" }, 400);
-      const allTitles = (info.sheets || []).map((s: { properties?: { title?: string } }) => s.properties?.title).filter(Boolean);
-      const titles = wantedTab && allTitles.includes(wantedTab) ? [wantedTab] : allTitles;
-      const ranges = titles.flatMap((title: string) => [
-        `'${title}'!A1:AZ2`,
-        `'${title}'!A3:AZ1000`,
-      ]);
-      const batch = await googleFetch(
-        workspace,
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${new URLSearchParams([
-          ...ranges.map((range: string) => ["ranges", range]),
-          ["valueRenderOption", "FORMULA"],
-        ])}`,
-      );
-      const formulas = await batch.json();
-      const effective = await googleFetch(
-        workspace,
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${new URLSearchParams([
-          ...ranges.map((range: string) => ["ranges", range]),
-          ["valueRenderOption", "UNFORMATTED_VALUE"],
-        ])}`,
-      );
-      const values = await effective.json();
+      const { info, tabs } = await spreadsheetTabs(workspace, spreadsheetId);
+      const picked = pickTab(tabs, body);
+      const selected = picked ? [picked] : tabs;
+      const grids = await readGrids(workspace, spreadsheetId, selected, body.colors !== false);
       const drive = await googleFetch(workspace, `https://www.googleapis.com/drive/v3/files/${spreadsheetId}?fields=modifiedTime,name`);
       const file = await drive.json();
-      const sheets = titles.map((title: string, i: number) => {
-        const headerPack = formulas.valueRanges?.[i * 2]?.values || [];
-        const dataFormulas = formulas.valueRanges?.[i * 2 + 1]?.values || [];
-        const dataEffective = values.valueRanges?.[i * 2 + 1]?.values || [];
-        return {
-          title,
-          headers: headerPack[0] || [],
-          keyRow: headerPack[1] || [],
-          rows: dataFormulas.map((row: string[], r: number) =>
-            (row || []).map((input: string, c: number) => ({
-              input: String(input ?? ""),
-              formula: String(input ?? "").startsWith("=") ? String(input) : undefined,
-              effective: String(dataEffective[r]?.[c] ?? input ?? ""),
-            })),
-          ),
-        };
-      });
+      const sheets = grids.map((grid) => ({
+        title: grid.title,
+        sheetId: grid.sheetId,
+        headers: grid.headers,
+        keyRow: grid.keyRow,
+        headerBg: grid.headerBg,
+        rowBg: grid.rowBg,
+        rows: grid.input.map((row, r) =>
+          ((row as unknown[]) || []).map((input, c) => ({
+            input: String(input ?? ""),
+            formula: String(input ?? "").startsWith("=") ? String(input) : undefined,
+            effective: String((grid.effective[r] as unknown[] | undefined)?.[c] ?? input ?? ""),
+          })),
+        ),
+      }));
       return json({
         ok: true,
         spreadsheetId,
@@ -342,10 +549,253 @@ Deno.serve(async (req) => {
       });
     }
 
+    if (action === "sheets_write_cells") {
+      const { spreadsheetId, grid } = await readOneGrid(workspace, body, false);
+      const headers = [...grid.headers];
+      const keyRow = [...grid.keyRow];
+      const data: Array<{ range: string; values: unknown[][] }> = [];
+      const rejected: string[] = [];
+      const missing: string[] = [];
+      let nextCol = Math.max(headers.length, keyRow.length);
+      for (const col of Array.isArray(body.ensureColumns) ? body.ensureColumns : []) {
+        const key = String((col as { key?: string })?.key || "").trim();
+        const label = String((col as { label?: string })?.label || key);
+        if (!key.startsWith("sys_")) {
+          rejected.push(key);
+          continue;
+        }
+        if (keyRow.includes(key)) continue;
+        if (nextCol >= MAX_COLUMNS) return json({ ok: false, error: "الشيت وصل لآخر عمود (AZ) — مفيش مكان لعواميد السيستم" }, 400);
+        headers[nextCol] = label;
+        keyRow[nextCol] = key;
+        const letter = colLetter(nextCol);
+        data.push({ range: a1(grid.title, `${letter}1:${letter}2`), values: [[label], [key]] });
+        nextCol += 1;
+      }
+      const idCol = keyRow.indexOf("employee_id");
+      if (idCol < 0) return json({ ok: false, error: "عمود employee_id مش موجود في الشيت" }, 400);
+      const rowOf = employeeRowMap(grid, idCol);
+      const touchedRows = new Set<number>();
+      for (const cell of Array.isArray(body.cells) ? body.cells : []) {
+        const { employeeId, key, value } = (cell || {}) as { employeeId?: string; key?: string; value?: unknown };
+        const k = String(key || "").trim();
+        if (!k.startsWith("sys_") || k === "sys_final_net") {
+          rejected.push(k);
+          continue;
+        }
+        const col = keyRow.indexOf(k);
+        const row = rowOf.get(String(employeeId || "").trim());
+        if (col < 0 || !row) {
+          missing.push(`${employeeId}:${k}`);
+          continue;
+        }
+        const num = typeof value === "number" ? value : Number(String(value ?? "").trim());
+        const safe = value === "" || value === null || value === undefined ? "" : Number.isFinite(num) ? num : "";
+        data.push({ range: a1(grid.title, `${colLetter(col)}${row}`), values: [[safe]] });
+        touchedRows.add(row);
+      }
+      const finalCol = keyRow.indexOf("sys_final_net");
+      const advCol = keyRow.indexOf("sys_advances");
+      const kpiCol = keyRow.indexOf("sys_kpi");
+      const netHeader = String(body.netHeader || "");
+      const netCol = findColumn({ headers, keyRow }, "net", netHeader ? [netHeader] : []);
+      if (finalCol >= 0 && advCol >= 0 && kpiCol >= 0 && netCol >= 0) {
+        const rows = body.refreshFinal === true ? [...rowOf.values()] : [...touchedRows];
+        for (const row of rows) {
+          const formula = `=${colLetter(netCol)}${row}-${colLetter(advCol)}${row}+${colLetter(kpiCol)}${row}`;
+          const current = String((grid.input[row - DATA_START_ROW] as unknown[] | undefined)?.[finalCol] ?? "");
+          if (compactText(current) === compactText(formula)) continue;
+          data.push({ range: a1(grid.title, `${colLetter(finalCol)}${row}`), values: [[formula]] });
+        }
+      }
+      const payrollCol = keyRow.indexOf("payroll_row_id");
+      const codeCol = findColumn({ headers, keyRow }, "code", ["الكود"]);
+      const nameCol = findColumn({ headers, keyRow }, "name", ["الاسم"]);
+      for (const item of Array.isArray(body.identity) ? body.identity : []) {
+        const { row, code, name, employeeId, payrollRowId } = (item || {}) as Record<string, unknown>;
+        const r = Number(row);
+        const line = (grid.input[r - DATA_START_ROW] as unknown[] | undefined) || [];
+        if (!Number.isInteger(r) || r < DATA_START_ROW || !String(employeeId || "").trim()) {
+          rejected.push(`identity:${row}`);
+          continue;
+        }
+        if (String(line[idCol] ?? "").trim()) {
+          rejected.push(`identity:${row}:has_id`);
+          continue;
+        }
+        const sameCode = codeCol >= 0 && String(code || "").trim() && String(line[codeCol] ?? "").trim() === String(code).trim();
+        const sameName = nameCol >= 0 && String(name || "").trim() && compactText(line[nameCol]) === compactText(name);
+        if (!sameCode && !sameName) {
+          rejected.push(`identity:${row}:mismatch`);
+          continue;
+        }
+        data.push({ range: a1(grid.title, `${colLetter(idCol)}${r}`), values: [[String(employeeId)]] });
+        if (payrollCol >= 0 && String(payrollRowId || "").trim()) {
+          data.push({ range: a1(grid.title, `${colLetter(payrollCol)}${r}`), values: [[String(payrollRowId)]] });
+        }
+      }
+      await writeValues(workspace, spreadsheetId, data);
+      const columns = Object.fromEntries(
+        keyRow.map((k, i) => [k, i]).filter(([k]) => String(k).startsWith("sys_")),
+      );
+      return json({ ok: true, written: data.length, rejected, missing, columns, sheetId: grid.sheetId });
+    }
+
+    if (action === "sheets_delete_rows") {
+      const { spreadsheetId, grid } = await readOneGrid(workspace, body, true);
+      const idCol = grid.keyRow.indexOf("employee_id");
+      if (idCol < 0) return json({ ok: false, error: "عمود employee_id مش موجود في الشيت" }, 400);
+      const codeCol = findColumn(grid, "code", ["الكود"]);
+      const deleted: string[] = [];
+      const skipped: string[] = [];
+      const targets: number[] = [];
+      for (const item of Array.isArray(body.rows) ? body.rows : []) {
+        const { row, employeeId, code } = (item || {}) as { row?: number; employeeId?: string; code?: string };
+        const r = Number(row);
+        const idx = r - DATA_START_ROW;
+        const line = (grid.input[idx] as unknown[] | undefined) || [];
+        const cellId = String(line[idCol] ?? "").trim();
+        const wantCode = String(code || "").trim();
+        const byCode = !cellId && Boolean(wantCode) && codeCol >= 0 && String(line[codeCol] ?? "").trim() === wantCode;
+        const id = String(employeeId || "").trim() || (byCode ? wantCode : "");
+        if (!Number.isInteger(r) || idx < 0 || !id || (cellId !== id && !byCode)) {
+          skipped.push(`${id || "?"}:moved`);
+          continue;
+        }
+        if (colorClass(grid.rowBg[idx] || "") !== "red") {
+          skipped.push(`${id}:not_red`);
+          continue;
+        }
+        if (!targets.includes(r)) {
+          targets.push(r);
+          deleted.push(id);
+        }
+      }
+      targets.sort((a, b) => b - a);
+      await batchUpdate(
+        workspace,
+        spreadsheetId,
+        targets.map((r) => ({
+          deleteDimension: { range: { sheetId: grid.sheetId, dimension: "ROWS", startIndex: r - 1, endIndex: r } },
+        })),
+      );
+      return json({ ok: true, deleted, skipped });
+    }
+
+    if (action === "sheets_append_employee") {
+      const { spreadsheetId, grid } = await readOneGrid(workspace, body, true);
+      const emp = (body.employee || {}) as Record<string, unknown>;
+      const employeeId = String(emp.employeeId || "").trim();
+      if (!employeeId) return json({ ok: false, error: "employeeId مطلوب" }, 400);
+      const idCol = grid.keyRow.indexOf("employee_id");
+      if (idCol < 0) return json({ ok: false, error: "عمود employee_id مش موجود في الشيت" }, 400);
+      const existingRow = employeeRowMap(grid, idCol).get(employeeId);
+      if (existingRow) return json({ ok: true, existing: true, row: existingRow });
+      const width = Math.min(MAX_COLUMNS, Math.max(grid.headers.length, grid.keyRow.length));
+      const codeCol = findColumn(grid, "code", ["الكود"]);
+      const nameCol = findColumn(grid, "name", ["الاسم"]);
+      const keyCols = [idCol, codeCol, nameCol];
+      const isTotals = (r: number) => TOTALS_NAME.test(compactText((grid.input[r] as unknown[] | undefined)?.[nameCol]));
+      let lastIdx = -1;
+      grid.input.forEach((line, r) => {
+        if (isFilledLine(line as unknown[], keyCols)) lastIdx = r;
+      });
+      let target = lastIdx + 1;
+      if (lastIdx >= 0 && isTotals(lastIdx)) target = lastIdx;
+      let src = -1;
+      for (let r = target - 1; r >= 0; r -= 1) {
+        if (!isFilledLine(grid.input[r] as unknown[], keyCols) || isTotals(r)) continue;
+        if (colorClass(grid.rowBg[r] || "") === "red") continue;
+        src = r;
+        break;
+      }
+      const targetIndex = DATA_START_ROW - 1 + target;
+      const requests: unknown[] = [
+        {
+          insertDimension: {
+            range: { sheetId: grid.sheetId, dimension: "ROWS", startIndex: targetIndex, endIndex: targetIndex + 1 },
+            inheritFromBefore: false,
+          },
+        },
+      ];
+      const rowRange = (index: number) => ({
+        sheetId: grid.sheetId,
+        startRowIndex: index,
+        endRowIndex: index + 1,
+        startColumnIndex: 0,
+        endColumnIndex: width,
+      });
+      if (src >= 0) {
+        const srcIndex = DATA_START_ROW - 1 + src;
+        requests.push(
+          { copyPaste: { source: rowRange(srcIndex), destination: rowRange(targetIndex), pasteType: "PASTE_FORMAT" } },
+          { copyPaste: { source: rowRange(srcIndex), destination: rowRange(targetIndex), pasteType: "PASTE_FORMULA" } },
+        );
+      } else {
+        requests.push({
+          repeatCell: {
+            range: rowRange(targetIndex),
+            cell: { userEnteredFormat: { backgroundColor: { red: 1, green: 1, blue: 1 } } },
+            fields: "userEnteredFormat.backgroundColor",
+          },
+        });
+      }
+      await batchUpdate(workspace, spreadsheetId, requests);
+      const row = targetIndex + 1;
+      const fields: Record<string, unknown> = {
+        employee_id: employeeId,
+        payroll_row_id: String(emp.payrollRowId || ""),
+        code: String(emp.code || employeeId),
+        name: String(emp.name || ""),
+        jobTitle: String(emp.jobTitle || ""),
+        baseSalary: emp.baseSalary === undefined || emp.baseSalary === "" ? "" : Number(emp.baseSalary) || 0,
+      };
+      const fieldCols = new Map<number, unknown>();
+      for (const [key, value] of Object.entries(fields)) {
+        const aliases = key === "code" ? ["الكود"] : key === "name" ? ["الاسم"] : key === "jobTitle" ? ["الوظيفة"] : key === "baseSalary" ? ["الراتب الأساسي للعامل (صافي)"] : [];
+        const col = findColumn(grid, key, aliases);
+        if (col >= 0) fieldCols.set(col, value);
+      }
+      const dataRows = grid.input
+        .map((line, r) => ({ line: (line as unknown[]) || [], r }))
+        .filter(({ line, r }) => isFilledLine(line, keyCols) && !isTotals(r) && colorClass(grid.rowBg[r] || "") !== "red");
+      const srcLine = src >= 0 ? ((grid.input[src] as unknown[]) || []) : [];
+      const data: Array<{ range: string; values: unknown[][] }> = [];
+      for (let c = 0; c < width; c += 1) {
+        let value: unknown;
+        if (fieldCols.has(c)) value = fieldCols.get(c);
+        else if (String(srcLine[c] ?? "").startsWith("=")) continue;
+        else {
+          const first = dataRows[0]?.line[c];
+          const uniform =
+            dataRows.length > 1 &&
+            String(first ?? "").trim() !== "" &&
+            dataRows.every(({ line }) => String(line[c] ?? "") === String(first ?? ""));
+          value = uniform ? first : "";
+        }
+        data.push({ range: a1(grid.title, `${colLetter(c)}${row}`), values: [[value ?? ""]] });
+      }
+      await writeValues(workspace, spreadsheetId, data);
+      return json({ ok: true, existing: false, row });
+    }
+
     if (action === "sheets_update") {
       const spreadsheetId = String(body.spreadsheetId || "");
       const tab = String(body.tab || "المرتبات");
       const values = gridForSheetsValues(body.values);
+      const current = await googleFetch(
+        workspace,
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(a1(tab, `A${DATA_START_ROW}:AZ1000`))}`,
+      );
+      const existing = await current.json();
+      if (!current.ok) return json({ ok: false, error: existing.error?.message || "تعذر قراءة الشيت قبل الكتابة" }, 400);
+      const filled = (existing.values || []).filter((line: unknown[]) => (line || []).some((c) => String(c ?? "").trim()));
+      if (filled.length) {
+        return json(
+          { ok: false, blocked: true, error: "الشيت فيه بيانات ومعادلات العميل — الكتابة على الشيت كله ممنوعة. السيستم بيكتب في عواميده بس." },
+          409,
+        );
+      }
       const res = await googleFetch(
         workspace,
         `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,

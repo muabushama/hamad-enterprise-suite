@@ -19,7 +19,8 @@ import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { PurchaseInvoiceReviewDialog } from "@/components/PurchaseInvoiceReviewDialog";
 import { Badge } from "@/components/ui/badge";
-import { createPurchaseInvoiceJournal, createPurchaseReturnJournal, upsertSupplierPaymentJournal, createSupplierAdvanceJournal, repostPurchaseInvoiceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { createPurchaseInvoiceJournal, createPurchaseReturnJournal, upsertSupplierPaymentJournal, createSupplierAdvanceJournal, repostPurchaseInvoiceJournal, voidInvoiceWithRelatedPayments, JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
+import { supplierInvoiceAccountDisplay } from "@/lib/partyBalanceDisplay";
 import { dispenseStock, reverseStockByRef } from "@/lib/stockMovementsStorage";
 import { applyPurchaseInvoiceStock, replacePurchaseInvoiceStock } from "@/lib/invoiceStockOps";
 import { downloadExcelTable } from "@/lib/excelExport";
@@ -571,6 +572,13 @@ export default function PurchaseInvoicesPage() {
   const [extraOpenIds, setExtraOpenIds] = useState<Record<string, boolean>>({});
   const [unitAddByLine, setUnitAddByLine] = useState<Record<string, string>>({});
   const [comboPickByLine, setComboPickByLine] = useState<Record<string, string>>({});
+  const [journalTick, setJournalTick] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setJournalTick((t) => t + 1);
+    window.addEventListener(JOURNAL_UPDATED_EVENT, bump);
+    return () => window.removeEventListener(JOURNAL_UPDATED_EVENT, bump);
+  }, []);
 
   const suppliers = useMemo(() => listPurchaseParties(), []);
   const warehouses = useMemo(() => loadWarehouses(), []);
@@ -1177,9 +1185,10 @@ export default function PurchaseInvoicesPage() {
       const live = partyLiveBalance("supplier", sid, purchasePartyOpening(sid));
       const ledger = buildPartyLedger("supplier", sid, 0);
       const lastPay = [...ledger.rows].reverse().find((r) => r.refType === "payment" || r.credit > 0);
+      const sides = supplierInvoiceAccountDisplay(live);
       return {
-        owedToCustomer: Math.max(0, -live),
-        owedByCustomer: Math.max(0, live),
+        owedToCustomer: sides.owedToCustomer,
+        owedByCustomer: sides.owedByCustomer,
         lastPaymentDate: lastPay?.date,
         lastPaymentAmount: lastPay ? lastPay.debit || lastPay.credit : undefined,
         previousBalance: live,
@@ -1189,7 +1198,7 @@ export default function PurchaseInvoicesPage() {
     } catch {
       return null;
     }
-  }, [form.supplierId, form.supplierIds, form.date]);
+  }, [form.supplierId, form.supplierIds, form.date, journalTick]);
 
   const ensureLinkForLine = (line: InvoiceLine): string | null => {
     const sid = pickerSupplierId || form.supplierId || form.supplierIds[0] || "";

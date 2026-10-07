@@ -55,6 +55,7 @@ function syncCatalogQtyAfterMove(sku: string) {
         ...p,
         stockByWarehouse: byWh,
         pendingPlacement,
+        openingQty: getItemQty(sku),
       };
     });
     if (changed) saveCatalog(next);
@@ -429,6 +430,7 @@ export function receiveStock(p: {
 /** صرف كمية من المخزون (اعتماد فاتورة بيع) */
 export function dispenseStock(p: {
   sku: string;
+  productId?: string;
   productName: string;
   qty: number;
   refType: StockMovement["refType"];
@@ -442,7 +444,10 @@ export function dispenseStock(p: {
   columnName?: string;
   shelfName?: string;
 }) {
-  const sku = canonicalStockSku(p.sku);
+  const sku = canonicalStockSku(p.sku, p.productId);
+  if (p.qty > 0 && !sku) {
+    throw new Error(`الصنف «${p.productName}» غير مربوط بكود مخزون ولا يمكن صرفه`);
+  }
   if (!sku || p.qty <= 0) return;
   // أول صرف من غير حركة افتتاحية كان بيصفر الرصيد ويرجع يعرض كمية المخزون القديمة
   if (p.refType !== "adjustment") ensureOpeningMovement(sku, p.productName);

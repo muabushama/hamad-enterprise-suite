@@ -17,11 +17,20 @@ export type GoogleSheetValues = {
   modifiedTime?: string;
   sheets: Array<{
     title: string;
+    sheetId?: number;
     headers: string[];
     keyRow?: string[];
+    headerBg?: string[];
+    rowBg?: string[];
     rows: Array<Array<{ input: string; formula?: string; effective?: string }>>;
   }>;
 };
+
+export type GoogleSheetTarget = { spreadsheetId: string; tab?: string; sheetId?: number };
+
+export function googleApiError(res: { ok: boolean }): string {
+  return String((res as { error?: unknown }).error || "تعذر الاتصال بـ Google");
+}
 
 type ApiOk<T> = { ok: true } & T;
 type ApiErr = { ok: false; error: string; configured?: boolean };
@@ -80,8 +89,38 @@ export async function createGooglePayrollSpreadsheet(input: {
   return googlePayrollRequest<{ spreadsheetId: string; spreadsheetUrl: string }>("sheets_create", input);
 }
 
-export async function readGooglePayrollSpreadsheet(spreadsheetId: string, tab?: string) {
-  return googlePayrollRequest<GoogleSheetValues>("sheets_get", { spreadsheetId, tab });
+export async function readGooglePayrollSpreadsheet(spreadsheetId: string, tab?: string, sheetId?: number) {
+  return googlePayrollRequest<GoogleSheetValues>("sheets_get", { spreadsheetId, tab, sheetId });
+}
+
+/** كتابة عواميد السيستم (sys_*) وخانات الربط المخفية بس — السيرفر يرفض أي عمود تاني */
+export async function writeGoogleSheetCells(
+  target: GoogleSheetTarget,
+  input: {
+    ensureColumns?: Array<{ key: string; label: string }>;
+    cells?: Array<{ employeeId: string; key: string; value: number | "" }>;
+    identity?: Array<{ row: number; code?: string; name?: string; employeeId: string; payrollRowId?: string }>;
+    netHeader?: string;
+    refreshFinal?: boolean;
+  },
+) {
+  return googlePayrollRequest<{ written: number; rejected: string[]; missing: string[]; columns: Record<string, number> }>(
+    "sheets_write_cells",
+    { ...target, ...input },
+  );
+}
+
+/** حذف صفوف حمرا بس — السيرفر يتأكد من اللون والكود قبل المسح */
+export async function deleteGoogleSheetRows(target: GoogleSheetTarget, rows: Array<{ row: number; employeeId: string; code?: string }>) {
+  return googlePayrollRequest<{ deleted: string[]; skipped: string[] }>("sheets_delete_rows", { ...target, rows });
+}
+
+/** صف جديد لموظف من السيستم — بينسخ معادلات العميل من الصف اللي فوقه */
+export async function appendGoogleSheetEmployee(
+  target: GoogleSheetTarget,
+  employee: { employeeId: string; payrollRowId?: string; code?: string; name?: string; jobTitle?: string; baseSalary?: string | number },
+) {
+  return googlePayrollRequest<{ existing: boolean; row: number }>("sheets_append_employee", { ...target, employee });
 }
 
 /** نداء رخيص لمعرفة إن الشيت اتعدل — بديل القراءة الكاملة في التسميع الحي */

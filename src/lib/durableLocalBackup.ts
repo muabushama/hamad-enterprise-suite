@@ -1,3 +1,6 @@
+import { isGooglePayrollCleared, isHrOperationalKey, isHrResetDone } from "@/lib/systemDataBackup";
+import { HR_DIRECT_FLAG_KEY, isHrDirectReadKey } from "@/lib/hrDirectKeys";
+
 const DB_NAME = "erp-durable-backup-v1";
 const STORE = "kv";
 
@@ -25,6 +28,18 @@ export async function durableSet(key: string, value: string): Promise<void> {
   db.close();
 }
 
+export async function durableDelete(key: string): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+  db.close();
+}
+
 export async function restoreDurableBackup(): Promise<number> {
   const db = await openDb();
   if (!db) return 0;
@@ -46,11 +61,15 @@ export async function restoreDurableBackup(): Promise<number> {
 
   let restored = 0;
   const wiped = localStorage.getItem("erp_system_data_wiped") === "true";
+  const hrReset = isHrResetDone();
   for (const [key, value] of entries) {
     if (!key.startsWith("erp_")) continue;
     if (wiped && key !== "erp_accounts_v3" && key !== "erp_payroll_islam_settings_v1" && key !== "erp_container_types_v1") {
       continue;
     }
+    if (hrReset && isHrOperationalKey(key)) continue;
+    if (localStorage.getItem(HR_DIRECT_FLAG_KEY) === "done" && isHrDirectReadKey(key)) continue;
+    if (isGooglePayrollCleared() && key.startsWith("erp_google_payroll") && key !== "erp_google_payroll_settings_v1") continue;
     const current = localStorage.getItem(key);
     if (current !== null) continue;
     Storage.prototype.setItem.call(localStorage, key, value);

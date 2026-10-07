@@ -1,15 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  applyTombstonesToValue,
-  diffRemovedItemIds,
-  mergeSyncValues,
-  mergeTombstoneMaps,
-  parseTombstoneMap,
-  PAYROLL_SHEET_REMOVED_SYNC_KEY,
-  prepareStoredArrayValue,
-  stampChangedArrayItems,
-} from "@/lib/cloudSyncMerge";
+import { applyTombstonesToValue, diffRemovedItemIds, mergeSyncValues, mergeTombstoneMaps, parseTombstoneMap, PAYROLL_SHEET_REMOVED_SYNC_KEY, prepareStoredArrayValue, stampChangedArrayItems } from "@/lib/cloudSyncMerge";
 import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
+import { GOOGLE_PAYROLL_CLEARED_KEY, HR_RESET_FLAG_KEY, HR_RESET_PUSH_KEY } from "@/lib/systemDataBackup";
 
 const INVOICES = "erp_sales_invoice_rows_v1";
 
@@ -158,6 +150,121 @@ describe("cloud sync merge + tombstones", () => {
     const cloud = JSON.stringify([{ id: "P-1", nameAr: "نسخة سحابة قديمة" }]);
     const merged = JSON.parse(mergeSyncValues(local, cloud, catalog, {}, "left") || "[]");
     expect(merged[0].nameAr).toBe("تعديل محلي");
+  });
+
+  it("keeps empty local HR lists instead of merging old cloud payroll runs", () => {
+    localStorage.removeItem(HR_RESET_FLAG_KEY);
+    localStorage.removeItem(HR_RESET_PUSH_KEY);
+    const cloudRuns = JSON.stringify({
+      "2026-01": { periodKey: "2026-01", status: "paid", rows: [{ id: "old" }], audit: [] },
+    });
+    expect(mergeSyncValues("{}", cloudRuns, "erp_payroll_runs_v1", {}, "left")).toBe("{}");
+    const keptEmployees = JSON.parse(
+      mergeSyncValues("[]", JSON.stringify([{ id: "EMP-OLD" }]), "erp_employees_v1", {}, "left") || "[]",
+    );
+    expect(keptEmployees.some((row: { id: string }) => row.id === "EMP-OLD")).toBe(true);
+    localStorage.setItem(HR_RESET_PUSH_KEY, "pending");
+    expect(mergeSyncValues("{}", cloudRuns, "erp_payroll_runs_v1", {}, "right")).toBe("{}");
+    expect(mergeSyncValues("[]", JSON.stringify([{ id: "EMP-OLD" }]), "erp_employees_v1", {}, "right")).toBe("[]");
+    localStorage.setItem(HR_RESET_PUSH_KEY, "done");
+    const afterPush = JSON.parse(
+      mergeSyncValues("[]", JSON.stringify([{ id: "EMP-NEW", name: "موظف جديد" }]), "erp_employees_v1", {}, "right") || "[]",
+    );
+    expect(afterPush.some((row: { id: string }) => row.id === "EMP-NEW")).toBe(true);
+    localStorage.removeItem(HR_RESET_FLAG_KEY);
+    localStorage.removeItem(HR_RESET_PUSH_KEY);
+  });
+
+  it("takes cloud employees on a fresh browser instead of keeping an empty local list", () => {
+    localStorage.removeItem(HR_RESET_FLAG_KEY);
+    localStorage.removeItem(HR_RESET_PUSH_KEY);
+    const cloud = JSON.stringify([{ id: "EMP-020", name: "امل تجربي" }]);
+    const merged = JSON.parse(mergeSyncValues("[]", cloud, "erp_employees_v1", {}, "right") || "[]");
+    expect(merged.some((row: { id: string }) => row.id === "EMP-020")).toBe(true);
+    const newerLocalMeta = JSON.parse(mergeSyncValues("[]", cloud, "erp_employees_v1", {}, "left") || "[]");
+    expect(newerLocalMeta.some((row: { id: string }) => row.id === "EMP-020")).toBe(true);
+    localStorage.setItem(HR_RESET_PUSH_KEY, "pending");
+    expect(mergeSyncValues("[]", cloud, "erp_employees_v1", {}, "right")).toBe("[]");
+    expect(mergeSyncValues("[]", cloud, "erp_employees_v1", {}, "left")).toBe("[]");
+    localStorage.removeItem(HR_RESET_PUSH_KEY);
+  });
+
+  it("keeps a recreated employee when its row is newer than the tombstone", () => {
+    localStorage.removeItem("erp_hr_reset_at_ms");
+    const kept = applyTombstonesToValue(
+      "erp_employees_v1",
+      JSON.stringify([{ id: "EMP-001", name: "موظف جديد", updatedAtMs: 4000 }]),
+      { erp_employees_v1: { "EMP-001": 1500 } },
+    );
+    expect(JSON.parse(kept)[0].id).toBe("EMP-001");
+    const dropped = applyTombstonesToValue(
+      "erp_employees_v1",
+      JSON.stringify([{ id: "EMP-001", name: "موظف قديم", updatedAtMs: 500 }]),
+      { erp_employees_v1: { "EMP-001": 1500 } },
+    );
+    expect(JSON.parse(dropped)).toEqual([]);
+  });
+
+  it("does not drop a new employee that reuses a pre-reset tombstone id", () => {
+    localStorage.setItem("erp_hr_reset_at_ms", "2000");
+    const kept = applyTombstonesToValue(
+      "erp_employees_v1",
+      JSON.stringify([{ id: "EMP-001", name: "موظف جديد" }]),
+      { erp_employees_v1: { "EMP-001": 500 } },
+    );
+    expect(JSON.parse(kept)[0].id).toBe("EMP-001");
+    const prepared = prepareStoredArrayValue(
+      "erp_employees_v1",
+      "[]",
+      JSON.stringify([{ id: "EMP-001", name: "موظف جديد" }]),
+      { erp_employees_v1: { "EMP-001": 500 } },
+      3000,
+    );
+    expect(JSON.parse(prepared.value)[0].id).toBe("EMP-001");
+    localStorage.removeItem("erp_hr_reset_at_ms");
+  });
+
+  it("does not restore a wiped google payroll run from cloud after a few minutes", () => {
+    localStorage.setItem(GOOGLE_PAYROLL_CLEARED_KEY, "1");
+    localStorage.setItem("erp_google_payroll_wiped_sheets_v1", JSON.stringify(["OLD-SABKI-SHEET"]));
+    localStorage.setItem(
+      "erp_sync_tombstones_v1",
+      JSON.stringify({ erp_employees_v1: { "EMP-001": Date.now() } }),
+    );
+    const local = JSON.stringify({
+      "2026-10": { periodKey: "2026-10", status: "review", rows: [] },
+    });
+    const cloud = JSON.stringify({
+      "2026-10": {
+        periodKey: "2026-10",
+        status: "review",
+        spreadsheetId: "OLD-SABKI-SHEET",
+        rows: [{ id: "EMP-001", employeeId: "EMP-001", name: "عبدالله السبكي", code: "0001" }],
+      },
+    });
+    const merged = JSON.parse(mergeSyncValues(local, cloud, "erp_google_payroll_v1", {}, "right") || "{}");
+    expect(merged["2026-10"]?.rows || []).toEqual([]);
+    expect(merged["2026-10"]?.spreadsheetId).toBeUndefined();
+    localStorage.removeItem(GOOGLE_PAYROLL_CLEARED_KEY);
+    localStorage.removeItem("erp_google_payroll_wiped_sheets_v1");
+    localStorage.removeItem("erp_sync_tombstones_v1");
+  });
+
+  it("keeps a new employee google row from cloud even if this device was cleared", () => {
+    localStorage.setItem(GOOGLE_PAYROLL_CLEARED_KEY, "1");
+    const local = JSON.stringify({
+      "2026-10": { periodKey: "2026-10", status: "review", rows: [] },
+    });
+    const cloud = JSON.stringify({
+      "2026-10": {
+        periodKey: "2026-10",
+        status: "review",
+        rows: [{ id: "EMP-200", employeeId: "EMP-200", name: "تجربة تمنة", code: "0200" }],
+      },
+    });
+    const merged = JSON.parse(mergeSyncValues(local, cloud, "erp_google_payroll_v1", {}, "right") || "{}");
+    expect(merged["2026-10"]?.rows?.some((row: { id?: string }) => row.id === "EMP-200")).toBe(true);
+    localStorage.removeItem(GOOGLE_PAYROLL_CLEARED_KEY);
   });
 });
 

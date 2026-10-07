@@ -1,4 +1,4 @@
-import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { n as parseNum } from "@/lib/islamPayrollEngine";
 
 /**
@@ -68,7 +68,7 @@ function recoverFromPayroll(employeeId: string): number {
  * لا يمس راتباً صالحاً ولا يستبدل قيمة موجبة بصفر.
  */
 export function repairEmployeeSalaries(): SalaryRepairReport {
-  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const employees = loadEmployees([]);
   const report: SalaryRepairReport = { scanned: employees.length, normalized: 0, recovered: 0, unrecoverable: [] };
   let changed = false;
 

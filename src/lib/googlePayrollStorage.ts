@@ -1,17 +1,20 @@
 import { attendanceSummaryForPeriod } from "@/lib/payrollAttendance";
 import { n } from "@/lib/islamPayrollEngine";
-import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { employeeSystemCode, loadEmployees, saveEmployees } from "@/lib/employeesStorage";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
-import { pickStoredRowForEmployee, payrollCodesMatch } from "@/lib/payrollRowMatch";
-import { isPayrollIdentityRemoved, loadStoredPayrollRows, recomputeNet, type PayrollStoredRow } from "@/lib/payrollStorage";
+import { employeeMatchesPayrollCode, pickStoredRowForEmployee, payrollCodesMatch } from "@/lib/payrollRowMatch";
+import { isPayrollIdentityRemoved, loadStoredPayrollRows, markPayrollRowsRemoved, recomputeNet, type PayrollStoredRow } from "@/lib/payrollStorage";
 import { compactStorageValue } from "@/lib/localStorageQuota";
-import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { GOOGLE_PAYROLL_RESET_PUSH_KEY, clearGooglePayrollCleared, markGooglePayrollCleared, markSystemDataActive } from "@/lib/systemDataBackup";
+import { addTombstoneIds } from "@/lib/cloudSyncMerge";
+import { dropPayrollLiveSnapshots } from "@/lib/payrollLiveSnapshot";
 
 export const GOOGLE_PAYROLL_KEY = "erp_google_payroll_v1";
 export const GOOGLE_PAYROLL_SETTINGS_KEY = "erp_google_payroll_settings_v1";
 export const GOOGLE_PAYROLL_AUDIT_KEY = "erp_google_payroll_audit_v1";
 export const GOOGLE_PAYROLL_SNAPSHOTS_KEY = "erp_google_payroll_snapshots_v1";
 export const GOOGLE_PAYROLL_LIVE_KEY = "erp_google_payroll_live_v1";
+export const GOOGLE_PAYROLL_WIPED_SHEETS_KEY = "erp_google_payroll_wiped_sheets_v1";
 export const ERP_GOOGLE_PAYROLL_EVENT = "erp-google-payroll-changed";
 
 export type GooglePayrollStatus = "draft" | "review" | "approved" | "paid" | "cancelled";
@@ -39,6 +42,30 @@ export type GooglePayrollRow = PayrollStoredRow & {
   formulas?: Record<string, string>;
   computed?: Record<string, string>;
   rowHash?: string;
+  /** رقم الصف في شيت Google وقت آخر سحب */
+  sheetRow?: number;
+  /** الصف عليه employee_id في العمود المخفي */
+  sheetLinked?: boolean;
+  rowColor?: string;
+  isRed?: boolean;
+};
+
+export type GoogleSheetColumnMeta = {
+  index: number;
+  letter: string;
+  key: string;
+  header: string;
+  headerColor?: string;
+  isYellow: boolean;
+  system: boolean;
+  identity: boolean;
+};
+
+export type GoogleRedRow = {
+  employeeId: string;
+  code: string;
+  name: string;
+  sheetRow: number;
 };
 
 export type GooglePayrollRun = {
@@ -60,7 +87,29 @@ export type GooglePayrollRun = {
   journalRef?: string;
   paidAt?: string;
   rows: GooglePayrollRow[];
+  /** عواميد الشيت زي ما هي عند العميل */
+  sheetColumns?: GoogleSheetColumnMeta[];
+  /** مفاتيح العواميد اللي عنوانها أصفر — بتظهر للموظف في حسابه */
+  employeeVisibleKeys?: string[];
+  sheetId?: number;
+  sheetTab?: string;
+  netHeader?: string;
+  /** صفوف حمرا مستنية الحذف النهائي */
+  redRows?: GoogleRedRow[];
 };
+
+/** أحدث دورة مربوطة بشيت — عشان كارت الموظف يعرف العواميد الصفرا */
+export function loadLatestLinkedGoogleRun(periodKey?: string): GooglePayrollRun | null {
+  if (periodKey) {
+    const run = loadGooglePayrollRun(periodKey);
+    if (run?.sheetColumns?.length) return run;
+  }
+  for (const key of listGooglePayrollPeriods()) {
+    const run = loadGooglePayrollRun(key);
+    if (run?.sheetColumns?.length) return run;
+  }
+  return null;
+}
 
 export type GooglePayrollSettings = {
   connected: boolean;
@@ -159,6 +208,22 @@ function saveAllRuns(runs: Record<string, GooglePayrollRun>) {
  * ويرجّع الداتا القديمة على الشاشة). لو الكتابة نجحت مفيش أي نسخة محفوظة هنا.
  */
 const runMemory = new Map<string, GooglePayrollRun>();
+const writeGuardUntil = new Map<string, number>();
+
+/** بعد كتابة النظام على الشيت، التسميع الحي ما يسحبش نسخة قديمة ويمسح الصفوف */
+export function guardGooglePayrollWrite(periodKey: string, ms = 20000) {
+  if (!periodKey) return;
+  writeGuardUntil.set(periodKey, Date.now() + ms);
+}
+
+export function isGooglePayrollWriteGuarded(periodKey: string) {
+  return Date.now() < (writeGuardUntil.get(periodKey) || 0);
+}
+
+export function clearGooglePayrollMemory() {
+  runMemory.clear();
+  writeGuardUntil.clear();
+}
 
 function runStamp(run?: GooglePayrollRun | null) {
   if (!run) return -1;
@@ -200,6 +265,55 @@ export function saveGooglePayrollRun(run: GooglePayrollRun) {
   else runMemory.set(next.periodKey, next);
 }
 
+/** موظف جديد من قسم الموظفين يدخل كشف Google المحلي لو الفترة مربوطة */
+export function upsertGooglePayrollEmployeeRow(
+  periodKey: string,
+  emp: { id: string; name: string; position?: string; salary?: string; salaryCode?: string },
+  payrollRow?: PayrollStoredRow,
+) {
+  const run = loadGooglePayrollRun(periodKey);
+  if (!run) return;
+  const code = employeeSystemCode(emp);
+  const idx = run.rows.findIndex(
+    (row) =>
+      row.employeeId === emp.id ||
+      payrollCodesMatch(row.code, code) ||
+      payrollCodesMatch(row.id, emp.id),
+  );
+  const salary = payrollRow?.baseSalary ?? String(n(emp.salary) || 0);
+  const prev = idx >= 0 ? run.rows[idx] : undefined;
+  const base = recomputeNet(
+    {
+      ...(prev || {}),
+      ...(payrollRow || {}),
+      id: emp.id,
+      name: emp.name || prev?.name || "",
+      code,
+      jobTitle: payrollRow?.jobTitle || emp.position || prev?.jobTitle || "",
+      baseSalary: salary,
+      periodKey,
+    },
+    periodKey,
+  );
+  const nextRow: GooglePayrollRow = {
+    ...base,
+    employeeId: emp.id,
+    id: emp.id,
+    payrollRowId: prev?.payrollRowId || newPayrollRowId(),
+    paymentStatus: prev?.paymentStatus || "غير مصروف",
+    paidAmount: prev?.paidAmount || "0",
+    remainingAmount: prev?.remainingAmount || base.net || "0",
+    attendanceOriginalDays: prev?.attendanceOriginalDays,
+    source: "system",
+    updatedAtMs: Date.now(),
+    rowVersion: Number(prev?.rowVersion || payrollRow?.rowVersion || 0) + 1,
+  };
+  const rows = idx >= 0 ? run.rows.map((row, i) => (i === idx ? nextRow : row)) : [...run.rows, nextRow];
+  clearGooglePayrollCleared();
+  saveGooglePayrollRun({ ...run, rows });
+  publishGooglePayrollLive(rows, periodKey);
+}
+
 export function newPayrollRowId() {
   return `grow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -237,7 +351,7 @@ export function buildGoogleRowsFromEmployees(
   periodKey: string,
   existingRows: Array<PayrollStoredRow | GooglePayrollRow> = [],
 ): GooglePayrollRow[] {
-  const employees = loadEmployees(DEFAULT_EMPLOYEES).filter((emp) => !emp.isDemo && !isPayrollDemoId(emp.id));
+  const employees = loadEmployees([]).filter((emp) => !emp.isDemo && !isPayrollDemoId(emp.id));
   const stored = loadStoredPayrollRows(periodKey).filter((row) => !row.isDemo && !isPayrollDemoId(row.id));
   const pool = [...existingRows, ...stored];
   const used = new Set<string>();
@@ -259,7 +373,7 @@ export function buildGoogleRowsFromEmployees(
         ...(match || {}),
         id: emp.id,
         name: (match?.name && String(match.name).trim()) || emp.name,
-        code: (match?.code && String(match.code).trim()) || emp.salaryCode || emp.id,
+        code: employeeSystemCode(emp),
         jobTitle: (match?.jobTitle && String(match.jobTitle).trim()) || emp.position || "",
         baseSalary: match?.baseSalary ?? salary,
         absenceDelayDays: match?.absenceDelayDays || String(att.absenceDelayDays || 0),
@@ -296,13 +410,36 @@ export function ensureGooglePayrollRun(periodKey: string): GooglePayrollRun {
       status: "review",
       syncVersion: 1,
       syncStatus: "SYNCED",
-      rows: seedGooglePayrollRows(periodKey),
+      rows: [],
     };
     saveGooglePayrollRun(run);
     return loadGooglePayrollRun(periodKey) || run;
   } finally {
     seedingPeriods.delete(periodKey);
   }
+}
+
+/** يسحب كود الموظف من ملف الموظفين ويكتبه على صف الكشف من غير ما يلمس الأرقام */
+export function alignGooglePayrollCodesFromEmployees(periodKey: string): number {
+  const run = loadGooglePayrollRun(periodKey);
+  if (!run?.rows.length) return 0;
+  const employees = loadEmployees([]);
+  if (!employees.length) return 0;
+  let changed = 0;
+  const rows = run.rows.map((row) => {
+    const emp =
+      employees.find((item) => item.id === row.employeeId || item.id === row.id) ||
+      employees.find((item) => employeeMatchesPayrollCode(item, row.code) || employeeMatchesPayrollCode(item, row.id));
+    if (!emp) return row;
+    const code = employeeSystemCode(emp);
+    if (row.code === code && row.employeeId === emp.id) return row;
+    changed += 1;
+    return { ...row, code, employeeId: emp.id };
+  });
+  if (!changed) return 0;
+  saveGooglePayrollRun({ ...run, rows });
+  publishGooglePayrollLive(rows, periodKey);
+  return changed;
 }
 
 export function isGooglePayrollLocked(status: GooglePayrollStatus) {
@@ -387,6 +524,59 @@ export function publishGooglePayrollLive(rows: GooglePayrollRow[], periodKey: st
 export function loadGooglePayrollLive(employeeId: string, periodKey: string): GooglePayrollRow | undefined {
   const all = readJson<Record<string, GooglePayrollRow>>(GOOGLE_PAYROLL_LIVE_KEY, {});
   return all[`${periodKey}:${employeeId}`];
+}
+
+export function loadWipedGoogleSpreadsheetIds(): string[] {
+  const parsed = readJson<string[]>(GOOGLE_PAYROLL_WIPED_SHEETS_KEY, []);
+  return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+}
+
+export function isWipedGoogleSpreadsheet(spreadsheetId?: string | null) {
+  const id = String(spreadsheetId || "").trim();
+  return Boolean(id && loadWipedGoogleSpreadsheetIds().includes(id));
+}
+
+function rememberWipedGoogleSpreadsheets(ids: string[]) {
+  const next = [...new Set([...loadWipedGoogleSpreadsheetIds(), ...ids.map((id) => String(id || "").trim()).filter(Boolean)])];
+  writeJson(GOOGLE_PAYROLL_WIPED_SHEETS_KEY, next);
+}
+
+/** يمسح كشف رفع شيت المرتبات نهائيًا ويمنع رجوع الصفوف القديمة من الشيت أو السحابة */
+export function wipeGooglePayrollSection(): { employeeIds: string[]; spreadsheetIds: string[] } {
+  const runs = { ...loadAllRuns() };
+  for (const [key, run] of runMemory.entries()) {
+    if (!runs[key] || runStamp(run) >= runStamp(runs[key])) runs[key] = run;
+  }
+  const employeeIds = new Set<string>();
+  const codes = new Set<string>();
+  const spreadsheetIds: string[] = [];
+  for (const [periodKey, run] of Object.entries(runs)) {
+    if (run.spreadsheetId) spreadsheetIds.push(run.spreadsheetId);
+    const ids = (run.rows || []).flatMap((row) => [row.employeeId, row.id, row.payrollRowId, row.code]).filter(Boolean) as string[];
+    for (const id of ids) {
+      if (id.startsWith("grow_")) continue;
+      employeeIds.add(id);
+      codes.add(id);
+    }
+    markPayrollRowsRemoved(periodKey, ids);
+  }
+  rememberWipedGoogleSpreadsheets(spreadsheetIds);
+  addTombstoneIds("erp_employees_v1", [...employeeIds]);
+  const kept = loadEmployees([]).filter(
+    (emp) => !employeeIds.has(emp.id) && ![...codes].some((code) => employeeMatchesPayrollCode(emp, code)),
+  );
+  saveEmployees(kept);
+  for (const id of employeeIds) dropPayrollLiveSnapshots({ id, salaryCode: id });
+  clearGooglePayrollMemory();
+  writeJson(GOOGLE_PAYROLL_KEY, {});
+  writeJson(GOOGLE_PAYROLL_AUDIT_KEY, []);
+  writeJson(GOOGLE_PAYROLL_SNAPSHOTS_KEY, []);
+  writeJson(GOOGLE_PAYROLL_LIVE_KEY, {});
+  if (typeof localStorage !== "undefined") {
+    localStorage.setItem(GOOGLE_PAYROLL_RESET_PUSH_KEY, "pending");
+  }
+  markGooglePayrollCleared();
+  return { employeeIds: [...employeeIds], spreadsheetIds };
 }
 
 export function googlePayrollTotals(rows: GooglePayrollRow[]) {

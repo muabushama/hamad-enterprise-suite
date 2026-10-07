@@ -5,7 +5,6 @@ import { tabTone } from "@/lib/uiPalette";
 export function PayrollSubnav() {
   const { pathname } = useLocation();
   const items = [
-    { to: "/hr/payroll", label: "المرتبات والموظفين" },
     { to: "/hr/payroll-2", label: "رفع شيت المرتبات" },
     { to: "/hr/payroll/commission", label: "العمولة والموظف" },
     { to: "/hr/payroll/annual", label: "الحوافز والمنح السنوية" },

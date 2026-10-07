@@ -4,7 +4,8 @@ import {
   assertSalesStockAvailable,
 } from "@/lib/invoiceStockOps";
 import { getAvailableQty, getItemQty, loadStockMovements } from "@/lib/stockMovementsStorage";
-import { saveCatalog, type CatalogProduct } from "@/lib/productCatalogStorage";
+import { loadCatalog, saveCatalog, type CatalogProduct } from "@/lib/productCatalogStorage";
+import { hydratePosLiveQty, patchPosLiveQty, readPosLiveQty } from "@/lib/posLiveStock";
 import { saveInventory, type InventoryItem } from "@/lib/inventoryStorage";
 import { getSellableQty } from "@/lib/salesHoldStorage";
 import { adjustCustomerWallet } from "@/lib/customersStorage";
@@ -58,15 +59,30 @@ describe("POS first sale deducts inventory without prior movements", () => {
     expect(getItemQty(SKU)).toBe(10);
     expect(getSellableQty(SKU)).toBe(10);
 
-    applySalesInvoiceStock({
+    const first = applySalesInvoiceStock({
       invoiceId: "POS-INV-1",
       items: [{ sku: SKU, name: "صنف نقطة بيع", qty: 3 }],
     });
 
+    expect(first.deducted).toBe(1);
+    expect(first.remaining).toEqual([{ sku: SKU, remaining: 7 }]);
     expect(getItemQty(SKU)).toBe(7);
     expect(getAvailableQty(SKU)).toBe(7);
     expect(getSellableQty(SKU)).toBe(7);
+    expect(loadCatalog()[0].openingQty).toBe(7);
     expect(loadStockMovements().some((m) => m.refType === "sales_invoice" && m.qtyOut === 3)).toBe(true);
+  });
+
+  it("keeps patched POS qty at 8 even if storage still looks like 10", () => {
+    const sold = applySalesInvoiceStock({
+      invoiceId: "POS-INV-PATCH",
+      items: [{ sku: SKU, productId: "P-POS-1", name: "صنف نقطة بيع", qty: 2 }],
+    });
+    expect(sold.remaining[0]?.remaining).toBe(8);
+    const patched = patchPosLiveQty({}, sold.remaining);
+    const staleStorage = hydratePosLiveQty(patched, [{ sku: SKU, productId: "P-POS-1" }]);
+    expect(readPosLiveQty(staleStorage, SKU, "P-POS-1")).toBe(8);
+    expect(readPosLiveQty({ [SKU]: 8 }, SKU, "P-POS-1")).toBe(8);
   });
 
   it("reaches zero after selling the remainder and blocks a further sale", () => {
@@ -120,6 +136,8 @@ describe("SKU aliases (sale sku vs warehouse sku)", () => {
     });
     expect(getItemQty(SALE_SKU)).toBe(3);
     expect(getItemQty(WH_SKU)).toBe(3);
+    expect(getSellableQty(SALE_SKU)).toBe(3);
+    expect(getSellableQty(WH_SKU)).toBe(3);
   });
 });
 

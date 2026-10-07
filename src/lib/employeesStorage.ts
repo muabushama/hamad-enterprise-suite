@@ -1,6 +1,9 @@
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive, hrResetAtMs } from "@/lib/systemDataBackup";
+import { parseTombstoneMap, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { loadPurgedEmployeeIds, normalizePurgedId } from "@/lib/hrPurgedEmployees";
 
 const KEY = "erp_employees_v1";
+export const ERP_EMPLOYEES_CHANGED_EVENT = "erp-employees-changed";
 
 export type FamilyMember = {
   id: string;
@@ -11,7 +14,7 @@ export type FamilyMember = {
   notes?: string;
 };
 
-/** بيانات أولية متزامنة مع صفحة الموظفين */
+/** fixtures للاختبارات فقط — ممنوع حقنهم في التخزين الفاضي */
 export const DEFAULT_EMPLOYEES: StoredEmployee[] = [
   {
     id: "EMP-001",
@@ -169,22 +172,84 @@ function normalizeSalaryField(row: StoredEmployee): StoredEmployee {
   return { ...row, salary: String(value) };
 }
 
-export function loadEmployees(fallback: StoredEmployee[]): StoredEmployee[] {
+export function isExactDefaultSeedEmployee(
+  emp: Pick<StoredEmployee, "id" | "name" | "phone"> & { loginEmail?: string },
+): boolean {
+  return DEFAULT_EMPLOYEES.some(
+    (seed) =>
+      seed.id === emp.id &&
+      seed.name === emp.name &&
+      seed.phone === emp.phone &&
+      String(seed.loginEmail || "") === String(emp.loginEmail || ""),
+  );
+}
+
+export function stripDefaultSeedEmployees(list: StoredEmployee[]): StoredEmployee[] {
+  return list.filter((emp) => !isExactDefaultSeedEmployee(emp));
+}
+
+/** يشيل صفوف السييد من قيمة KV قبل الكتابة من السحابة */
+export function sanitizeEmployeesStorageValue(value: string): string {
+  try {
+    const parsed = JSON.parse(value) as StoredEmployee[];
+    if (!Array.isArray(parsed)) return value;
+    const next = withoutPurgedEmployees(stripDefaultSeedEmployees(parsed));
+    return next.length === parsed.length ? value : JSON.stringify(next);
+  } catch {
+    return value;
+  }
+}
+
+/** يمسح السييد المحفوظ محليًا من غير طابور رفع للسحابة */
+export function purgeDefaultSeedEmployeesFromStorage(): boolean {
+  if (typeof localStorage === "undefined") return false;
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : fallback;
+    if (!raw) return false;
     const parsed = JSON.parse(raw) as StoredEmployee[];
-    if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : fallback;
-    return parsed.map(normalizeSalaryField);
+    if (!Array.isArray(parsed)) return false;
+    const next = stripDefaultSeedEmployees(parsed);
+    if (next.length === parsed.length) return false;
+    const nativeSet = Storage.prototype.setItem;
+    const nativeRemove = Storage.prototype.removeItem;
+    if (next.length === 0) nativeRemove.call(localStorage, KEY);
+    else nativeSet.call(localStorage, KEY, JSON.stringify(next.map(normalizeSalaryField)));
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
+    return true;
   } catch {
-    return isSeedDataDisabled() ? [] : fallback;
+    return false;
   }
+}
+
+/** التخزين الفاضي = قائمة فاضية. الـ fallback التجريبي متعطل عشان ما يبوّظش البيانات أثناء التحميل */
+export function loadEmployees(_fallback: StoredEmployee[] = []): StoredEmployee[] {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as StoredEmployee[];
+    if (!Array.isArray(parsed)) return [];
+    return withoutPurgedEmployees(parsed).map(normalizeSalaryField);
+  } catch {
+    return [];
+  }
+}
+
+/** الموظف المحذوف نهائي (صف أحمر) ما يرجعش من السحابة ولا من نسخة قديمة */
+function withoutPurgedEmployees(list: StoredEmployee[]): StoredEmployee[] {
+  const purged = loadPurgedEmployeeIds();
+  if (!purged.size) return list;
+  return list.filter((emp) => !purged.has(normalizePurgedId(emp?.id)));
 }
 
 export function saveEmployees(data: StoredEmployee[]): boolean {
   if (data.length > 0) markSystemDataActive();
   try {
+    unmarkTombstoneIds(
+      KEY,
+      data.flatMap((emp) => [emp.id, emp.salaryCode || ""]),
+    );
     localStorage.setItem(KEY, JSON.stringify(data));
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
     return true;
   } catch {
     return false;
@@ -204,11 +269,29 @@ export function employeeWorkLocationIds(
   return [...new Set(ids)];
 }
 
+/** كود الموظف اللي السيستم بيولّده — ده الظاهر في قسم الموظفين */
+export function employeeSystemCode(emp: { id?: string } | null | undefined): string {
+  return String(emp?.id || "").trim();
+}
+
 export function nextEmployeeId(list: StoredEmployee[]): string {
   let max = 0;
-  for (const e of list) {
-    const m = /^EMP-(\d+)$/i.exec(e.id);
+  // الأكواد المحذوفة نهائي ما تتاخدش تاني حتى لو كانت أكبر رقم
+  for (const id of [...list.map((e) => e.id), ...loadPurgedEmployeeIds()]) {
+    const m = /^EMP-(\d+)$/i.exec(String(id || ""));
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
-  return `EMP-${String(max + 1).padStart(3, "0")}`;
+  const dead =
+    typeof localStorage === "undefined"
+      ? {}
+      : parseTombstoneMap(localStorage.getItem("erp_sync_tombstones_v1"))[KEY] || {};
+  const resetAt = hrResetAtMs();
+  let next = max + 1;
+  for (;;) {
+    const id = `EMP-${String(next).padStart(3, "0")}`;
+    const deadAt = Number(dead[id] || 0);
+    if (!deadAt || (resetAt > 0 && deadAt < resetAt)) return id;
+    next += 1;
+    if (next > max + 10_000) return id;
+  }
 }

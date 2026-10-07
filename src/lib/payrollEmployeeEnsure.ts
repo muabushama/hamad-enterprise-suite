@@ -1,9 +1,20 @@
-import { DEFAULT_EMPLOYEES, loadEmployees, nextEmployeeId, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
-import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { loadEmployees, nextEmployeeId, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { isIdTombstoned } from "@/lib/cloudSyncMerge";
+import { isEmployeePurged } from "@/lib/hrPurgedEmployees";
+import { hasCloudSync, pinLocalSyncKey, pushEmployeesNow } from "@/lib/cloudSync";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
 import { employeeMatchesPayrollCode, normalizePayrollCode } from "@/lib/payrollRowMatch";
 import type { PayrollStoredRow } from "@/lib/payrollStorage";
 import { loadPortalLogins, upsertPortalLogin } from "@/lib/portalLogins";
+import { toast } from "sonner";
+
+export type SheetPayrollEmployeeRow = Pick<PayrollStoredRow, "id" | "code" | "name" | "jobTitle" | "baseSalary" | "isDemo"> & {
+  computed?: Record<string, string>;
+};
+
+function sheetSalaryOf(row: SheetPayrollEmployeeRow): string {
+  return String(row.computed?.baseSalary || row.baseSalary || "").trim();
+}
 
 function sheetEmpIdFromCode(code: string): string {
   const norm = normalizePayrollCode(code);
@@ -40,14 +51,14 @@ function salaryEq(left?: string, right?: string) {
   return String(left || "") === String(right || "");
 }
 
-function applyRowToEmployee(existing: StoredEmployee | undefined, row: PayrollStoredRow, list: StoredEmployee[]): { list: StoredEmployee[]; emp?: StoredEmployee; changed: boolean } {
-  const code = String(row.code || "").trim();
+function applyRowToEmployee(existing: StoredEmployee | undefined, row: SheetPayrollEmployeeRow, list: StoredEmployee[]): { list: StoredEmployee[]; emp?: StoredEmployee; changed: boolean } {
+  const code = String(row.code || row.id || "").trim();
   const name = String(row.name || "").replace(/\s+/g, " ").trim();
   if (!code) return { list, emp: existing, changed: false };
   const placeholder = !name || /^(موظف(\s+\d+)?|موظف جديد|صف إضافي)$/.test(name);
   const nextName = placeholder ? existing?.name || name || code : name;
   const nextJob = String(row.jobTitle || "").trim();
-  const nextSalary = String(row.baseSalary || "").trim();
+  const nextSalary = sheetSalaryOf(row);
 
   if (existing) {
     const next: StoredEmployee = {
@@ -94,8 +105,8 @@ export function ensureEmployeeFromPayrollRow(row: PayrollStoredRow): StoredEmplo
   return result[0];
 }
 
-export function ensureEmployeesFromPayrollRows(rows: PayrollStoredRow[]): Array<StoredEmployee | undefined> {
-  let list = loadEmployees(DEFAULT_EMPLOYEES);
+export function ensureEmployeesFromPayrollRows(rows: SheetPayrollEmployeeRow[]): Array<StoredEmployee | undefined> {
+  let list = loadEmployees([]);
   let changed = false;
   const out: Array<StoredEmployee | undefined> = [];
   for (const row of rows) {
@@ -104,6 +115,15 @@ export function ensureEmployeesFromPayrollRows(rows: PayrollStoredRow[]): Array<
       continue;
     }
     const existing = findExisting(row, list);
+    const derivedId = sheetEmpIdFromCode(String(row.code || ""));
+    if (isEmployeePurged(existing?.id, row.id, row.code, derivedId)) {
+      out.push(undefined);
+      continue;
+    }
+    if (!existing && (isIdTombstoned("erp_employees_v1", row.id) || isIdTombstoned("erp_employees_v1", derivedId))) {
+      out.push(undefined);
+      continue;
+    }
     const next = applyRowToEmployee(existing, row, list);
     list = next.list;
     changed = changed || next.changed;
@@ -111,7 +131,27 @@ export function ensureEmployeesFromPayrollRows(rows: PayrollStoredRow[]): Array<
   }
   if (changed) {
     saveEmployees(list);
-    if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_CLOUD_SYNC_EVENT));
+  }
+  return out;
+}
+
+/** يسمع الاسم والوظيفة والراتب من صف الشيت على ملف الموظفين ويرفعهم للسحابة */
+export async function syncSheetPayrollToEmployees(rows: SheetPayrollEmployeeRow[]): Promise<Array<StoredEmployee | undefined>> {
+  const prepared = rows
+    .filter((row): row is SheetPayrollEmployeeRow => Boolean(row))
+    .map((row) => ({
+      ...row,
+      name: String(row.name || "").replace(/\s+/g, " ").trim(),
+      jobTitle: String(row.jobTitle || "").trim(),
+      baseSalary: sheetSalaryOf(row),
+    }));
+  const out = ensureEmployeesFromPayrollRows(prepared);
+  pinLocalSyncKey("erp_employees_v1");
+  try {
+    await pushEmployeesNow();
+  } catch (err) {
+    if (!hasCloudSync() || typeof window === "undefined") return out;
+    toast.error(err instanceof Error ? err.message : "تعذر رفع الموظفين للسحابة");
   }
   return out;
 }

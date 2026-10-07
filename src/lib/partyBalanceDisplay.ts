@@ -47,6 +47,15 @@ export function supplierBalanceView(supplierBalance: number, currency = "ج.م")
   return partyBalanceView(-supplierBalance, currency);
 }
 
+/** ربط شارة فاتورة الشراء: له = دائن المورد، عليه = مدين المورد */
+export function supplierInvoiceAccountDisplay(live: number) {
+  const value = Math.round((Number(live) || 0) * 100) / 100;
+  return {
+    owedToCustomer: Math.max(0, value),
+    owedByCustomer: Math.max(0, -value),
+  };
+}
+
 /** الافتتاحي كما يدخله المستخدم: الموجب = له (دائن) */
 export function openingBalanceView(opening: number, currency = "ج.م"): PartyBalanceView {
   return partyBalanceView(-opening, currency);

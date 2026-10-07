@@ -112,7 +112,7 @@ export default function DispatchPage() {
           })),
           note: `صرف ${row.id}`,
           date: row.date,
-        });
+        }).deducted;
       } catch (err) {
         toast.error((err as Error).message);
         return;

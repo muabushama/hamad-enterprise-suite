@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { RefreshCw, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { useHrServerRefresh } from "@/lib/hrDirectFetch";
+import { HR_OPERATIONAL_WIPED_EVENT } from "@/lib/systemDataBackup";
 import { ERP_GOOGLE_PAYROLL_EVENT } from "@/lib/googlePayrollStorage";
 import { ensureEmployeesFromPayrollRows } from "@/lib/payrollEmployeeEnsure";
 import {
@@ -46,7 +48,9 @@ import { IslamSalarySheet } from "@/components/hr/IslamPayrollSheets";
 import { linkPayrollRowToEmployee, payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 import { EmployeeStatement, SalaryPayslips } from "@/components/hr/IslamPayslips";
 import { EmployeeAdvancesCard, AdminAdvanceInbox } from "@/components/hr/EmployeeAdvancesCard";
-import { PayrollCustomItemsPanel, PayrollDebtsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
+import { EmployeeSalaryLedgerCard } from "@/components/hr/EmployeeSalaryLedgerCard";
+import { EmployeeSheetColumnsCard } from "@/components/hr/EmployeeSheetColumnsCard";
+import { PayrollCustomItemsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
 
 const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
@@ -69,6 +73,7 @@ export default function PayrollPage() {
   const [tab, setTab] = useState("sheet");
   const lastSavedRef = useRef("");
   const dirtyRef = useRef(false);
+  useHrServerRefresh(!isEmployeePortal);
 
   const reload = (key = periodKey, fromStorageOnly = false) => {
     const next =
@@ -83,18 +88,24 @@ export default function PayrollPage() {
     reload(periodKey);
     let timer: ReturnType<typeof setTimeout> | null = null;
     const refresh = (event?: Event, immediate = false) => {
-      if (dirtyRef.current || isPayrollRestoreGuarded() || isPayrollLocalEditFresh()) return;
-      if (!isEmployeePortal) {
+      const eventType = event instanceof Event ? event.type : "";
+      const wiped = eventType === HR_OPERATIONAL_WIPED_EVENT;
+      if (!wiped && (dirtyRef.current || isPayrollRestoreGuarded())) return;
+      const fromPayrollWrite =
+        immediate || wiped || eventType === ERP_PAYROLL_CHANGED_EVENT || eventType === ERP_GOOGLE_PAYROLL_EVENT;
+      if (!wiped && isPayrollLocalEditFresh() && !fromPayrollWrite) return;
+      if (!wiped && !isEmployeePortal) {
         const el = document.activeElement;
         if (el instanceof HTMLElement && el.closest(".jexcel, .payroll-spreadsheet, .payroll-sheet-chrome, [role='dialog']")) return;
       }
       if (event instanceof StorageEvent && event.key && !event.key.startsWith("erp_payroll")) return;
       if (timer) clearTimeout(timer);
+      const storageOnly = isEmployeePortal;
       if (immediate) {
-        reload(periodKey, true);
+        reload(periodKey, storageOnly);
         return;
       }
-      timer = setTimeout(() => reload(periodKey, true), 80);
+      timer = setTimeout(() => reload(periodKey, storageOnly), 80);
     };
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -102,6 +113,7 @@ export default function PayrollPage() {
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
     window.addEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
+    window.addEventListener(HR_OPERATIONAL_WIPED_EVENT, refresh);
     window.addEventListener("storage", refresh);
     document.addEventListener("visibilitychange", onVisible);
     const unsubLive = subscribePayrollLive(() => refresh(undefined, true));
@@ -110,6 +122,7 @@ export default function PayrollPage() {
       window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
       window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
       window.removeEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
+      window.removeEventListener(HR_OPERATIONAL_WIPED_EVENT, refresh);
       window.removeEventListener("storage", refresh);
       document.removeEventListener("visibilitychange", onVisible);
       unsubLive();
@@ -230,10 +243,12 @@ export default function PayrollPage() {
     }
   };
 
+  if (!isEmployeePortal) return <Navigate to="/hr/payroll-2" replace />;
+
   return (
     <div className="space-y-5">
       <PageHeader
-        title={isEmployeePortal ? "راتبي" : "المرتبات والموظفين"}
+        title="راتبي"
         subtitle={undefined}
         onPrint={() =>
           printTable({
@@ -368,11 +383,16 @@ export default function PayrollPage() {
           <TabsTrigger value="sheet">كشف المرتبات</TabsTrigger>
           {!isEmployeePortal ? <TabsTrigger value="settings">الإعدادات</TabsTrigger> : null}
           {!isEmployeePortal ? <TabsTrigger value="items">بنود مخصصة</TabsTrigger> : null}
-          {!isEmployeePortal ? <TabsTrigger value="debts">المديونية</TabsTrigger> : null}
         </TabsList>
         <TabsContent value="sheet" className="space-y-4">
           {isEmployeePortal ? (
             <>
+              {employeeId ? (
+                <>
+                  <EmployeeSalaryLedgerCard employeeId={employeeId} periodKey={periodKey} />
+                  <EmployeeSheetColumnsCard employeeId={employeeId} periodKey={periodKey} />
+                </>
+              ) : null}
               {payslipRow ? (
                 <SalaryPayslips row={payslipRow} monthLabel={monthLabel} year={year} />
               ) : (
@@ -419,7 +439,10 @@ export default function PayrollPage() {
                     dirtyRef.current = true;
                     const next = prev.map((r) => (r.id === id ? recomputeNet({ ...r, ...patch }, periodKey) : r));
                     const row = next.find((r) => r.id === id) || next.find((r) => r.code === patch.code);
-                    if (row) linkPayrollRowToEmployee(row, patch);
+                    if (row) {
+                      ensureEmployeesFromPayrollRows([row]);
+                      linkPayrollRowToEmployee(row, patch);
+                    }
                     return next;
                   });
                 }}
@@ -438,9 +461,6 @@ export default function PayrollPage() {
         </TabsContent>
         <TabsContent value="items">
           <PayrollCustomItemsPanel canEdit={canEdit} onChanged={() => reload(periodKey)} />
-        </TabsContent>
-        <TabsContent value="debts">
-          <PayrollDebtsPanel canEdit={canEdit} actor={actor} onChanged={() => reload(periodKey)} />
         </TabsContent>
       </Tabs>
     </div>

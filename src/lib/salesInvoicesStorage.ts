@@ -11,6 +11,7 @@ const PENDING_KEY = "erp_pending_sales_v1";
 
 export type StoredInvoiceItem = {
   sku?: string;
+  productId?: string;
   name: string;
   category?: string;
   serial?: string;
@@ -145,6 +146,12 @@ export function nextSalesInvoiceId(rows: SalesInvoiceRow[] = loadSalesInvoiceRow
 export function saveSalesInvoiceRows(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
   localStorage.setItem(ROWS_KEY, JSON.stringify(rows));
+}
+
+export function upsertSalesInvoiceRow(row: SalesInvoiceRow) {
+  const rows = loadSalesInvoiceRows();
+  saveSalesInvoiceRows([row, ...rows.filter((r) => r.id !== row.id)]);
+  upsertSalesInvoiceDoc(row);
 }
 
 export function rowToDoc(row: SalesInvoiceRow): SalesInvoiceDoc {

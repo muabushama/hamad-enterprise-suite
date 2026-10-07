@@ -1,4 +1,4 @@
-import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees } from "@/lib/employeesStorage";
+import { loadEmployees, saveEmployees } from "@/lib/employeesStorage";
 import { loadHrStaff, saveHrStaff } from "@/lib/hrStaffStorage";
 import { hashAccountPassword } from "@/lib/demoAuth";
 import { hydratePortalLoginsFromEmployees } from "@/lib/portalLogins";
@@ -12,7 +12,7 @@ import { hydratePortalLoginsFromEmployees } from "@/lib/portalLogins";
 export async function migratePlaintextPasswords(): Promise<number> {
   let migrated = 0;
 
-  const employees = loadEmployees(DEFAULT_EMPLOYEES);
+  const employees = loadEmployees([]);
   const nextEmployees = await Promise.all(
     employees.map(async (emp) => {
       if (!emp.loginPassword || emp.loginPasswordHash) return emp;

@@ -8,6 +8,7 @@ import { ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { purgeSeedSerials } from "@/lib/serialsStorage";
 import { runSalaryRepair } from "@/lib/salaryRepair";
 import { migratePlaintextPasswords } from "@/lib/passwordMigration";
+import { purgeDefaultSeedEmployeesFromStorage } from "@/lib/employeesStorage";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
 /** لو المتصفح ماسك نسخة قديمة من التطبيق، الملفات المجزأة تختفي بعد كل نشر — نحدّث الصفحة مرة واحدة */
@@ -95,6 +96,7 @@ function clearIslamSheetSeed() {
 
 function bootLocalData() {
   ensureFreshClientData();
+  purgeDefaultSeedEmployeesFromStorage();
   runAccountingDataMigration();
   ensureStandardSaleUnits();
   if (localStorage.getItem("erp_serials_seed_purged_v1") !== "1") {

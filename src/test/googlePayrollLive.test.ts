@@ -181,10 +181,7 @@ describe("google payroll live sync", () => {
 
     expect(loadPayroll(PERIOD).some((row) => row.id === "EMP-002")).toBe(false);
     expect(loadGooglePayrollRun(PERIOD)?.rows.some((row) => row.employeeId === "EMP-002")).toBe(false);
-    expect(mocks.write).toHaveBeenCalled();
-    const written = mocks.write.mock.calls[0][0] as { values: Array<Array<string | number>> };
-    const idIndex = googlePayrollColumns().findIndex((col) => col.key === "employee_id");
-    expect(written.values.slice(2).some((line) => String(line[idIndex]) === "EMP-002")).toBe(false);
+    expect(mocks.write).not.toHaveBeenCalled();
   });
 
   it("does not wipe payroll 1 when the sheet reads back empty", async () => {
@@ -203,7 +200,7 @@ describe("google payroll live sync", () => {
     expect(loadPayrollSheetRemoved(PERIOD)).toHaveLength(0);
   });
 
-  it("repairs shifted formulas in an existing sheet by rewriting it", async () => {
+  it("reads a sheet with a shifted formula without rewriting or wiping it", async () => {
     const time = "2026-09-01T10:20:00.000Z";
     mocks.meta.mockResolvedValue({ ok: true, spreadsheetId: "SS1", modifiedTime: time });
     const payload = sheetPayload(
@@ -214,12 +211,8 @@ describe("google payroll live sync", () => {
     payload.sheets[0].rows[0][netIndex] = { input: "=L3-W3", formula: "=L3-W3", effective: "0" };
     mocks.read.mockResolvedValue(payload);
     await syncGooglePayrollPeriod(PERIOD, "tester");
-    expect(mocks.write).toHaveBeenCalledTimes(1);
-    const written = mocks.write.mock.calls[0][0] as { values: Array<Array<string | number>> };
-    expect(String(written.values[2][netIndex])).toContain("N3");
-    expect(String(written.values[2][netIndex])).toContain("Y3");
-    expect(String(written.values[2][netIndex])).toContain("IFERROR");
-    expect(String(written.values[2][netIndex])).not.toBe("=L3-W3");
+    expect(mocks.write).not.toHaveBeenCalled();
+    expect(loadPayroll(PERIOD).some((row) => row.id === "EMP-001" && row.name === "أحمد")).toBe(true);
   });
 
   it("forces a pull after linking even when modifiedTime is unchanged", async () => {
