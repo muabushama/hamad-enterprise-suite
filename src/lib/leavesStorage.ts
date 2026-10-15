@@ -1,10 +1,16 @@
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
-import { isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
+import { flushCloudSyncNow, pinLocalSyncKey } from "@/lib/cloudSync";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { isPermissionLeaveName, isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
 
 const KEY = "erp_leaves_v1";
+export const LEAVES_KEY = KEY;
+export const ERP_LEAVES_CHANGED_EVENT = "erp-leaves-changed";
+
+export type LeaveId = string | number;
 
 export type LeaveRecord = {
-  id: number;
+  id: LeaveId;
   employeeId: string;
   employeeName: string;
   type: string;
@@ -24,15 +30,41 @@ export type LeaveRecord = {
   timerMinutes?: number;
   /** تايمر مفتوح — بدون مدة محددة مسبقاً */
   openTimer?: boolean;
+  /** ساعة بداية الإذن (HH:MM) */
+  fromTime?: string;
+  /** ساعة نهاية الإذن (HH:MM) */
+  toTime?: string;
   /** إجازة يوم كامل أو جزء من اليوم */
   category?: "leave" | "time_off";
+  updatedAtMs?: number;
 };
 
-export function leaveTimerLabel(row: Pick<LeaveRecord, "type" | "category" | "hours" | "timerMinutes" | "openTimer">): string | null {
+export function minutesFromClock(time?: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((time || "").trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes) || hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+export function hoursBetweenTimes(fromTime: string, toTime: string): number {
+  const start = minutesFromClock(fromTime);
+  const end = minutesFromClock(toTime);
+  if (start == null || end == null || end <= start) return 0;
+  return (end - start) / 60;
+}
+
+export function leaveTimerLabel(
+  row: Pick<LeaveRecord, "type" | "category" | "hours" | "timerMinutes" | "openTimer" | "fromTime" | "toTime">,
+): string | null {
+  if (isPermissionLeaveName(row.type) && (row.fromTime || row.toTime)) {
+    return `من ${row.fromTime || "—"} إلى ${row.toTime || "—"}`;
+  }
   if (row.category !== "time_off" && !isTimeOffLeaveName(row.type)) return null;
   if (row.openTimer) return "تايمر مفتوح";
   const mins = row.timerMinutes || (row.hours ? Math.round(row.hours * 60) : 0);
-  if (!mins) return "راحة";
+  if (!mins) return isPermissionLeaveName(row.type) ? "إذن" : "راحة";
   if (mins < 60) return `${mins} دقيقة`;
   const hours = mins / 60;
   return Number.isInteger(hours) ? `${hours} ساعة` : `${hours.toLocaleString("ar-EG", { maximumFractionDigits: 2 })} ساعة`;
@@ -42,34 +74,80 @@ export function isArchivedLeaveStatus(status: LeaveRecord["status"]): boolean {
   return status === "approved" || status === "rejected" || status === "postponed";
 }
 
-const initial: LeaveRecord[] = [
+export const DEFAULT_LEAVES: LeaveRecord[] = [
   { id: 1, employeeId: "EMP-001", employeeName: "أحمد محمد علي", type: "سنوية", from: "2026-04-01", to: "2026-04-05", days: 5, status: "pending", reason: "رحلة عائلية", payType: "paid" },
   { id: 2, employeeId: "EMP-004", employeeName: "سارة محمد علي", type: "مرضية", from: "2026-03-28", to: "2026-03-29", days: 2, status: "approved", reason: "متابعة طبية", payType: "paid" },
   { id: 3, employeeId: "EMP-005", employeeName: "عمر حسين", type: "سنوية", from: "2026-04-10", to: "2026-04-15", days: 6, status: "pending", reason: "", payType: "paid" },
 ];
 
+export function newLeaveId(): string {
+  return `LV-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function leaveIdEq(left: unknown, right: unknown) {
+  return String(left ?? "") === String(right ?? "");
+}
+
 export function loadLeaves(): LeaveRecord[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : initial;
+    if (!raw) return [];
     const p = JSON.parse(raw) as LeaveRecord[];
-    if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : initial;
-    return p.map((l) => ({
-      ...l,
-      reason: typeof l.reason === "string" ? l.reason : "",
-      payType:
-        l.payType === "unpaid" || l.payType === "deducted" ? l.payType : "paid",
-      hours: typeof l.hours === "number" && l.hours > 0 ? l.hours : undefined,
-      timerMinutes: typeof l.timerMinutes === "number" && l.timerMinutes > 0 ? l.timerMinutes : undefined,
-      openTimer: Boolean(l.openTimer),
-      category: l.category === "time_off" || isTimeOffLeaveName(l.type) ? "time_off" : "leave",
-    }));
+    if (!Array.isArray(p)) return [];
+    return p.map((l) => {
+      const type = l.type === "تأخير" ? "إذن" : l.type;
+      return {
+        ...l,
+        type,
+        employeeId: l.employeeId || "",
+        reason: typeof l.reason === "string" ? l.reason : "",
+        payType: l.payType === "unpaid" || l.payType === "deducted" ? l.payType : "paid",
+        hours: typeof l.hours === "number" && l.hours > 0 ? l.hours : undefined,
+        timerMinutes: typeof l.timerMinutes === "number" && l.timerMinutes > 0 ? l.timerMinutes : undefined,
+        openTimer: Boolean(l.openTimer),
+        fromTime: typeof l.fromTime === "string" && l.fromTime ? l.fromTime : undefined,
+        toTime: typeof l.toTime === "string" && l.toTime ? l.toTime : undefined,
+        category: l.category === "time_off" || isTimeOffLeaveName(type) ? "time_off" : "leave",
+      };
+    });
   } catch {
-    return isSeedDataDisabled() ? [] : initial;
+    return [];
   }
 }
 
 export function saveLeaves(rows: LeaveRecord[]) {
-  if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  const ts = Date.now();
+  const stamped = rows.map((row) => ({
+    ...row,
+    id: row.id || newLeaveId(),
+    updatedAtMs: ts,
+  }));
+  if (stamped.length > 0) markSystemDataActive();
+  unmarkTombstoneIds(KEY, [
+    ...stamped.map((row) => String(row.id)),
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+  ]);
+  localStorage.setItem(KEY, JSON.stringify(stamped));
+  try {
+    window.setTimeout(() => {
+      try {
+        window.dispatchEvent(new Event(ERP_LEAVES_CHANGED_EVENT));
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function persistLeaves(rows: LeaveRecord[]) {
+  saveLeaves(rows);
+  pinLocalSyncKey(LEAVES_KEY);
+  void flushCloudSyncNow().catch(() => {});
 }

@@ -179,7 +179,7 @@ export function AppLayout({ children }: AppLayoutProps) {
               </Popover>
             </div>
           </header>
-          <main className="flex-1 p-4 md:p-6 overflow-auto">
+          <main className="min-w-0 flex-1 overflow-auto p-3 sm:p-4 md:p-6">
             <CloudSyncBridge>{children}</CloudSyncBridge>
           </main>
           <SiteFooter />

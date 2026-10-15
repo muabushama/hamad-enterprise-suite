@@ -65,7 +65,7 @@ function FitField({
 }) {
   return (
     <div className={`inline-flex min-w-0 flex-col gap-1 align-top ${className}`}>
-      <span className="w-max text-[11px] font-bold leading-none text-muted-foreground">{label}</span>
+      <span className="w-full text-[11px] font-bold leading-5 text-muted-foreground break-words">{label}</span>
       {children}
     </div>
   );
@@ -105,7 +105,7 @@ function FitInput({
       className={`h-10 min-h-10 px-3 py-2 text-sm leading-normal [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none ${
         fill ? "w-full min-w-0 max-w-none" : "max-w-full"
       } ${readOnly ? "bg-muted" : ""} ${className}`}
-      style={fill ? undefined : { width: widthPx, minWidth: widthPx }}
+      style={fill ? undefined : { width: widthPx, minWidth: `min(100%, ${widthPx}px)`, maxWidth: "100%" }}
     />
   );
 }
@@ -431,7 +431,7 @@ export function InvoiceFormOverview({
 
   const invoiceMetaRow = (
     <div className="w-full rounded-xl border bg-slate-50/80 p-3 shadow-sm">
-    <div className="grid w-full grid-cols-6 items-end gap-2 rounded-md border bg-white px-3 py-2">
+    <div className="grid w-full grid-cols-1 items-end gap-3 rounded-md border bg-white px-3 py-2 sm:grid-cols-2 xl:grid-cols-6 xl:gap-2">
       <FitField label="رقم الفاتورة" className="min-w-0 w-full">
         <FitInput value={invoiceId} readOnly fill dir="ltr" />
       </FitField>
@@ -569,9 +569,9 @@ export function InvoiceFormOverview({
           dir="rtl"
         >
           <div className="space-y-2 border-b bg-white/80 p-2">
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="w-max max-w-full">
-                <span className="mb-1 block w-max text-[10px] font-bold text-muted-foreground">
+            <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+              <div className="w-full min-w-0 sm:w-max sm:max-w-full">
+                <span className="mb-1 block text-[10px] font-bold text-muted-foreground">
                   التصنيف
                 </span>
                 <CategoryCascadeSelect
@@ -587,7 +587,7 @@ export function InvoiceFormOverview({
                 />
               </div>
               {!isPurchase ? (
-                <FitField label="المكتب / الفرع" className="min-w-[9rem] flex-[1.4]">
+                <FitField label="المكتب / الفرع" className="min-w-0 w-full sm:min-w-[9rem] sm:flex-[1.4]">
                   {headerBranchOpts.length ? (
                     <Select value={branch || headerBranchOpts[0]} onValueChange={onBranchChange}>
                       <SelectTrigger className="h-9 min-h-9 w-full min-w-[9rem] px-3 text-sm">
@@ -606,7 +606,7 @@ export function InvoiceFormOverview({
                   )}
                 </FitField>
               ) : (
-                <FitField label="المورد المحدد" className="min-w-[9rem] flex-[1.4]">
+                <FitField label="المورد المحدد" className="min-w-0 w-full sm:min-w-[9rem] sm:flex-[1.4]">
                   <FitInput value={partyLabel === "المورد" ? (customerOptions.find((o) => o.value === customerId)?.label || "—") : "—"} readOnly minCh={10} />
                 </FitField>
               )}
@@ -715,8 +715,8 @@ export function InvoiceFormOverview({
           dir="rtl"
         >
           <div className="space-y-2 border-b bg-slate-50/80 p-3">
-            <div className="flex flex-wrap items-end gap-2">
-              <FitField label={partyLabel} className="min-w-[10rem] flex-1">
+            <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+              <FitField label={partyLabel} className="min-w-0 w-full sm:min-w-[10rem] sm:flex-1">
                 <SearchableSelect
                   value={customerId}
                   onChange={onCustomerChange}
@@ -731,7 +731,7 @@ export function InvoiceFormOverview({
                 <FitField label="المخزن">
                   {headerWhOpts.length ? (
                     <Select value={warehouse || headerWhOpts[0]} onValueChange={onWarehouseChange}>
-                      <SelectTrigger className="h-10 min-h-10 w-max min-w-[8rem] px-3 text-sm leading-normal">
+                      <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal sm:w-max sm:min-w-[8rem]">
                         <SelectValue placeholder="المخزن" />
                       </SelectTrigger>
                       <SelectContent>
@@ -783,7 +783,7 @@ export function InvoiceFormOverview({
                       value={draft.selectedPurchasePriceId || draft.purchasePriceOptions[0]?.id}
                       onValueChange={onSelectPurchasePrice}
                     >
-                      <SelectTrigger className="h-10 min-h-10 w-max min-w-[12rem] px-3 text-sm leading-normal">
+                      <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal sm:w-max sm:min-w-[12rem]">
                         <SelectValue placeholder="اختر سعر الشراء" />
                       </SelectTrigger>
                       <SelectContent>
@@ -801,7 +801,7 @@ export function InvoiceFormOverview({
                       value={draft.selectedSalePriceId || draft.salePriceOptions[0]?.id}
                       onValueChange={onSelectSalePrice}
                     >
-                      <SelectTrigger className="h-10 min-h-10 w-max min-w-[12rem] px-3 text-sm leading-normal">
+                      <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal sm:w-max sm:min-w-[12rem]">
                         <SelectValue placeholder="اختر السعر" />
                       </SelectTrigger>
                       <SelectContent>
@@ -826,7 +826,7 @@ export function InvoiceFormOverview({
                       value={draft.side || "a"}
                       onValueChange={(v) => onDraftSideChange(v as ProductSideKey)}
                     >
-                      <SelectTrigger className="h-10 min-h-10 w-max min-w-[9rem] px-3 text-sm leading-normal">
+                      <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal sm:w-max sm:min-w-[9rem]">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -963,7 +963,7 @@ export function InvoiceFormOverview({
                 </FitField>
                 <FitField label="الوحدة">
                   <Select value={draft.unit || ""} onValueChange={onUnitChange}>
-                    <SelectTrigger className="h-10 min-h-10 w-max min-w-[5.5rem] px-3 text-sm leading-normal">
+                    <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal sm:w-max sm:min-w-[5.5rem]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1135,7 +1135,7 @@ export function InvoiceFormOverview({
 
           {/* جدول الأصناف */}
           <div className="min-h-0 flex-1 overflow-auto">
-            <table className="w-full border-collapse text-xs">
+      <table className="w-full border-collapse text-xs">
               <thead className="sticky top-0 bg-slate-100">
                 <tr>
                   <th className="border-b px-2 py-2 text-center font-bold">#</th>
@@ -1157,7 +1157,7 @@ export function InvoiceFormOverview({
                   <th className="border-b px-2 py-2 w-16" />
                 </tr>
               </thead>
-              <tbody>
+        <tbody>
                 {lines.length ? (
                   lines.map((l, i) => (
                     <tr key={l.id} className="hover:bg-muted/40">
@@ -1219,11 +1219,11 @@ export function InvoiceFormOverview({
                           ) : (
                             money(l.discount || 0)
                           )}
-                        </td>
+            </td>
                       ) : null}
                       <td className="border-b px-2 py-1.5 max-w-[8rem] truncate" title={l.note || ""}>
                         {l.note || "—"}
-                      </td>
+            </td>
                       <td className="border-b px-1 py-1.5 text-center">
                         <div className="flex items-center justify-center gap-0.5">
                           {onEditLine ? (
@@ -1249,8 +1249,8 @@ export function InvoiceFormOverview({
                             <X className="h-3.5 w-3.5" />
                           </Button>
                         </div>
-                      </td>
-                    </tr>
+            </td>
+          </tr>
                   ))
                 ) : (
                   <tr>
@@ -1259,11 +1259,11 @@ export function InvoiceFormOverview({
                       className="px-2 py-10 text-center text-muted-foreground"
                     >
                       اختر منتجاً من الشبكة على اليسار أو ابحث بالاسم/الرمز
-                    </td>
-                  </tr>
+                </td>
+              </tr>
                 )}
-              </tbody>
-            </table>
+          </tbody>
+        </table>
           </div>
 
           {/* ملخص أسفل يمين */}

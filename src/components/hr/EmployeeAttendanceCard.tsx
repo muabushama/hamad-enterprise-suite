@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, Clock, Briefcase, CheckCircle2, LogOut, TrendingUp, Hourglass, MapPin, Save, Coffee } from "lucide-react";
+import { CalendarDays, Clock, Briefcase, CheckCircle2, LogOut, TrendingUp, Hourglass, MapPin, Save, Coffee, WifiOff } from "lucide-react";
+import { formatCountdown, type PresenceWatch } from "@/lib/attendancePresence";
 import { TodayPunchPanel } from "@/components/hr/TodayPunchPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,6 +90,7 @@ function initials(name: string): string {
 export function EmployeeAttendanceCard({
   row,
   monthRef,
+  offlineCheckout,
   canManage,
   extraDraft,
   noteDraft,
@@ -98,6 +100,7 @@ export function EmployeeAttendanceCard({
 }: {
   row: EmployeeAttendanceSummary;
   monthRef: string;
+  offlineCheckout?: Extract<PresenceWatch, { state: "offline-pending" | "offline-due" }> | null;
   canManage?: boolean;
   extraDraft?: string;
   noteDraft?: string;
@@ -153,6 +156,17 @@ export function EmployeeAttendanceCard({
           </span>
         )}
       </div>
+      {offlineCheckout && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-200 bg-orange-50 px-3 py-2">
+          <p className="inline-flex items-center gap-1 text-xs font-bold text-orange-950">
+            <WifiOff className="h-3.5 w-3.5" />
+            هيحصل تسجيل خروج بعد قليل بسبب انقطاع الإنترنت
+          </p>
+          <p className="font-mono text-lg font-extrabold tabular-nums text-orange-800" dir="ltr">
+            {formatCountdown(offlineCheckout.remainingMs)}
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
         <span className="inline-flex items-center gap-1 rounded-full bg-slate-50 px-2 py-1 text-muted-foreground">

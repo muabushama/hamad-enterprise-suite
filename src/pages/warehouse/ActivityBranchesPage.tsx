@@ -182,7 +182,7 @@ export default function ActivityBranchesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="فروع المخزن"
+        title="فروع النشاط"
         subtitle="كل فرع يضم أكثر من مخزن — الربط يتزامن مع إدارة المخازن والمخزون"
         actionLabel="فرع جديد"
         onAction={openAdd}
@@ -192,7 +192,7 @@ export default function ActivityBranchesPage() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{edit ? "تعديل فرع المخزن" : "فرع مخزن جديد"}</DialogTitle>
+            <DialogTitle>{edit ? "تعديل فرع النشاط" : "فرع نشاط جديد"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div className="grid grid-cols-2 gap-3">
@@ -269,7 +269,7 @@ export default function ActivityBranchesPage() {
         open={!!deleteItem}
         onOpenChange={(v) => !v && setDeleteItem(null)}
         title="حذف الفرع"
-        description="هل تريد حذف فرع المخزن؟ المخازن تبقى بدون فرع."
+        description="هل تريد حذف فرع النشاط؟ المخازن تبقى بدون فرع."
         onConfirm={() => {
           if (!deleteItem) return;
           const synced = deleteBranchAndUnlink(deleteItem.id, branches, warehouses);

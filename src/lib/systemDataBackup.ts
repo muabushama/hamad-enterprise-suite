@@ -33,6 +33,8 @@ const PRESERVED_WIPE_KEYS = new Set([
   "erp_hr_reset_v20261002",
   "erp_hr_reset_push_v20261002",
   "erp_hr_reset_at_ms",
+  "erp_products_reset_v20261007",
+  "erp_products_reset_push_v20261007",
 ]);
 
 export function isPreservedWipeKey(key: string): boolean {
@@ -89,6 +91,7 @@ export const EMPTY_ARRAY_KEYS = [
   "erp_employees_v1",
   "erp_portal_logins_v1",
   "erp_attendance_v2",
+  "erp_attendance_presence_v1",
   "erp_leaves_v1",
   "erp_payroll_v1",
   "erp_payroll_commission_v1",
@@ -358,6 +361,19 @@ export const GOOGLE_PAYROLL_WIPE_KEYS = [
   "erp_google_payroll_snapshots_v1",
   "erp_google_payroll_live_v1",
 ];
+export const PRODUCTS_RESET_FLAG_KEY = "erp_products_reset_v20261007";
+export const PRODUCTS_RESET_PUSH_KEY = "erp_products_reset_push_v20261007";
+export const PRODUCT_WIPE_KEYS = [
+  "erp_product_catalog_v1",
+  "erp_inventory_v1",
+  "erp_stock_movements_v1",
+  "erp_serials_v1",
+  "erp_product_locations_v1",
+  "erp_sales_stock_holds_v1",
+  "erp_receipts_v1",
+  "erp_transfers_v1",
+];
+export const PRODUCTS_OPERATIONAL_WIPED_EVENT = "erp-products-operational-wiped";
 export const HR_OPERATIONAL_WIPED_EVENT = "erp-hr-operational-wiped";
 const HR_SYNC_META_KEY = "erp_cloud_sync_meta_v1";
 
@@ -384,6 +400,19 @@ export function isGooglePayrollResetDone() {
 
 export function isGooglePayrollResetPushPending() {
   return localStorage.getItem(GOOGLE_PAYROLL_RESET_PUSH_KEY) === "pending";
+}
+
+export function isProductsResetDone() {
+  return localStorage.getItem(PRODUCTS_RESET_FLAG_KEY) === "1";
+}
+
+export function isProductsResetPushPending() {
+  return localStorage.getItem(PRODUCTS_RESET_PUSH_KEY) === "pending";
+}
+
+export function isProductWipeKey(key: string) {
+  const root = key.split("::")[0] || key;
+  return PRODUCT_WIPE_KEYS.includes(root);
 }
 
 export function isGooglePayrollCleared() {
@@ -473,6 +502,7 @@ const HR_WIPE_KNOWN_KEYS = [
   "erp_employees_v1",
   "erp_portal_logins_v1",
   "erp_attendance_v2",
+  "erp_attendance_presence_v1",
   "erp_leaves_v1",
   "erp_payroll_v1",
   "erp_payroll_commission_v1",

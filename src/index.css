@@ -205,6 +205,91 @@ input[type="number"]::-webkit-outer-spin-button {
   @apply rounded-md border border-input bg-background font-medium;
 }
 
+/* موبايل: الكلام يظهر كامل — بدون تكسير العربي حرف حرف، والجداول تتمرّر أفقياً */
+@media (max-width: 767px) {
+  html,
+  body,
+  #root {
+    max-width: 100%;
+  }
+
+  #root {
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  #root main {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #root button:not(.w-8):not(.w-9):not(.w-10):not([class*="h-8"][class*="w-8"]):not([class*="icon"]) {
+    white-space: normal;
+    height: auto;
+    min-height: 2.5rem;
+    line-height: 1.45;
+    text-align: start;
+  }
+
+  #root label,
+  #root [data-form] label {
+    white-space: normal;
+    line-height: 1.45;
+  }
+
+  #root [data-radix-select-trigger],
+  #root button[role="combobox"] {
+    height: auto;
+    min-height: 2.5rem;
+    white-space: normal;
+  }
+
+  #root [data-radix-select-trigger] > span,
+  #root button[role="combobox"] > span {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+  }
+
+  #root table {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  #root th,
+  #root td {
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+    vertical-align: middle;
+  }
+
+  #root .erp-mobile-card {
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  #root .erp-mobile-card dt,
+  #root .erp-mobile-card dd {
+    overflow-wrap: break-word;
+    word-break: normal;
+    white-space: normal;
+  }
+
+  #root .erp-mobile-card .truncate,
+  #root .erp-mobile-card [class*="line-clamp"],
+  #root .erp-mobile-card [class*="max-w-"] {
+    max-width: none !important;
+    overflow: visible !important;
+    text-overflow: unset !important;
+    -webkit-line-clamp: unset !important;
+    line-clamp: unset !important;
+    white-space: normal !important;
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

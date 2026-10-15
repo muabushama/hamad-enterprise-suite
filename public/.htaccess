@@ -7,6 +7,7 @@ RewriteRule . /index.html [L]
 
 <IfModule mod_headers.c>
   Header set Access-Control-Allow-Origin "*"
+  Header set Permissions-Policy "geolocation=(self), microphone=(self), camera=(self)"
   <FilesMatch "index\.html$">
     Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
     Header set Pragma "no-cache"

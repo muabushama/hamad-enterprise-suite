@@ -591,7 +591,7 @@ export default function ProductFormPage() {
       syncCatalogProductToInventory(product);
       toast.success(
         hasBranchQty || prevBranchStocks.length
-          ? "تم الحفظ ومزامنة الكميات مع فروع المخزن والمخزون"
+          ? "تم الحفظ ومزامنة الكميات مع فروع النشاط والمخزون"
           : "تم الحفظ ومزامنة بيانات المنتج"
       );
     }
@@ -1151,7 +1151,7 @@ export default function ProductFormPage() {
               <p className="text-xs text-muted-foreground mt-1">كود المنتج يقبل حروفاً وأرقاماً — الباركود أرقام فقط</p>
             </div>
             <div>
-              <Label>فروع المخزن والكميات (تعدد)</Label>
+              <Label>فروع النشاط والكميات (تعدد)</Label>
               <p className="text-[11px] text-muted-foreground mb-1">
                 فعّل الفرع وأدخل الكمية — تُضاف للمخزن موقتاً بانتظار التسكين من «تسكين المنتجات».
               </p>
@@ -1160,7 +1160,7 @@ export default function ProductFormPage() {
                   <p className="text-xs text-muted-foreground">
                     لا توجد فروع —{" "}
                     <Link to="/products/branches" className="text-primary underline">
-                      أضفها من فروع المخزن
+                      أضفها من فروع النشاط
                     </Link>
                   </p>
                 ) : (

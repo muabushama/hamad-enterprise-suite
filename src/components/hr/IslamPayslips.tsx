@@ -4,6 +4,8 @@ import { Printer, Download } from "lucide-react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { fmtMoney, n, parsePeriodKey } from "@/lib/islamPayrollEngine";
 import { currentPeriodKey, ERP_PAYROLL_CHANGED_EVENT, islamFromPayrollRow, subscribePayrollLive, type PayrollStoredRow } from "@/lib/payrollStorage";
+import { ERP_GOOGLE_PAYROLL_EVENT, loadLatestLinkedGoogleRun, type GooglePayrollRow } from "@/lib/googlePayrollStorage";
+import { displaySheetCell, sheetCellValue } from "@/lib/googlePayrollSheet";
 import type { CommissionStoredRow } from "@/lib/payrollIslamStorage";
 import { payslipRowForEmployee } from "@/lib/payrollEmployeeSync";
 import { salaryColumnLabel } from "@/lib/payrollColumnLabels";
@@ -53,6 +55,21 @@ function sheetFieldValue(row: PayrollStoredRow, col: PayrollSheetColumn, columns
 }
 
 function payslipLinesFromSheet(row: PayrollStoredRow): SheetPayslipLine[] {
+  const google = loadLatestLinkedGoogleRun(row.periodKey);
+  if (google?.sheetColumns?.length) {
+    return google.sheetColumns
+      .filter((col) => col.key && !col.identity)
+      .map((col) => {
+        const raw = sheetCellValue(row as GooglePayrollRow, col.key);
+        const shown = displaySheetCell(raw, col.key);
+        return {
+          key: col.key,
+          label: col.header || col.key,
+          value: shown || raw || "—",
+          bold: col.key === "net" || col.key === "sys_final_net" || col.key === "totalSalaryAllowances",
+        };
+      });
+  }
   const columns = visiblePayrollSheetColumns();
   const seen = new Set<string>();
   const lines: SheetPayslipLine[] = [];
@@ -156,12 +173,14 @@ export function EmployeeSalaryPayslips({
     refresh();
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+    window.addEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
     window.addEventListener("storage", refresh);
     document.addEventListener("visibilitychange", refresh);
     const unsubLive = subscribePayrollLive(refresh);
     return () => {
       window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
       window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
+      window.removeEventListener(ERP_GOOGLE_PAYROLL_EVENT, refresh);
       window.removeEventListener("storage", refresh);
       document.removeEventListener("visibilitychange", refresh);
       unsubLive();

@@ -111,10 +111,13 @@ export function EmployeeSalaryLedgerCard({ employeeId, periodKey }: { employeeId
               </div>
             ))
           )}
-          <p className="rounded-xl border bg-muted/30 p-3 text-sm font-bold tabular-nums">
-            {egp(ledger.sheetMonthly)} − {egp(ledger.totalAdvances)} سلف − {egp(ledger.totalKpiDeductions)} خصومات +{" "}
-            {egp(ledger.totalBonuses)} مكافآت = <span className="text-emerald-700">{egp(ledger.finalMonthly)}</span>
-          </p>
+          <div className="overflow-hidden rounded-xl border text-sm">
+            <SummaryRow label="المرتب الشهري من الشيت" value={ledger.sheetMonthly} />
+            <SummaryRow label="السلف" value={ledger.totalAdvances} sign="−" />
+            <SummaryRow label="خصومات KPI" value={ledger.totalKpiDeductions} sign="−" />
+            <SummaryRow label="مكافآت" value={ledger.totalBonuses} sign="+" />
+            <SummaryRow label="الصافي النهائي" value={ledger.finalMonthly} total />
+          </div>
         </div>
 
         {days.length > 0 && (
@@ -148,6 +151,32 @@ export function EmployeeSalaryLedgerCard({ employeeId, periodKey }: { employeeId
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function SummaryRow({ label, value, sign, total }: { label: string; value: number; sign?: "−" | "+"; total?: boolean }) {
+  const empty = Boolean(sign) && !(value > 0);
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-3 border-t px-3 py-2.5 first:border-t-0",
+        total && "border-t-2 bg-emerald-500/10",
+      )}
+    >
+      <span className={cn("font-bold", total ? "text-base font-extrabold" : "text-muted-foreground")}>{label}</span>
+      <span
+        className={cn(
+          "font-extrabold tabular-nums",
+          total && "text-base text-emerald-700",
+          !empty && sign === "−" && "text-rose-700",
+          !empty && sign === "+" && "text-emerald-700",
+          empty && "font-bold text-muted-foreground",
+        )}
+      >
+        {sign && !empty ? `${sign} ` : ""}
+        {egp(value)}
+      </span>
+    </div>
   );
 }
 

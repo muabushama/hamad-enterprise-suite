@@ -1,5 +1,5 @@
 import { DEFAULT_COLUMN_NAME, loadWarehouses } from "@/lib/warehouses";
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
 
 const KEY = "erp_inventory_v1";
 
@@ -44,15 +44,21 @@ function normalizeRow(r: InventoryItem): InventoryItem {
   return { ...r, columnName, productCode };
 }
 
-export function loadInventory(fallback: InventoryItem[] = DEFAULT_INVENTORY): InventoryItem[] {
+function isExactDefaultSeedInventory(row: InventoryItem): boolean {
+  return DEFAULT_INVENTORY.some((seed) => seed.id === row.id && seed.name === row.name);
+}
+
+/** التخزين الفاضي = قائمة فاضية. DEFAULT_INVENTORY للاختبارات فقط */
+export function loadInventory(_fallback: InventoryItem[] = []): InventoryItem[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : fallback.map(normalizeRow);
+    if (!raw) return [];
     const p = JSON.parse(raw) as InventoryItem[];
-    if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : fallback.map(normalizeRow);
+    if (!Array.isArray(p)) return [];
+    const withoutSeed = p.filter((row) => !isExactDefaultSeedInventory(row));
     const whCodeByName = new Map(loadWarehouses().map((w) => [w.name, w.code]));
     const seqByWh = new Map<string, number>();
-    return p.map((row) => {
+    return withoutSeed.map((row) => {
       const n = normalizeRow(row);
       const whCode =
         n.warehouseCode?.trim().toUpperCase() || whCodeByName.get(n.warehouseName) || "MK000";
@@ -69,7 +75,7 @@ export function loadInventory(fallback: InventoryItem[] = DEFAULT_INVENTORY): In
       return { ...n, warehouseCode: whCode, productCode, id: productCode };
     });
   } catch {
-    return isSeedDataDisabled() ? [] : fallback.map(normalizeRow);
+    return [];
   }
 }
 

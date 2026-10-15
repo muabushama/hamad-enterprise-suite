@@ -116,7 +116,7 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "أذون الصرف", url: "/warehouse/dispatch", icon: FileText },
       { title: "إذن نقل (صرف/استلام)", url: "/warehouse/transfer", icon: Boxes },
       { title: "كارت المنتج (حركة مخزون)", url: "/warehouse/item-card", icon: ClipboardList },
-      { title: "فروع المخزن", url: "/warehouse/branches", icon: MapPin },
+      { title: "فروع النشاط", url: "/warehouse/branches", icon: MapPin },
       { title: "إعداد المخزن للذكاء الاصطناعي", url: "/warehouse/slotting-setup", icon: Sparkles },
     ],
   },

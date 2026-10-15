@@ -1,4 +1,4 @@
-import { isHrOperationalKey, isHrResetPushPending, isGooglePayrollResetPushPending, isGooglePayrollWipeKey, isGooglePayrollCleared, hrResetAtMs } from "@/lib/systemDataBackup";
+import { isHrOperationalKey, isHrResetPushPending, isGooglePayrollResetPushPending, isGooglePayrollWipeKey, isGooglePayrollCleared, hrResetAtMs, isProductWipeKey, isProductsResetPushPending } from "@/lib/systemDataBackup";
 
 /** دمج مزامنة المصفوفات: اتحاد بالإضافة + شواهد حذف حتى لا ترجع الصفوف المحذوفة. */
 
@@ -358,7 +358,13 @@ function isHrEmptyLocalWin(
     }
   }
   if (!localRaw || !isEmptySyncContainer(localRaw)) return false;
-  if (rootKey === "erp_employees_v1") {
+  if (isProductWipeKey(rootKey) && isProductsResetPushPending()) return true;
+  if (
+    rootKey === "erp_employees_v1" ||
+    rootKey === "erp_attendance_v2" ||
+    rootKey.startsWith("erp_attendance") ||
+    rootKey === "erp_leaves_v1"
+  ) {
     return isHrResetPushPending();
   }
   if (!isHrOperationalKey(rootKey) && !isHrOperationalKey(storageKey)) return false;

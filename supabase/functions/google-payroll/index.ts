@@ -45,7 +45,7 @@ const DATA_START_ROW = 3;
 const TOTALS_NAME = /^(الاجمالي|اجمالي|الإجمالي|إجمالي|المجموع|total)$/i;
 
 type Rgb = { red?: number; green?: number; blue?: number };
-type SheetTab = { title: string; sheetId: number };
+type SheetTab = { title: string; sheetId: number; columnCount?: number; rowCount?: number };
 type SheetGrid = SheetTab & {
   headers: string[];
   keyRow: string[];
@@ -54,6 +54,54 @@ type SheetGrid = SheetTab & {
   headerBg: string[];
   rowBg: string[];
 };
+
+function colIndexFromLetter(letter: string): number {
+  let n = 0;
+  for (const ch of letter.toUpperCase()) {
+    if (ch < "A" || ch > "Z") break;
+    n = n * 26 + (ch.charCodeAt(0) - 64);
+  }
+  return n;
+}
+
+function rangeExtents(data: Array<{ range: string }>): { cols: number; rows: number } {
+  let cols = 0;
+  let rows = 0;
+  for (const item of data) {
+    const body = String(item.range || "").includes("!") ? String(item.range).split("!").pop() || "" : String(item.range || "");
+    for (const cell of body.match(/[A-Z]+\d+/g) || []) {
+      const m = cell.match(/^([A-Z]+)(\d+)$/);
+      if (!m) continue;
+      cols = Math.max(cols, colIndexFromLetter(m[1]));
+      rows = Math.max(rows, Number(m[2]));
+    }
+  }
+  return { cols, rows };
+}
+
+async function ensureSheetGrid(
+  workspace: string,
+  spreadsheetId: string,
+  grid: SheetGrid,
+  minCols: number,
+  minRows: number,
+) {
+  const haveCols = Math.max(1, Number(grid.columnCount || 0));
+  const haveRows = Math.max(1, Number(grid.rowCount || 0));
+  const columnCount = Math.min(MAX_COLUMNS, Math.max(haveCols, minCols));
+  const rowCount = Math.max(haveRows, minRows);
+  if (columnCount <= haveCols && rowCount <= haveRows) return;
+  await batchUpdate(workspace, spreadsheetId, [
+    {
+      updateSheetProperties: {
+        properties: { sheetId: grid.sheetId, gridProperties: { columnCount, rowCount } },
+        fields: "gridProperties.columnCount,gridProperties.rowCount",
+      },
+    },
+  ]);
+  grid.columnCount = columnCount;
+  grid.rowCount = rowCount;
+}
 
 function colLetter(index: number): string {
   let n = index + 1;
@@ -229,14 +277,16 @@ function callbackUrl(req: Request) {
 async function spreadsheetTabs(workspace: string, spreadsheetId: string) {
   const meta = await googleFetch(
     workspace,
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))`,
   );
   const info = await meta.json();
   if (!meta.ok) throw new Error(info.error?.message || "تعذر قراءة الملف");
   const tabs: SheetTab[] = (info.sheets || [])
-    .map((s: { properties?: { title?: string; sheetId?: number } }) => ({
+    .map((s: { properties?: { title?: string; sheetId?: number; gridProperties?: { columnCount?: number; rowCount?: number } } }) => ({
       title: String(s.properties?.title || ""),
       sheetId: Number(s.properties?.sheetId ?? 0),
+      columnCount: Number(s.properties?.gridProperties?.columnCount || 0) || undefined,
+      rowCount: Number(s.properties?.gridProperties?.rowCount || 0) || undefined,
     }))
     .filter((t: SheetTab) => t.title);
   return { info, tabs };
@@ -634,6 +684,8 @@ Deno.serve(async (req) => {
           data.push({ range: a1(grid.title, `${colLetter(payrollCol)}${r}`), values: [[String(payrollRowId)]] });
         }
       }
+      const need = rangeExtents(data);
+      await ensureSheetGrid(workspace, spreadsheetId, grid, need.cols, need.rows);
       await writeValues(workspace, spreadsheetId, data);
       const columns = Object.fromEntries(
         keyRow.map((k, i) => [k, i]).filter(([k]) => String(k).startsWith("sys_")),

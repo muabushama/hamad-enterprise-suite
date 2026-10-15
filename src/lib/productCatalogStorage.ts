@@ -1,7 +1,8 @@
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadInventory } from "@/lib/inventoryStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import { productDeleteBlockers } from "@/lib/referenceGuards";
+import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 
 const KEY = "erp_product_catalog_v1";
 
@@ -569,19 +570,71 @@ export const DEFAULT_CATALOG: CatalogProduct[] = [
 
 export const CATALOG_UPDATED_EVENT = "erp-catalog-updated";
 
-export function loadCatalog(fallback: CatalogProduct[] = DEFAULT_CATALOG): CatalogProduct[] {
+function isExactDefaultSeedProduct(p: CatalogProduct): boolean {
+  return DEFAULT_CATALOG.some(
+    (seed) => seed.id === p.id && seed.nameAr === p.nameAr && String(seed.sku || "") === String(p.sku || ""),
+  );
+}
+
+export function stripDefaultSeedCatalog(list: CatalogProduct[]): CatalogProduct[] {
+  return list.filter((p) => !isExactDefaultSeedProduct(p));
+}
+
+export function sanitizeCatalogStorageValue(value: string): string {
+  try {
+    const parsed = JSON.parse(value) as CatalogProduct[];
+    if (!Array.isArray(parsed)) return value;
+    const next = stripDefaultSeedCatalog(parsed);
+    return next.length === parsed.length ? value : JSON.stringify(next);
+  } catch {
+    return value;
+  }
+}
+
+export function purgeDefaultSeedCatalogFromStorage(): boolean {
+  if (typeof localStorage === "undefined") return false;
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : fallback;
-    const p = JSON.parse(raw) as CatalogProduct[];
-    return Array.isArray(p) ? p : isSeedDataDisabled() ? [] : fallback;
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as CatalogProduct[];
+    if (!Array.isArray(parsed)) return false;
+    const next = stripDefaultSeedCatalog(parsed);
+    if (next.length === parsed.length) return false;
+    const nativeSet = Storage.prototype.setItem;
+    const nativeRemove = Storage.prototype.removeItem;
+    if (next.length === 0) nativeRemove.call(localStorage, KEY);
+    else nativeSet.call(localStorage, KEY, JSON.stringify(next));
+    try {
+      window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));
+    } catch {
+      /* ignore */
+    }
+    return true;
   } catch {
-    return isSeedDataDisabled() ? [] : fallback;
+    return false;
+  }
+}
+
+/** التخزين الفاضي = قائمة فاضية. DEFAULT_CATALOG للاختبارات فقط */
+export function loadCatalog(_fallback: CatalogProduct[] = []): CatalogProduct[] {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return [];
+    const p = JSON.parse(raw) as CatalogProduct[];
+    return Array.isArray(p) ? stripDefaultSeedCatalog(p) : [];
+  } catch {
+    return [];
   }
 }
 
 export function saveCatalog(rows: CatalogProduct[]) {
   if (rows.length > 0) markSystemDataActive();
+  if (rows.length) {
+    unmarkTombstoneIds(
+      KEY,
+      rows.flatMap((p) => [p.id, p.sku, p.warehouseSku].filter(Boolean) as string[]),
+    );
+  }
   localStorage.setItem(KEY, JSON.stringify(rows));
   try {
     window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));

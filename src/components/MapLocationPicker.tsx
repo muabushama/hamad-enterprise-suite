@@ -107,7 +107,7 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
 
   return (
     <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <Button
           type="button"
           variant="outline"
@@ -119,15 +119,15 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
           <MapPin className="h-5 w-5 text-primary" />
         </Button>
         <Input
-          className="min-w-0 flex-1"
+          className="min-w-0 w-full flex-1"
           value={value || ""}
           onChange={(e) => onChange(e.target.value)}
           placeholder="أو إحداثيات مثل 30.0444,31.2357 — الصق لينك Google Maps"
         />
-        <Button type="button" variant="outline" className="shrink-0 gap-1" onClick={() => setOpen(true)}>
+        <Button type="button" variant="outline" className="w-full justify-center gap-1 sm:w-auto sm:shrink-0" onClick={() => setOpen(true)}>
           فتح الخرائط
         </Button>
-        <Button type="button" variant="secondary" className="shrink-0 gap-1" onClick={useCurrentLocation}>
+        <Button type="button" variant="secondary" className="w-full justify-center gap-1 sm:w-auto sm:shrink-0" onClick={useCurrentLocation}>
           <Crosshair className="h-4 w-4" />
           موقعي الحالي
         </Button>
@@ -135,7 +135,7 @@ export function MapLocationPicker({ value, onChange, label = "رابط الخر�
           <Button
             type="button"
             variant="secondary"
-            className="shrink-0"
+            className="w-full sm:w-auto sm:shrink-0"
             onClick={() => {
               const url = toGoogleMapsUrl(value);
               if (url) window.open(url, "_blank", "noopener,noreferrer");

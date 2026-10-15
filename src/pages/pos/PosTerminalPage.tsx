@@ -591,7 +591,7 @@ export default function PosTerminalPage() {
       <Card>
         <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
           <div>
-            <Label>فرع المخزن</Label>
+            <Label>فرع النشاط</Label>
             <Select value={branch || "__none"} onValueChange={(v) => setBranch(v === "__none" ? "" : v)}>
               <SelectTrigger><SelectValue placeholder="الفرع" /></SelectTrigger>
               <SelectContent>

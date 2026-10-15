@@ -34,7 +34,7 @@ import {
 const KIND_LABELS: Record<LeaveTypeKind, string> = {
   leave: "إجازة",
   early_leave: "انصراف مبكر",
-  lateness: "تأخير",
+  lateness: "إذن",
 };
 
 const emptyForm = (): Omit<LeaveTypeDef, "id"> => ({

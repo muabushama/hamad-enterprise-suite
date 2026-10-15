@@ -11,6 +11,13 @@ import {
   saveDepartments,
   type DepartmentNode,
 } from "@/lib/departmentsStorage";
+import { MindMapTree, type MindMapNodeData } from "@/components/MindMapTree";
+
+function childrenOf(nodes: DepartmentNode[], parentId: string | null) {
+  return nodes
+    .filter((n) => n.parentId === parentId)
+    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+}
 
 export default function DepartmentsPage() {
   const navigate = useNavigate();
@@ -20,19 +27,6 @@ export default function DepartmentsPage() {
     saveDepartments(nodes);
   }, [nodes]);
 
-  const byParent = useMemo(() => {
-    const m = new Map<string | null, DepartmentNode[]>();
-    for (const n of nodes) {
-      const k = n.parentId;
-      if (!m.has(k)) m.set(k, []);
-      m.get(k)!.push(n);
-    }
-    for (const arr of m.values()) {
-      arr.sort((a, b) => a.name.localeCompare(b.name, "ar"));
-    }
-    return m;
-  }, [nodes]);
-
   const removeBranch = (id: string) => {
     const toDrop = new Set<string>();
     const stack = [id];
@@ -40,55 +34,62 @@ export default function DepartmentsPage() {
       const cur = stack.pop()!;
       if (toDrop.has(cur)) continue;
       toDrop.add(cur);
-      const kids = nodes.filter((n) => n.parentId === cur);
-      for (const k of kids) stack.push(k.id);
+      for (const k of nodes.filter((n) => n.parentId === cur)) stack.push(k.id);
     }
     setNodes((prev) => prev.filter((n) => !toDrop.has(n.id)));
     toast.success("تم الحذف");
   };
 
-  const renderLevel = (parentId: string | null, depth: number) => {
-    const list = byParent.get(parentId) ?? [];
-    return (
-      <ul className={depth ? "mr-4 mt-2 space-y-2 border-r border-border pr-3" : "space-y-3"}>
-        {list.map((n) => (
-          <li key={n.id} className="rounded-lg border bg-card p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium min-w-0">{n.name}</p>
-              <div className="flex flex-wrap gap-1 shrink-0">
-                <Button type="button" variant="outline" size="sm" asChild>
-                  <Link to={`/hr/employees/departments/${n.id}/edit`}>تعديل</Link>
-                </Button>
-                <Button type="button" variant="secondary" size="sm" asChild>
-                  <Link to={`/hr/employees/departments/new?parentId=${encodeURIComponent(n.id)}`}>
-                    <Plus className="h-4 w-4 ml-1" />
-                    قسم فرعي
-                  </Link>
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="text-destructive"
-                  onClick={() => removeBranch(n.id)}
-                  title="حذف القسم وجميع فروعه"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-            {renderLevel(n.id, depth + 1)}
-          </li>
-        ))}
-      </ul>
-    );
-  };
+  const mindRoots = useMemo(() => {
+    const known = new Set(nodes.map((n) => n.id));
+    const build = (node: DepartmentNode, depth: number): MindMapNodeData => {
+      const kids = childrenOf(nodes, node.id);
+      const isRoot = depth === 0;
+      return {
+        id: node.id,
+        title: node.name,
+        subtitle: isRoot ? "قسم أساسي" : "قسم فرعي",
+        badge: kids.length || undefined,
+        tone: isRoot ? "department" : "subdepartment",
+        href: `/hr/employees/departments/${node.id}/edit`,
+        defaultExpanded: true,
+        actions: (
+          <div className="flex flex-wrap gap-1 justify-center">
+            <Button type="button" variant="outline" size="sm" asChild>
+              <Link to={`/hr/employees/departments/${node.id}/edit`}>تعديل</Link>
+            </Button>
+            <Button type="button" variant="secondary" size="sm" asChild>
+              <Link to={`/hr/employees/departments/new?parentId=${encodeURIComponent(node.id)}`}>
+                <Plus className="h-4 w-4 ml-1" />
+                قسم فرعي
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="text-destructive"
+              onClick={() => removeBranch(node.id)}
+              title="حذف القسم وجميع فروعه"
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </div>
+        ),
+        children: kids.map((child) => build(child, depth + 1)),
+      };
+    };
+
+    const roots = childrenOf(nodes, null);
+    const orphans = nodes.filter((n) => n.parentId && !known.has(n.parentId));
+    return [...roots, ...orphans].map((n) => build(n, n.parentId ? 1 : 0));
+  }, [nodes]);
 
   return (
     <div className="space-y-6 pb-10">
       <PageHeader
         title="هيكل الأقسام"
-        subtitle="القسم الأساسي والقسم الفرعي — الإضافة والتعديل في صفحة كاملة."
+        subtitle="شجرة من فوق لتحت: قسم أساسي ← أقسام فرعية — الإضافة والتعديل في صفحة كاملة."
         actionLabel="قسم أساسي جديد"
         onAction={() => navigate("/hr/employees/departments/new")}
         onPrint={() =>
@@ -113,16 +114,12 @@ export default function DepartmentsPage() {
           </Link>
         </Button>
       </div>
-      {renderLevel(null, 0)}
-      {nodes.length === 0 && (
-        <p className="text-sm text-muted-foreground text-center py-8 border border-dashed rounded-lg">
-          لا توجد أقسام — أضف قسمًا أساسيًا
-        </p>
-      )}
-      <Button variant="outline" onClick={() => navigate("/hr/employees/departments/new")}>
-        <Plus className="h-4 w-4 ml-1" />
-        إضافة قسم أساسي (صفحة كاملة)
-      </Button>
+
+      <MindMapTree
+        roots={mindRoots}
+        emptyMessage="لا توجد أقسام — أضف قسمًا أساسيًا"
+        minHeight="56vh"
+      />
     </div>
   );
 }

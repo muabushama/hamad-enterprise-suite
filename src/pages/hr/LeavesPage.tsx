@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -25,14 +25,24 @@ import { Check, X, CalendarClock, Edit, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { useAuth } from "@/hooks/useAuth";
-import { loadLeaves, saveLeaves, isArchivedLeaveStatus, leaveTimerLabel, type LeaveRecord } from "@/lib/leavesStorage";
+import {
+  ERP_LEAVES_CHANGED_EVENT,
+  loadLeaves,
+  persistLeaves,
+  isArchivedLeaveStatus,
+  leaveTimerLabel,
+  leaveIdEq,
+  newLeaveId,
+  type LeaveId,
+  type LeaveRecord,
+} from "@/lib/leavesStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
 import { Card, CardContent } from "@/components/ui/card";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { computeLeaveBalance, DEFAULT_ANNUAL_LEAVE_DAYS } from "@/lib/leaveBalance";
-import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
+import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, isTimeOffLeaveName, isEmployeeHiddenLeaveName } from "@/lib/leaveTypesStorage";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 function remainingForEmployee(leaves: LeaveRecord[], eid: string, emp?: { annualLeaveDays?: number; joinDate?: string }) {
@@ -60,19 +70,30 @@ export default function LeavesPage() {
     to: "",
     reason: "",
   });
-  const [deleteLeaveId, setDeleteLeaveId] = useState<string | null>(null);
+  const [deleteLeaveId, setDeleteLeaveId] = useState<LeaveId | null>(null);
 
   const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
+
+  const commitLeaves = useCallback((updater: (prev: LeaveRecord[]) => LeaveRecord[]) => {
+    setLeaves((prev) => {
+      persistLeaves(updater(prev));
+      return loadLeaves();
+    });
+  }, []);
 
   useEffect(() => {
     const refresh = () => setLeaves(loadLeaves());
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_LEAVES_CHANGED_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_LEAVES_CHANGED_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+    };
   }, []);
-
-  useEffect(() => {
-    saveLeaves(leaves);
-  }, [leaves]);
 
   const myId = employeeId ?? "";
   const myEmp = employees.find((e) => e.id === myId);
@@ -87,8 +108,8 @@ export default function LeavesPage() {
     return leaves;
   }, [leaves, isEmployeePortal, myId]);
 
-  const setStatus = (id: number, status: LeaveRecord["status"]) => {
-    setLeaves((prev) => prev.map((l) => (l.id === id ? { ...l, status } : l)));
+  const setStatus = (id: LeaveId, status: LeaveRecord["status"]) => {
+    commitLeaves((prev) => prev.map((l) => (leaveIdEq(l.id, id) ? { ...l, status } : l)));
     toast.success("تم تحديث حالة الطلب");
   };
 
@@ -144,9 +165,9 @@ export default function LeavesPage() {
     const category: LeaveRecord["category"] = isTimeOffLeaveName(form.type) ? "time_off" : "leave";
 
     if (editItem) {
-      setLeaves((prev) =>
+      commitLeaves((prev) =>
         prev.map((l) =>
-          l.id === editItem.id
+          leaveIdEq(l.id, editItem.id)
             ? {
                 ...l,
                 employeeId: targetEmployeeId,
@@ -169,21 +190,20 @@ export default function LeavesPage() {
         toast.error("تجاوز النظام الحد المسموح للطلبات المعلّقة — راجع سياسة الإجازات");
         return;
       }
-      const nextId = leaves.length ? Math.max(...leaves.map((l) => l.id)) + 1 : 1;
-      setLeaves([
+      commitLeaves((prev) => [
         {
-          id: nextId,
+          id: newLeaveId(),
           employeeId: targetEmployeeId,
           employeeName: targetEmployeeName,
           type: form.type,
           from: form.from,
           to: form.to,
           days,
-          status: "pending",
+          status: "pending" as const,
           reason: form.reason.trim(),
           category,
         },
-        ...leaves,
+        ...prev,
       ]);
       toast.success("تم تقديم طلب الإجازة");
     }
@@ -209,9 +229,9 @@ export default function LeavesPage() {
           value={row.type}
           onValueChange={(v) => {
             const t = leaveTypes.find((x) => x.name === v);
-            setLeaves((prev) =>
+            commitLeaves((prev) =>
               prev.map((l) =>
-                l.id === row.id
+                leaveIdEq(l.id, row.id)
                   ? {
                       ...l,
                       type: v,
@@ -480,7 +500,9 @@ export default function LeavesPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {leaveTypes.filter((t) => t.active).map((t) => (
+                  {leaveTypes
+                    .filter((t) => t.active && (!isEmployeePortal || !isEmployeeHiddenLeaveName(t.name)))
+                    .map((t) => (
                     <SelectItem key={t.id} value={t.name}>
                       {t.name}
                     </SelectItem>
@@ -528,12 +550,12 @@ export default function LeavesPage() {
         title="تأكيد حذف طلب الإجازة"
         description={
           deleteLeaveId
-            ? `هل تريد حذف طلب الإجازة الخاص بـ «${leaves.find((l) => l.id === deleteLeaveId)?.employeeName || ""}»؟`
+            ? `هل تريد حذف طلب الإجازة الخاص بـ «${leaves.find((l) => leaveIdEq(l.id, deleteLeaveId))?.employeeName || ""}»؟`
             : ""
         }
         onConfirm={() => {
           if (!deleteLeaveId) return;
-          setLeaves((prev) => prev.filter((l) => l.id !== deleteLeaveId));
+          commitLeaves((prev) => prev.filter((l) => !leaveIdEq(l.id, deleteLeaveId)));
           toast.success("تم حذف الطلب");
           setDeleteLeaveId(null);
         }}

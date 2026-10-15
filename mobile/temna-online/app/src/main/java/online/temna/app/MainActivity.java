@@ -1,16 +1,21 @@
 package online.temna.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -21,12 +26,18 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+
 public class MainActivity extends Activity {
     private static final int FILE_CHOOSER = 41;
+    private static final int APP_PERMS = 42;
     private static final String START_URL = "https://temna.online";
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeoCallback;
+    private PermissionRequest pendingWebPerms;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -40,12 +51,81 @@ public class MainActivity extends Activity {
             return;
         }
         showWeb();
+        requestAppPermissions();
     }
 
     private void showOffline() {
         setContentView(R.layout.activity_offline);
         View retry = findViewById(R.id.retry);
         retry.setOnClickListener(v -> openSystem());
+    }
+
+    private String[] requiredPermissions() {
+        ArrayList<String> list = new ArrayList<>();
+        list.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        list.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        list.add(Manifest.permission.RECORD_AUDIO);
+        list.add(Manifest.permission.CAMERA);
+        if (Build.VERSION.SDK_INT >= 33) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS);
+            list.add(Manifest.permission.READ_MEDIA_IMAGES);
+            list.add(Manifest.permission.READ_MEDIA_VIDEO);
+        } else {
+            list.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
+        return list.toArray(new String[0]);
+    }
+
+    private void requestAppPermissions() {
+        ArrayList<String> missing = new ArrayList<>();
+        for (String permission : requiredPermissions()) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(permission);
+            }
+        }
+        if (!missing.isEmpty()) {
+            requestPermissions(missing.toArray(new String[0]), APP_PERMS);
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasAudioPermission() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasCameraPermission() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void grantPendingWebAccess() {
+        if (pendingGeoCallback != null && pendingGeoOrigin != null) {
+            pendingGeoCallback.invoke(pendingGeoOrigin, hasLocationPermission(), true);
+            pendingGeoCallback = null;
+            pendingGeoOrigin = null;
+        }
+        if (pendingWebPerms != null) {
+            grantWebPermissionRequest(pendingWebPerms);
+            pendingWebPerms = null;
+        }
+    }
+
+    private void grantWebPermissionRequest(PermissionRequest request) {
+        ArrayList<String> granted = new ArrayList<>();
+        for (String resource : request.getResources()) {
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource) && hasAudioPermission()) {
+                granted.add(resource);
+            } else if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) && hasCameraPermission()) {
+                granted.add(resource);
+            } else if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(resource)) {
+                granted.add(resource);
+            }
+        }
+        if (granted.isEmpty()) request.deny();
+        else request.grant(granted.toArray(new String[0]));
     }
 
     private void showWeb() {
@@ -55,9 +135,11 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
@@ -71,6 +153,27 @@ public class MainActivity extends Activity {
             }
         });
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (hasLocationPermission()) {
+                    callback.invoke(origin, true, true);
+                    return;
+                }
+                pendingGeoOrigin = origin;
+                pendingGeoCallback = callback;
+                requestAppPermissions();
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                if (hasAudioPermission() || hasCameraPermission()) {
+                    grantWebPermissionRequest(request);
+                    return;
+                }
+                pendingWebPerms = request;
+                requestAppPermissions();
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
@@ -100,6 +203,12 @@ public class MainActivity extends Activity {
             if (manager != null) manager.enqueue(request);
         });
         webView.loadUrl(START_URL);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == APP_PERMS) grantPendingWebAccess();
     }
 
     private boolean isOnline() {

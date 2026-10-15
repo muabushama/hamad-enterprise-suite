@@ -587,6 +587,19 @@ function rowIsPurged(row: GooglePayrollRow) {
   return isEmployeePurged(row.employeeId, row.id, row.code);
 }
 
+/** صف كان أحمر في آخر قراءة واتمسح من الشيت خالص — ده تأكيد الحذف النهائي */
+export function redRowsDeletedFromSheet(previousRed: GoogleRedRow[], sheetRows: GooglePayrollRow[]): GoogleRedRow[] {
+  return previousRed.filter(
+    (red) =>
+      (red.employeeId || red.code) &&
+      !sheetRows.some(
+        (row) =>
+          (red.employeeId && (row.employeeId === red.employeeId || row.id === red.employeeId)) ||
+          (red.code && payrollCodesMatch(row.code, red.code)),
+      ),
+  );
+}
+
 /** صفوف الشيت اللي لسه مالهاش employee_id: نربطها بموظف (أو نعمله) ونكتب الكود المخفي في الشيت */
 function linkNewSheetRows(rows: GooglePayrollRow[], previous: GooglePayrollRow[]) {
   const identity: Array<{ row: number; code?: string; name?: string; employeeId: string; payrollRowId?: string }> = [];
@@ -664,6 +677,11 @@ export async function pullGooglePayroll(periodKey: string, actor: string, option
   const redRows: GoogleRedRow[] = parsedGrid.rows
     .filter((row) => row.isRed)
     .map((row) => ({ employeeId: row.sheetLinked ? row.employeeId : "", code: row.code, name: row.name, sheetRow: row.sheetRow || 0 }));
+  const goneRedRows = options?.apply && parsedGrid.rows.length ? redRowsDeletedFromSheet(run.redRows || [], parsedGrid.rows) : [];
+  if (goneRedRows.length) {
+    const { purgeEmployeesLocally } = await import("@/lib/hrEmployeePurge");
+    purgeEmployeesLocally(goneRedRows.map((row) => ({ employeeId: row.employeeId || undefined, code: row.code, name: row.name })));
+  }
   const keptParsed = withoutRemovedPayrollRows(
     periodKey,
     parsedGrid.rows.filter((row) => !row.isRed && !rowIsPurged(row)),
@@ -687,7 +705,7 @@ export async function pullGooglePayroll(periodKey: string, actor: string, option
   const layoutChanged =
     sheetLayoutKey(run) !== sheetLayoutKey(layout) || run.sheetId !== layout.sheetId || run.sheetTab !== layout.sheetTab;
 
-  // قراءة فاضية (أو كل الصفوف حمرا) ما تمسحش الكشف — بنحدّث الأعمدة والبانر بس
+  // قراءة فاضية (أو كل الصفوف حمرا) ما تمسحش الكشف — بنحدّث الأعمدة بس
   if (!keptParsed.length && run.rows.length) {
     const touched: GooglePayrollRun = { ...run, ...layout, lastGoogleUpdate: remote.modifiedTime, syncStatus: "SYNCED", syncError: undefined };
     saveGooglePayrollRun(touched);
@@ -751,7 +769,7 @@ export async function pullGooglePayroll(periodKey: string, actor: string, option
     source: "google_sheet",
     action: "pull",
     newVersion: next.syncVersion,
-    detail: `سحب ${next.rows.length} صف من الشيت${redRows.length ? ` — ${redRows.length} صف أحمر` : ""}${identity.length ? ` — ربط ${identity.length} صف جديد` : ""}`,
+    detail: `سحب ${next.rows.length} صف من الشيت${redRows.length ? ` — ${redRows.length} صف أحمر` : ""}${goneRedRows.length ? ` — حذف نهائي ${goneRedRows.length} موظف اتمسح صفهم الأحمر` : ""}${identity.length ? ` — ربط ${identity.length} صف جديد` : ""}`,
   });
   appendGooglePayrollAudit({
     id: `aud_${Date.now()}`,
@@ -947,9 +965,12 @@ export function scheduleGoogleSystemWrite(periodKey: string) {
     periodKey,
     setTimeout(() => {
       systemWriteTimers.delete(periodKey);
-      void writeSystemColumns(periodKey).catch((error) =>
-        recordGoogleSyncError(periodKey, error instanceof Error ? error.message : "تعذر تحديث عواميد السيستم في الشيت"),
-      );
+      void writeSystemColumns(periodKey).catch((error) => {
+        const message = error instanceof Error ? error.message : "تعذر تحديث عواميد السيستم في الشيت";
+        const run = loadGooglePayrollRun(periodKey);
+        if (!run) return;
+        saveGooglePayrollRun({ ...run, syncError: message, syncStatus: run.syncStatus === "FAILED" ? "FAILED" : "SYNCED" });
+      });
     }, SYSTEM_WRITE_DEBOUNCE_MS),
   );
 }

@@ -25,7 +25,7 @@ export const VOICE_NAV_TARGETS: VoiceNavTarget[] = [
   { title: "الكمبيالات", path: "/sales/promissory-notes", keywords: ["الكمبيالات", "كمبيالة", "كمبياله"] },
   { title: "دفعات مالية", path: "/finance/payment-plans", keywords: ["دفعات مالية", "دفعات", "أقساط مالية"] },
   { title: "بضاعة أول المدة", path: "/parties/opening-stock", keywords: ["بضاعة أول المدة", "بضاعه اول المده", "مخزون أول المدة"] },
-  { title: "فروع المخزن", path: "/warehouse/branches", keywords: ["فروع المخزن", "فرع مخزن"] },
+  { title: "فروع النشاط", path: "/warehouse/branches", keywords: ["فروع النشاط", "فرع نشاط", "فروع المخزن", "فرع مخزن"] },
   { title: "الوحدات", path: "/products/units", keywords: ["الوحدات", "وحدات", "units"] },
   { title: "تسكين المنتجات", path: "/warehouse/placement", keywords: ["تسكين", "تسكين المنتجات"] },
   { title: "فواتير الشراء", path: "/purchases/invoices", keywords: ["فواتير الشراء", "فاتورة شراء", "مشتريات", "purchases"] },

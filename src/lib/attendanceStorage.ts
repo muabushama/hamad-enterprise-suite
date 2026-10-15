@@ -1,6 +1,10 @@
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { flushCloudSyncNow, pinLocalSyncKey } from "@/lib/cloudSync";
+import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 
 const KEY = "erp_attendance_v2";
+export const ATTENDANCE_KEY = KEY;
+export const ERP_ATTENDANCE_CHANGED_EVENT = "erp-attendance-changed";
 
 /** راحة مدفوعة أثناء الشيفت — لا تُخصم من المرتب */
 export type AttendanceBreak = {
@@ -8,8 +12,10 @@ export type AttendanceBreak = {
   endedAt?: string;
 };
 
+export type AttendanceId = string | number;
+
 export type StoredAttendanceRow = {
-  id: number;
+  id: AttendanceId;
   employeeId: string;
   name: string;
   department: string;
@@ -30,6 +36,7 @@ export type StoredAttendanceRow = {
   holidayDouble?: boolean;
   /** ملاحظة على سجل الحضور */
   notes?: string;
+  updatedAtMs?: number;
 };
 
 export const DEFAULT_ATTENDANCE: StoredAttendanceRow[] = [
@@ -44,23 +51,65 @@ export const DEFAULT_ATTENDANCE: StoredAttendanceRow[] = [
   { id: 9, employeeId: "EMP-005", name: "عمر حسين", department: "المخازن", checkIn: "07:55", checkOut: "17:10", status: "active", date: "2026-03-28" },
 ];
 
-export function loadAttendance(fallback: StoredAttendanceRow[] = DEFAULT_ATTENDANCE): StoredAttendanceRow[] {
+export function newAttendanceId(): string {
+  return `ATT-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function attendanceIdEq(left: unknown, right: unknown) {
+  return String(left ?? "") === String(right ?? "");
+}
+
+/** التخزين الفاضي = قائمة فاضية. DEFAULT_ATTENDANCE للاختبارات فقط */
+export function loadAttendance(_fallback: StoredAttendanceRow[] = []): StoredAttendanceRow[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return isSeedDataDisabled() ? [] : fallback;
+    if (!raw) return [];
     const p = JSON.parse(raw) as StoredAttendanceRow[];
-    if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : fallback;
+    if (!Array.isArray(p)) return [];
     return p.map((r) => ({
       ...r,
       employeeId: r.employeeId || "",
       breaks: Array.isArray(r.breaks) ? r.breaks : undefined,
     }));
   } catch {
-    return isSeedDataDisabled() ? [] : fallback;
+    return [];
   }
 }
 
 export function saveAttendance(rows: StoredAttendanceRow[]) {
-  if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  const ts = Date.now();
+  const stamped = rows.map((row) => ({
+    ...row,
+    id: row.id || newAttendanceId(),
+    updatedAtMs: ts,
+  }));
+  if (stamped.length > 0) markSystemDataActive();
+  unmarkTombstoneIds(KEY, [
+    ...stamped.map((row) => String(row.id)),
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+  ]);
+  localStorage.setItem(KEY, JSON.stringify(stamped));
+  try {
+    window.setTimeout(() => {
+      try {
+        window.dispatchEvent(new Event(ERP_ATTENDANCE_CHANGED_EVENT));
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function persistAttendance(rows: StoredAttendanceRow[]) {
+  saveAttendance(rows);
+  pinLocalSyncKey(ATTENDANCE_KEY);
+  void flushCloudSyncNow().catch(() => {});
 }

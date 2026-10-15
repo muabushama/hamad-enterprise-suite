@@ -221,7 +221,7 @@ export default function ProductDetailCardPage() {
             <Field label="مسار التصنيف" value={product.categoryPath} />
             <Field label="تصنيف فرعي 1" value={product.subCategory} />
             <Field label="تصنيف فرعي 2" value={product.subCategory2} />
-            <Field label="فروع المخزن" value={product.activityBranches} />
+            <Field label="فروع النشاط" value={product.activityBranches} />
             {product.branchStocks && product.branchStocks.length > 0 ? (
               <div className="sm:col-span-2">
                 <p className="text-xs text-muted-foreground mb-1">كميات الفروع</p>

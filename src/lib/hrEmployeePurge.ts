@@ -1,5 +1,4 @@
 import { addTombstoneIds } from "@/lib/cloudSyncMerge";
-import { flushCloudSyncNow } from "@/lib/cloudSync";
 import { loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { markEmployeesPurged } from "@/lib/hrPurgedEmployees";
 import { currentPeriodKey } from "@/lib/payrollStorage";
@@ -8,12 +7,12 @@ import { employeeMatchesPayrollCode, payrollCodesMatch } from "@/lib/payrollRowM
 import { loadEmployeeDebts, saveEmployeeDebts } from "@/lib/payrollIslamStorage";
 import { loadAdvanceRequests, saveAdvanceRequests } from "@/lib/payrollAdvances";
 import { loadAttendance, saveAttendance } from "@/lib/attendanceStorage";
+import { clearPresence } from "@/lib/attendancePresence";
 import { loadLeaves, saveLeaves } from "@/lib/leavesStorage";
 import { loadHrTasks, saveHrTasks } from "@/lib/hrTasksStorage";
 import { loadKpiReviews, saveKpiReviews } from "@/lib/hrKpiStorage";
 import { loadPerformanceAdjustments, savePerformanceAdjustments } from "@/lib/performanceAdjustmentsStorage";
 import { removePortalLogin } from "@/lib/portalLogins";
-import { deleteGoogleSheetRows, googleApiError } from "@/lib/googlePayrollApi";
 import {
   listGooglePayrollPeriods,
   loadGooglePayrollRun,
@@ -21,7 +20,6 @@ import {
   saveGooglePayrollRun,
   type GooglePayrollRow,
 } from "@/lib/googlePayrollStorage";
-import { googleSheetTarget, triggerGooglePayrollSync } from "@/lib/googlePayrollSync";
 
 export type PurgeTarget = { employeeId?: string; code?: string; name?: string };
 
@@ -104,6 +102,7 @@ export function purgeEmployeesLocally(targets: PurgeTarget[]): string[] {
     addTombstoneIds(storageKey, gone.map((row) => String(row.id ?? "")).filter(Boolean));
   };
   dropRecords("erp_attendance_v2", loadAttendance([]), saveAttendance);
+  for (const id of ids) clearPresence(id);
   dropRecords("erp_leaves_v1", loadLeaves(), saveLeaves);
   dropRecords("erp_performance_adjustments_v1", loadPerformanceAdjustments(), savePerformanceAdjustments);
   dropRecords("erp_payroll_debts_v1", loadEmployeeDebts(), saveEmployeeDebts);
@@ -130,29 +129,4 @@ export function purgeEmployeesLocally(targets: PurgeTarget[]): string[] {
     addTombstoneIds("erp_hr_tasks_v1", removedTasks);
   }
   return [...ids];
-}
-
-/** زرار «حذف نهائي» في رفع شيت المرتبات: يشيل موظفين الصفوف الحمرا من السيستم ومن الشيت */
-export async function purgeRedSheetRows(periodKey: string) {
-  const run = loadGooglePayrollRun(periodKey);
-  const red = run?.redRows || [];
-  if (!run?.spreadsheetId || !red.length) return { purged: [] as string[], deleted: [] as string[], skipped: [] as string[] };
-  const purged = purgeEmployeesLocally(red);
-  const result = await deleteGoogleSheetRows(
-    googleSheetTarget(run),
-    red.filter((row) => row.sheetRow > 0).map((row) => ({ row: row.sheetRow, employeeId: row.employeeId, code: row.code })),
-  );
-  const latest = loadGooglePayrollRun(periodKey) || run;
-  if (result.ok) {
-    const done = new Set(result.deleted);
-    saveGooglePayrollRun({ ...latest, redRows: (latest.redRows || []).filter((row) => !done.has(row.employeeId || row.code)) });
-  }
-  try {
-    await flushCloudSyncNow();
-  } catch {
-    /* الرفع للسحابة هيتعاد تلقائي */
-  }
-  await triggerGooglePayrollSync(periodKey, "hr-purge");
-  if (!result.ok) throw new Error(`اتحذف الموظفين من السيستم، بس تعذر مسح الصفوف من الشيت: ${googleApiError(result)}`);
-  return { purged, deleted: result.deleted, skipped: result.skipped };
 }

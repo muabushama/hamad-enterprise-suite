@@ -11,8 +11,15 @@ import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
-import { loadLeaves, saveLeaves, type LeaveRecord } from "@/lib/leavesStorage";
-import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, employeeLeaveTypeNames, isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
+import { loadLeaves, persistLeaves, newLeaveId, leaveIdEq, hoursBetweenTimes, type LeaveRecord } from "@/lib/leavesStorage";
+import {
+  loadLeaveTypes,
+  DEFAULT_LEAVE_TYPES,
+  employeeLeaveTypeNames,
+  isBreakLeaveName,
+  isPermissionLeaveName,
+  isTimeOffLeaveName,
+} from "@/lib/leaveTypesStorage";
 import { BreakTimerPicker } from "@/components/hr/BreakTimerPicker";
 
 type LeaveForm = {
@@ -59,6 +66,8 @@ export default function LeaveFormPage() {
   const [daysValue, setDaysValue] = useState("");
   const [openTimer, setOpenTimer] = useState(false);
   const [timerMinutes, setTimerMinutes] = useState(30);
+  const [fromTime, setFromTime] = useState("");
+  const [toTime, setToTime] = useState("");
 
   useEffect(() => {
     if (isNew) {
@@ -69,8 +78,7 @@ export default function LeaveFormPage() {
       setReady(true);
       return;
     }
-    const id = Number(leaveId);
-    const row = loadLeaves().find((x) => x.id === id);
+    const row = loadLeaves().find((x) => leaveIdEq(x.id, leaveId));
     if (!row) {
       toast.error("طلب الإجازة غير موجود");
       navigate("/hr/leaves", { replace: true });
@@ -89,6 +97,8 @@ export default function LeaveFormPage() {
     setDaysValue(String(row.days || ""));
     setOpenTimer(Boolean(row.openTimer));
     setTimerMinutes(row.timerMinutes || (row.hours ? Math.round(row.hours * 60) : 30));
+    setFromTime(row.fromTime || "");
+    setToTime(row.toTime || "");
     setReady(true);
   }, [isNew, leaveId, navigate, isEmployeePortal, employeeId, employees]);
 
@@ -114,19 +124,35 @@ export default function LeaveFormPage() {
       toast.error("اختر موظفاً صحيحاً");
       return;
     }
-    const timeOff = isTimeOffLeaveName(form.type);
+    const permission = isPermissionLeaveName(form.type);
+    const breakOff = isBreakLeaveName(form.type);
+    const timeOff = permission || breakOff || isTimeOffLeaveName(form.type);
     const today = new Date().toISOString().slice(0, 10);
-    const from = timeOff && isEmployeePortal ? today : form.from;
-    const to = timeOff && isEmployeePortal ? today : form.to;
+    const from = permission ? form.from || today : timeOff && isEmployeePortal ? today : form.from;
+    const to = permission ? form.from || today : timeOff && isEmployeePortal ? today : form.to;
     if (!from || !to) {
-      toast.error(timeOff ? "اختَر مدة التايمر" : "حدد تاريخ البداية والنهاية");
+      toast.error(permission ? "حدد يوم الإذن" : timeOff ? "اختَر مدة التايمر" : "حدد تاريخ البداية والنهاية");
       return;
+    }
+    if (permission) {
+      if (!fromTime || !toTime) {
+        toast.error("اختَر من الساعة إلى الساعة");
+        return;
+      }
+      if (hoursBetweenTimes(fromTime, toTime) <= 0) {
+        toast.error("ساعة النهاية لازم تكون بعد ساعة البداية");
+        return;
+      }
+      if (!form.reason.trim()) {
+        toast.error("سبب الإذن مطلوب");
+        return;
+      }
     }
     if (!timeOff && !form.reason.trim()) {
       toast.error("سبب الإجازة مطلوب");
       return;
     }
-    if (timeOff && isEmployeePortal && !openTimer && timerMinutes <= 0) {
+    if (breakOff && isEmployeePortal && !openTimer && timerMinutes <= 0) {
       toast.error("اختَر مدة التايمر أو تايمر مفتوح");
       return;
     }
@@ -139,26 +165,36 @@ export default function LeaveFormPage() {
       return;
     }
 
-    const hoursNum = timeOff && isEmployeePortal
-      ? openTimer ? 0 : timerMinutes / 60
-      : Number(form.hours) || 0;
+    const hoursNum = permission
+      ? hoursBetweenTimes(fromTime, toTime)
+      : breakOff && isEmployeePortal
+        ? openTimer ? 0 : timerMinutes / 60
+        : Number(form.hours) || 0;
     const category: LeaveRecord["category"] = timeOff ? "time_off" : "leave";
-    const reason = form.reason.trim() || (timeOff ? (openTimer ? "راحة — تايمر مفتوح" : `راحة — ${timerMinutes} دقيقة`) : "");
-    const timerFields = timeOff
+    const reason = form.reason.trim() || (breakOff ? (openTimer ? "راحة — تايمر مفتوح" : `راحة — ${timerMinutes} دقيقة`) : "");
+    const timerFields = breakOff
       ? {
           openTimer: isEmployeePortal ? openTimer : Boolean(openTimer && !hoursNum),
           timerMinutes: isEmployeePortal && !openTimer ? timerMinutes : undefined,
+          fromTime: undefined,
+          toTime: undefined,
         }
-      : { openTimer: false, timerMinutes: undefined };
+      : permission
+        ? {
+            openTimer: false,
+            timerMinutes: undefined,
+            fromTime,
+            toTime,
+          }
+        : { openTimer: false, timerMinutes: undefined, fromTime: undefined, toTime: undefined };
 
     const rows = loadLeaves();
     if (isNew) {
-      const nextId = rows.length ? Math.max(...rows.map((r) => r.id)) + 1 : 1;
       const next: LeaveRecord = {
-        id: nextId,
+        id: newLeaveId(),
         employeeId: targetEmployeeId,
         employeeName: targetEmployeeName,
-        type: isEmployeePortal && !timeOff ? "إجازة" : form.type,
+        type: isEmployeePortal && !timeOff ? "إجازة" : permission ? "إذن" : form.type,
         from,
         to,
         days: timeOff ? 0 : finalDays,
@@ -170,18 +206,17 @@ export default function LeaveFormPage() {
         category,
         ...timerFields,
       };
-      saveLeaves([next, ...rows]);
-      toast.success("تم حفظ طلب الإجازة");
+      persistLeaves([next, ...rows]);
+      toast.success(permission ? "تم حفظ طلب الإذن" : breakOff ? "تم حفظ طلب الراحة" : "تم حفظ طلب الإجازة");
     } else {
-      const idNum = Number(leaveId);
-      saveLeaves(
+      persistLeaves(
         rows.map((r) =>
-          r.id === idNum
+          leaveIdEq(r.id, leaveId)
             ? {
                 ...r,
                 employeeId: targetEmployeeId,
                 employeeName: targetEmployeeName,
-                type: form.type,
+                type: permission ? "إذن" : form.type,
                 from,
                 to,
                 days: timeOff ? 0 : finalDays,
@@ -195,7 +230,7 @@ export default function LeaveFormPage() {
             : r
         )
       );
-      toast.success("تم تعديل طلب الإجازة");
+      toast.success(permission ? "تم تعديل طلب الإذن" : breakOff ? "تم تعديل طلب الراحة" : "تم تعديل طلب الإجازة");
     }
     navigate("/hr/leaves");
   };
@@ -215,12 +250,16 @@ export default function LeaveFormPage() {
 
       <h1 className="text-2xl font-bold">
         {isNew
-          ? isTimeOffLeaveName(form.type)
-            ? "طلب راحة"
-            : "طلب إجازة جديد"
-          : isTimeOffLeaveName(form.type)
-            ? "تعديل طلب الراحة"
-            : "تعديل طلب إجازة"}
+          ? isPermissionLeaveName(form.type)
+            ? "طلب إذن"
+            : isBreakLeaveName(form.type)
+              ? "طلب راحة"
+              : "طلب إجازة جديد"
+          : isPermissionLeaveName(form.type)
+            ? "تعديل طلب إذن"
+            : isBreakLeaveName(form.type)
+              ? "تعديل طلب الراحة"
+              : "تعديل طلب إجازة"}
       </h1>
 
       <FormCard title="البيانات">
@@ -248,13 +287,23 @@ export default function LeaveFormPage() {
           <div>
             <Label>{isEmployeePortal ? "نوع الطلب" : "نوع الإجازة / التصنيف (للإدارة)"}</Label>
             {isEmployeePortal ? (
-              <p className="text-xs font-bold text-zinc-800 mb-1">اختَر «إجازة» بالتقويم، أو «راحة» بتايمر مدة أو تايمر مفتوح.</p>
+              <p className="text-xs font-bold text-zinc-800 mb-1">
+                اختَر «إجازة» بالتقويم، أو «راحة» بتايمر، أو «إذن» من الساعة للساعة مع السبب.
+              </p>
             ) : (
               <p className="text-xs text-muted-foreground mb-1">يمكن تغيير النوع بعد التقديم (مثلاً غير مدفوعة) أو تأجيل الطلب.</p>
             )}
             <Select
               value={form.type}
-              onValueChange={(v) => setForm((f) => ({ ...f, type: v }))}
+              onValueChange={(v) => {
+                const today = new Date().toISOString().slice(0, 10);
+                setForm((f) => ({
+                  ...f,
+                  type: v,
+                  from: isPermissionLeaveName(v) ? f.from || today : f.from,
+                  to: isPermissionLeaveName(v) ? f.to || f.from || today : f.to,
+                }));
+              }}
             >
               <SelectTrigger>
                 <SelectValue />
@@ -297,7 +346,7 @@ export default function LeaveFormPage() {
             </div>
           )}
 
-          {isEmployeePortal && isTimeOffLeaveName(form.type) ? (
+          {isEmployeePortal && isBreakLeaveName(form.type) ? (
             <BreakTimerPicker
               openTimer={openTimer}
               minutes={timerMinutes}
@@ -306,9 +355,31 @@ export default function LeaveFormPage() {
                 setTimerMinutes(next.minutes || 30);
               }}
             />
+          ) : isPermissionLeaveName(form.type) ? (
+            <>
+              <div>
+                <Label>اليوم</Label>
+                <Input
+                  type="date"
+                  value={form.from}
+                  onChange={(e) => setForm((f) => ({ ...f, from: e.target.value, to: e.target.value }))}
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>من الساعة</Label>
+                  <Input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} />
+                </div>
+                <div>
+                  <Label>إلى الساعة</Label>
+                  <Input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} />
+                </div>
+              </div>
+              <p className="text-xs font-bold text-zinc-800">اختَر من الساعة كام للساعة كام، ثم اكتب سبب الإذن تحت.</p>
+            </>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <Label>من (التقويم)</Label>
                   <Input
@@ -331,9 +402,9 @@ export default function LeaveFormPage() {
                   اختر تاريخ الإجازة من التقويم (من / إلى).
                 </p>
               )}
-              {isTimeOffLeaveName(form.type) && (
+              {isTimeOffLeaveName(form.type) && !isPermissionLeaveName(form.type) && (
                 <div>
-                  <Label>عدد الساعات (انصراف مبكر / منتصف اليوم / تأخير)</Label>
+                  <Label>عدد الساعات (انصراف مبكر / منتصف اليوم)</Label>
                   <Input
                     type="number"
                     min={0.25}
@@ -382,12 +453,24 @@ export default function LeaveFormPage() {
           )}
 
           <div>
-            <Label>{isTimeOffLeaveName(form.type) ? "ملاحظة (اختياري)" : "سبب الإجازة"}</Label>
+            <Label>
+              {isPermissionLeaveName(form.type)
+                ? "سبب الإذن"
+                : isBreakLeaveName(form.type)
+                  ? "ملاحظة (اختياري)"
+                  : "سبب الإجازة"}
+            </Label>
             <Textarea
               rows={3}
               value={form.reason}
               onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
-              placeholder={isTimeOffLeaveName(form.type) ? "اختياري — مثلاً سبب الراحة" : "اكتب السبب..."}
+              placeholder={
+                isPermissionLeaveName(form.type)
+                  ? "اكتب سبب الإذن..."
+                  : isBreakLeaveName(form.type)
+                    ? "اختياري — مثلاً سبب الراحة"
+                    : "اكتب السبب..."
+              }
             />
           </div>
       </FormCard>

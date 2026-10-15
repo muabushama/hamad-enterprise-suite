@@ -11,8 +11,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import {
   loadAttendance,
-  saveAttendance,
-  DEFAULT_ATTENDANCE,
+  persistAttendance,
+  newAttendanceId,
+  attendanceIdEq,
   type StoredAttendanceRow,
 } from "@/lib/attendanceStorage";
 import { loadEmployees, DEFAULT_EMPLOYEES, employeeWorkLocationIds } from "@/lib/employeesStorage";
@@ -55,8 +56,8 @@ export default function AttendanceFormPage() {
       return;
     }
     if (!recordId) return;
-    const list = loadAttendance(DEFAULT_ATTENDANCE);
-    const row = list.find((a) => String(a.id) === recordId);
+    const list = loadAttendance();
+    const row = list.find((a) => attendanceIdEq(a.id, recordId));
     if (!row) {
       toast.error("السجل غير موجود");
       navigate("/hr/attendance", { replace: true });
@@ -78,7 +79,7 @@ export default function AttendanceFormPage() {
       toast.error("حدد الموظف والتاريخ");
       return;
     }
-    const list = loadAttendance(DEFAULT_ATTENDANCE);
+    const list = loadAttendance();
     const emp = employees.find((e) => e.id === employeeId);
     const name = emp?.name ?? employeeId;
     const department = emp?.department ?? "";
@@ -88,9 +89,8 @@ export default function AttendanceFormPage() {
     const sh = shifts.find((s) => s.id === shiftId);
 
     if (isNew) {
-      const nextId = list.length ? Math.max(...list.map((a) => a.id)) + 1 : 1;
       const row: StoredAttendanceRow = {
-        id: nextId,
+        id: newAttendanceId(),
         employeeId,
         name,
         department,
@@ -105,13 +105,12 @@ export default function AttendanceFormPage() {
         holidayDouble: holidayDouble || undefined,
         notes: notes.trim() || undefined,
       };
-      saveAttendance([row, ...list]);
+      persistAttendance([row, ...list]);
       toast.success("تم تسجيل الحضور");
     } else {
-      const idNum = Number(recordId);
-      saveAttendance(
+      persistAttendance(
         list.map((a) =>
-          a.id === idNum
+          attendanceIdEq(a.id, recordId)
             ? {
                 ...a,
                 employeeId,

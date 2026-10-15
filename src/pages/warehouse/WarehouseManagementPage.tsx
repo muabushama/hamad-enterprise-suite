@@ -226,7 +226,7 @@ export default function WarehouseManagementPage() {
       const synced = assignWarehouseBranch(editWh.id, branchId, activityBranches, next);
       setWarehouses(synced.warehouses);
       setActivityBranches(synced.branches);
-      toast.success("تم تعديل المخزن ومزامنة فرع المخزن");
+      toast.success("تم تعديل المخزن ومزامنة فرع النشاط");
     } else {
       const id = genId("WH");
       const created: Warehouse = {
@@ -248,7 +248,7 @@ export default function WarehouseManagementPage() {
       const synced = assignWarehouseBranch(id, branchId, activityBranches, next);
       setWarehouses(synced.warehouses);
       setActivityBranches(synced.branches);
-      toast.success("تم إضافة المخزن وربطه بفرع المخزن");
+      toast.success("تم إضافة المخزن وربطه بفرع النشاط");
     }
     setWhDialog(false);
   };
@@ -904,7 +904,7 @@ export default function WarehouseManagementPage() {
                 />
               </div>
               <div>
-                <Label>تابع لفرع المخزن</Label>
+                <Label>تابع لفرع النشاط</Label>
                 <Select
                   value={whForm.branchId || "none"}
                   onValueChange={(v) => setWhForm({ ...whForm, branchId: v === "none" ? "" : v })}
@@ -1145,7 +1145,7 @@ export default function WarehouseManagementPage() {
               {[
                 { label: "معرّف المخزن", value: viewWh.id },
                 { label: "كود المخزن", value: viewWh.code },
-                { label: "فرع المخزن", value: branchLabel(viewWh.branchId) },
+                { label: "فرع النشاط", value: branchLabel(viewWh.branchId) },
                 { label: "سنة الكود", value: String(viewWh.year) },
                 { label: "الاسم", value: viewWh.name },
                 { label: "الموقع", value: viewWh.location },

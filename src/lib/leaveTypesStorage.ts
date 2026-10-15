@@ -28,19 +28,42 @@ export const DEFAULT_LEAVE_TYPES: LeaveTypeDef[] = [
   { id: "LT-temp", name: "مغادرة مؤقتة", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: true },
   { id: "LT-early", name: "انصراف مبكر", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
   { id: "LT-mid", name: "انصراف منتصف اليوم", kind: "early_leave", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
-  { id: "LT-late", name: "تأخير", kind: "lateness", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: false },
+  { id: "LT-late", name: "إذن", kind: "lateness", deductsPay: false, defaultUnits: 1, active: true, employeeVisible: true },
 ];
 
-const TIME_OFF_NAMES = new Set([
+const BREAK_LEAVE_NAMES = new Set([
   "راحة",
   "مغادرة مؤقتة",
   "انصراف مبكر",
   "انصراف منتصف اليوم",
-  "تأخير",
 ]);
 
+const PERMISSION_LEAVE_NAMES = new Set(["إذن", "اذن", "تأخير"]);
+
+/** أنواع للإدارة فقط — لا تظهر في طلب الموظف حتى لو كانت معلّمة ظاهرة */
+const EMPLOYEE_HIDDEN_LEAVE_NAMES = new Set([
+  "يخصم من الراتب",
+  "بدون راتب",
+  "ادارة العمل",
+  "اداره العمل",
+  "إدارة العمل",
+  "عمل",
+]);
+
+export function isEmployeeHiddenLeaveName(name?: string): boolean {
+  return EMPLOYEE_HIDDEN_LEAVE_NAMES.has((name || "").trim());
+}
+
+export function isPermissionLeaveName(name?: string): boolean {
+  return PERMISSION_LEAVE_NAMES.has((name || "").trim());
+}
+
+export function isBreakLeaveName(name?: string): boolean {
+  return BREAK_LEAVE_NAMES.has((name || "").trim());
+}
+
 export function isTimeOffLeaveName(name?: string): boolean {
-  return TIME_OFF_NAMES.has((name || "").trim());
+  return isBreakLeaveName(name) || isPermissionLeaveName(name);
 }
 
 export function isTimeOffLeaveType(t: LeaveTypeDef): boolean {
@@ -48,15 +71,28 @@ export function isTimeOffLeaveType(t: LeaveTypeDef): boolean {
 }
 
 function withEmployeeVisible(t: LeaveTypeDef): LeaveTypeDef {
+  if (isEmployeeHiddenLeaveName(t.name)) return { ...t, employeeVisible: false };
+  if (isPermissionLeaveName(t.name)) return { ...t, employeeVisible: true };
   if (typeof t.employeeVisible === "boolean") return t;
   return { ...t, employeeVisible: t.name === "إجازة" || t.name === "راحة" || t.name === "مغادرة مؤقتة" };
 }
 
+function normalizeStoredType(t: LeaveTypeDef): LeaveTypeDef {
+  if (t.id === "LT-late" || t.name.trim() === "تأخير") {
+    return { ...t, id: t.id || "LT-late", name: "إذن", kind: "lateness", employeeVisible: true };
+  }
+  if (t.name.trim() === "إذن" || t.name.trim() === "اذن") {
+    return { ...t, name: "إذن", kind: t.kind || "lateness", employeeVisible: true };
+  }
+  return t;
+}
+
 function mergeCoreTypes(rows: LeaveTypeDef[]): LeaveTypeDef[] {
-  const byId = new Set(rows.map((r) => r.id));
-  const byName = new Set(rows.map((r) => r.name));
+  const normalized = rows.map(normalizeStoredType);
+  const byId = new Set(normalized.map((r) => r.id));
+  const byName = new Set(normalized.map((r) => r.name));
   const extra = DEFAULT_LEAVE_TYPES.filter((d) => !byId.has(d.id) && !byName.has(d.name));
-  return [...rows, ...extra].map(withEmployeeVisible);
+  return [...normalized, ...extra].map(withEmployeeVisible);
 }
 
 export function loadLeaveTypes(fallback: LeaveTypeDef[] = DEFAULT_LEAVE_TYPES): LeaveTypeDef[] {
@@ -94,7 +130,8 @@ export function leaveTypeNames(kind?: LeaveTypeKind): string[] {
 }
 
 export function employeeLeaveTypeNames(): string[] {
-  return loadLeaveTypes()
-    .filter((t) => t.active && t.employeeVisible)
-    .map((t) => t.name);
+  const names = loadLeaveTypes()
+    .filter((t) => t.active && t.employeeVisible && !isEmployeeHiddenLeaveName(t.name))
+    .map((t) => (isPermissionLeaveName(t.name) ? "إذن" : t.name));
+  return [...new Set(names)];
 }

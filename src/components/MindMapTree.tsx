@@ -19,7 +19,9 @@ export type MindMapTone =
   | "column"
   | "slot"
   | "category"
-  | "subcategory";
+  | "subcategory"
+  | "department"
+  | "subdepartment";
 
 export type MindMapNodeData = {
   id: string;
@@ -63,7 +65,7 @@ const TONE_STYLES: Record<
     title: "text-cyan-950 dark:text-cyan-50 text-base",
     line: "#0891b2",
     dot: "bg-cyan-600",
-    label: "فرع",
+    label: "فرع نشاط",
   },
   type: {
     box: "bg-teal-100 border-teal-500 dark:bg-teal-950/50 dark:border-teal-400",
@@ -141,6 +143,20 @@ const TONE_STYLES: Record<
     line: "#c026d3",
     dot: "bg-fuchsia-600",
     label: "رف",
+  },
+  department: {
+    box: "bg-blue-100 border-blue-600 dark:bg-blue-950/60 dark:border-blue-400 shadow-md",
+    title: "text-blue-950 dark:text-blue-50 text-lg",
+    line: "#2563eb",
+    dot: "bg-blue-600",
+    label: "قسم أساسي",
+  },
+  subdepartment: {
+    box: "bg-teal-100 border-teal-500 dark:bg-teal-950/50 dark:border-teal-400",
+    title: "text-teal-950 dark:text-teal-50 text-base",
+    line: "#0f766e",
+    dot: "bg-teal-700",
+    label: "قسم فرعي",
   },
 };
 

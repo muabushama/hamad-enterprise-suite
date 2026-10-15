@@ -5,8 +5,6 @@ export const BREAK_TIMER_PRESETS = [
   { label: "30 دقيقة", minutes: 30 },
   { label: "45 دقيقة", minutes: 45 },
   { label: "ساعة", minutes: 60 },
-  { label: "ساعة ونص", minutes: 90 },
-  { label: "ساعتين", minutes: 120 },
 ];
 
 export function BreakTimerPicker({

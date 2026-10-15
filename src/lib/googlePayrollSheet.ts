@@ -103,8 +103,24 @@ export const GOOGLE_SHEET_TEXT_KEYS = new Set(["code", "name", "jobTitle", "paym
 export function sheetCellValue(row: GooglePayrollRow, key: string): string {
   const computed = row.computed?.[key];
   if (computed != null && String(computed).trim() !== "") return String(computed);
+  const extra = row.extra?.[key];
+  if (extra != null && String(extra).trim() !== "") return String(extra);
   const value = (row as Record<string, unknown>)[key];
   return value == null ? "" : String(value);
+}
+
+/** صف البون من الشيت: القيم المحسوبة في Google تغلب كشف المرتبات المحلي */
+export function hydratePayrollRowFromGoogle(row: GooglePayrollRow): GooglePayrollRow {
+  const computed = row.computed || {};
+  const next: Record<string, unknown> = { ...row, extra: { ...(row.extra || {}) } };
+  for (const [key, raw] of Object.entries(computed)) {
+    if (isGoogleIdentityKey(key)) continue;
+    const value = String(raw ?? "").trim();
+    if (!value || isFormulaError(value)) continue;
+    next[key] = value;
+    (next.extra as Record<string, string>)[key] = value;
+  }
+  return next as GooglePayrollRow;
 }
 
 export function displaySheetCell(value: string, key: string) {

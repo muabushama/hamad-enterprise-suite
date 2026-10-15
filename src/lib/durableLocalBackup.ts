@@ -1,4 +1,4 @@
-import { isGooglePayrollCleared, isHrOperationalKey, isHrResetDone } from "@/lib/systemDataBackup";
+import { isGooglePayrollCleared, isHrOperationalKey, isHrResetDone, isProductWipeKey, isProductsResetDone } from "@/lib/systemDataBackup";
 import { HR_DIRECT_FLAG_KEY, isHrDirectReadKey } from "@/lib/hrDirectKeys";
 
 const DB_NAME = "erp-durable-backup-v1";
@@ -68,6 +68,7 @@ export async function restoreDurableBackup(): Promise<number> {
       continue;
     }
     if (hrReset && isHrOperationalKey(key)) continue;
+    if (isProductsResetDone() && isProductWipeKey(key)) continue;
     if (localStorage.getItem(HR_DIRECT_FLAG_KEY) === "done" && isHrDirectReadKey(key)) continue;
     if (isGooglePayrollCleared() && key.startsWith("erp_google_payroll") && key !== "erp_google_payroll_settings_v1") continue;
     const current = localStorage.getItem(key);

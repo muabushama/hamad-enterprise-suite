@@ -46,7 +46,7 @@ interface StatusBadgeProps {
 export function StatusBadge({ status }: StatusBadgeProps) {
   const config = statusMap[status] || { label: status, className: "bg-muted text-muted-foreground" };
   return (
-    <Badge variant="outline" className={cn("font-semibold", config.className)}>
+    <Badge variant="outline" className={cn("whitespace-nowrap font-semibold", config.className)}>
       {config.label}
     </Badge>
   );

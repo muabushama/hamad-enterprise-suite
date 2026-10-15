@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { parseISO } from "date-fns";
 import { ArrowRight } from "lucide-react";
@@ -6,7 +6,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/useAuth";
-import { DEFAULT_ATTENDANCE, loadAttendance } from "@/lib/attendanceStorage";
+import { ERP_ATTENDANCE_CHANGED_EVENT, loadAttendance } from "@/lib/attendanceStorage";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { ERP_ATTENDANCE_PRESENCE_EVENT, loadPresence, offlineWarningFor } from "@/lib/attendancePresence";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
 import { DEFAULT_SHIFTS, loadShifts } from "@/lib/shiftsStorage";
 import { buildAttendanceSummaries, todayAttendanceCounts, type TodayAttendanceStatus } from "@/lib/attendanceBoard";
@@ -26,6 +28,9 @@ export default function AttendanceTodayPage() {
   const status = (params.get("status") as TodayAttendanceStatus) || "present";
   const { isEmployeePortal, employeeId } = useAuth();
   const [search, setSearch] = useState("");
+  const [attendanceTick, setAttendanceTick] = useState(0);
+  const [presenceNow, setPresenceNow] = useState(() => Date.now());
+  const presence = useMemo(() => loadPresence(), [attendanceTick, presenceNow]);
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const monthRef = todayIso.slice(0, 7);
@@ -33,9 +38,27 @@ export default function AttendanceTodayPage() {
   const [y, m] = monthRef.split("-").map(Number);
   const monthDate = new Date(y, m - 1, 15);
 
+  useEffect(() => {
+    const refresh = () => setAttendanceTick((n) => n + 1);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_ATTENDANCE_CHANGED_EVENT, refresh);
+    window.addEventListener(ERP_ATTENDANCE_PRESENCE_EVENT, refresh);
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", refresh);
+    const tick = window.setInterval(() => setPresenceNow(Date.now()), 1000);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_ATTENDANCE_CHANGED_EVENT, refresh);
+      window.removeEventListener(ERP_ATTENDANCE_PRESENCE_EVENT, refresh);
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(tick);
+    };
+  }, []);
+
   const rows = useMemo(() => {
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
-    const attendance = loadAttendance(DEFAULT_ATTENDANCE);
+    const attendance = loadAttendance();
     const shifts = loadShifts(DEFAULT_SHIFTS);
     const visible = isEmployeePortal && employeeId ? attendance.filter((a) => a.employeeId === employeeId) : attendance;
     const ids = isEmployeePortal && employeeId ? [employeeId] : undefined;
@@ -49,7 +72,7 @@ export default function AttendanceTodayPage() {
       todayIso,
       employeeIds: ids,
     });
-  }, [employeeId, isEmployeePortal, monthDate, monthRef, todayIso, weekDate]);
+  }, [attendanceTick, employeeId, isEmployeePortal, monthDate, monthRef, todayIso, weekDate]);
 
   const counts = todayAttendanceCounts(rows);
   const filtered = (
@@ -116,7 +139,12 @@ export default function AttendanceTodayPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {filtered.map((row) => (
-            <EmployeeAttendanceCard key={row.employeeId} row={row} monthRef={monthRef} />
+            <EmployeeAttendanceCard
+              key={row.employeeId}
+              row={row}
+              monthRef={monthRef}
+              offlineCheckout={offlineWarningFor(row.employeeId, presence, presenceNow)}
+            />
           ))}
         </div>
       )}

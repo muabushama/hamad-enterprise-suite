@@ -62,7 +62,7 @@ export function applyProductBranchStocks(
     if (!delta) return;
     const loc = defaultLocationForBranch(branchId, warehouseId);
     if (!loc) {
-      throw new Error(`الفرع ${branchId} ليس له مخازن مربوطة — اربط مخزناً من فروع المخزن أولاً`);
+      throw new Error(`الفرع ${branchId} ليس له مخازن مربوطة — اربط مخزناً من فروع النشاط أولاً`);
     }
     const refId = `BRSTOCK-${product.id}-${branchId}-${Date.now().toString(36)}`;
     if (delta > 0) {
@@ -82,7 +82,7 @@ export function applyProductBranchStocks(
         salePrice,
         category,
         unit,
-        note: `توزيع على فرع المخزن من بطاقة المنتج — بانتظار التسكين`,
+        note: `توزيع على فرع النشاط من بطاقة المنتج — بانتظار التسكين`,
       });
     } else {
       dispenseStock({

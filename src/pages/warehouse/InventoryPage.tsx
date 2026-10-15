@@ -199,7 +199,7 @@ export default function InventoryPage() {
       return {
         id: b.id,
         title: b.name,
-        subtitle: `فرع مخزن · ${b.code}`,
+        subtitle: `فرع نشاط · ${b.code}`,
         tone: "root" as const,
         badge: whs.length,
         defaultExpanded: true,
@@ -261,7 +261,7 @@ export default function InventoryPage() {
     { key: "origin", label: "بلد المنشأ" },
     {
       key: "branch",
-      label: "فرع المخزن",
+      label: "فرع النشاط",
       render: (_: unknown, row: InventoryItem) => {
         const id = warehouseBranchId(row.warehouseName);
         return id ? branchLabel(id) : "—";
@@ -401,7 +401,7 @@ export default function InventoryPage() {
       </Card>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-full max-w-xs">
-          <Label>تصفية بفرع المخزن</Label>
+          <Label>تصفية بفرع النشاط</Label>
           <Select value={branchFilter} onValueChange={setBranchFilter}>
             <SelectTrigger>
               <SelectValue />
@@ -454,10 +454,10 @@ export default function InventoryPage() {
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-base">
-            شجرة المواقع — فرع مخزن ← مخازن متعددة ← غرفة ← باكية ← عمود ← رف
+            شجرة المواقع — فرع نشاط ← مخازن متعددة ← غرفة ← باكية ← عمود ← رف
           </CardTitle>
           <p className="text-xs text-muted-foreground">
-            كل فرع يضم أكثر من مخزن؛ الربط يتزامن مع فروع المخزن وإدارة المخازن.
+            كل فرع يضم أكثر من مخزن؛ الربط يتزامن مع فروع النشاط وإدارة المخازن.
           </p>
         </CardHeader>
         <CardContent>

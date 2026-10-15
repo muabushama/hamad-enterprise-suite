@@ -248,7 +248,7 @@ export default function EmployeesPage() {
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="حذف الموظف"
-        description="هيتم حذف الموظف من القائمة ومن كشف المرتبات في السيستم. لو صفّه لسه في شيت جوجل، لوّن الصف بالأحمر في الشيت واضغط «حذف نهائي» في رفع شيت المرتبات عشان يتمسح من الشيت كمان."
+        description="هيتم حذف الموظف من القائمة ومن كشف المرتبات في السيستم. لو صفّه لسه في شيت جوجل، امسح الصف من الشيت كمان."
         onConfirm={() => {
           if (!deleteItem) return;
           removeEmployeePayrollRow(deleteItem);

@@ -11,9 +11,10 @@ import { buildSalaryLedger, dailySalaryOf, systemColumnValues } from "@/lib/empl
 import { loadAdvanceRequests, saveAdvanceRequests, type AdvanceRequest } from "@/lib/payrollAdvances";
 import { loadEmployeeDebts, saveEmployeeDebts, type EmployeeDebt } from "@/lib/payrollIslamStorage";
 import { upsertKpiReview } from "@/lib/hrKpiStorage";
-import { pendingSystemCells, writeSystemColumns } from "@/lib/googlePayrollSync";
-import { writeGoogleSheetCells } from "@/lib/googlePayrollApi";
+import { pendingSystemCells, pullGooglePayroll, redRowsDeletedFromSheet, writeSystemColumns } from "@/lib/googlePayrollSync";
+import { readGooglePayrollSpreadsheet, writeGoogleSheetCells } from "@/lib/googlePayrollApi";
 import {
+  loadGooglePayrollRun,
   saveGooglePayrollRun,
   type GooglePayrollRow,
   type GooglePayrollRun,
@@ -26,6 +27,7 @@ vi.mock("@/lib/googlePayrollApi", async (importOriginal) => {
   return {
     ...actual,
     writeGoogleSheetCells: vi.fn(async () => ({ ok: true, written: 2, rejected: [], missing: [], columns: [] })),
+    readGooglePayrollSpreadsheet: vi.fn(),
   };
 });
 
@@ -202,6 +204,80 @@ describe("permanent purge of red-row employees", () => {
     expect(Object.keys(merged.ids).sort()).toEqual(["EMP-091", "EMP-500"]);
     localStorage.setItem(HR_PURGED_EMPLOYEES_KEY, JSON.stringify(merged));
     expect(isEmployeePurged("EMP-500")).toBe(true);
+  });
+});
+
+describe("red rows are ignored until deleted from the sheet", () => {
+  const line090 = sheetLine({ 0: "EMP-090", 1: "grow_a", 2: "EMP-090", 3: "موظف EMP-090", 4: "محاسب", 8: "3000", 30: "10000" });
+  const line091 = sheetLine({ 0: "EMP-091", 1: "grow_b", 2: "EMP-091", 3: "موظف EMP-091", 4: "عامل", 8: "2000", 30: "5500" });
+
+  function remote(rows: GoogleCell[][], rowBg: string[], modifiedTime: string) {
+    return {
+      ok: true as const,
+      spreadsheetId: "sheet_test",
+      spreadsheetUrl: "https://docs.google.com/spreadsheets/d/sheet_test/edit",
+      title: "مرتبات - أكتوبر 2026",
+      modifiedTime,
+      sheets: [{ ...TEMNA_SHEET_HEADER, rowBg, rows }],
+    };
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    saveEmployees([employee("EMP-090", "3000"), employee("EMP-091", "2000")]);
+    const rows = [
+      sheetRow({}),
+      sheetRow({ id: "EMP-091", employeeId: "EMP-091", payrollRowId: "grow_b", code: "EMP-091", name: "موظف EMP-091", sheetRow: 4 }),
+    ];
+    saveGooglePayrollRun({
+      periodKey: PERIOD,
+      status: "review",
+      spreadsheetId: "sheet_test",
+      sheetId: TEMNA_SHEET_HEADER.sheetId,
+      sheetTab: TEMNA_SHEET_HEADER.title,
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows,
+      lastSyncedRows: rows,
+    });
+  });
+
+  it("matches gone red rows by employee id or code only", () => {
+    const kept = [sheetRow({})];
+    const red = [
+      { employeeId: "EMP-090", code: "EMP-090", name: "", sheetRow: 3 },
+      { employeeId: "", code: "EMP-091", name: "", sheetRow: 4 },
+      { employeeId: "", code: "", name: "بدون كود", sheetRow: 5 },
+    ];
+    expect(redRowsDeletedFromSheet(red, kept).map((row) => row.code)).toEqual(["EMP-091"]);
+  });
+
+  it("a red row only drops out of payroll; deleting it from the sheet purges the employee", async () => {
+    vi.mocked(readGooglePayrollSpreadsheet).mockResolvedValueOnce(remote([line090, line091], ["", "#ff0000"], "2026-10-07T10:00:00.000Z"));
+    await pullGooglePayroll(PERIOD, "test", { apply: true });
+    let run = loadGooglePayrollRun(PERIOD)!;
+    expect(run.rows.map((row) => row.employeeId)).toEqual(["EMP-090"]);
+    expect(run.redRows?.map((row) => row.employeeId)).toEqual(["EMP-091"]);
+    expect(loadEmployees([]).map((emp) => emp.id).sort()).toEqual(["EMP-090", "EMP-091"]);
+    expect(isEmployeePurged("EMP-091")).toBe(false);
+
+    vi.mocked(readGooglePayrollSpreadsheet).mockResolvedValueOnce(remote([line090], [""], "2026-10-07T10:05:00.000Z"));
+    await pullGooglePayroll(PERIOD, "test", { apply: true });
+    run = loadGooglePayrollRun(PERIOD)!;
+    expect(isEmployeePurged("EMP-091")).toBe(true);
+    expect(loadEmployees([]).map((emp) => emp.id)).toEqual(["EMP-090"]);
+    expect(run.redRows).toEqual([]);
+    expect(run.rows.map((row) => row.employeeId)).toEqual(["EMP-090"]);
+  });
+
+  it("removing the red color brings the row back", async () => {
+    vi.mocked(readGooglePayrollSpreadsheet).mockResolvedValueOnce(remote([line090, line091], ["", "#ff0000"], "2026-10-07T10:00:00.000Z"));
+    await pullGooglePayroll(PERIOD, "test", { apply: true });
+    vi.mocked(readGooglePayrollSpreadsheet).mockResolvedValueOnce(remote([line090, line091], ["", ""], "2026-10-07T10:05:00.000Z"));
+    await pullGooglePayroll(PERIOD, "test", { apply: true });
+    const run = loadGooglePayrollRun(PERIOD)!;
+    expect(run.rows.map((row) => row.employeeId).sort()).toEqual(["EMP-090", "EMP-091"]);
+    expect(isEmployeePurged("EMP-091")).toBe(false);
   });
 });
 

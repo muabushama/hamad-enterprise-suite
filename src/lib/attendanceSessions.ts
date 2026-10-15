@@ -1,4 +1,4 @@
-import type { StoredAttendanceRow } from "@/lib/attendanceStorage";
+import { newAttendanceId, type StoredAttendanceRow } from "@/lib/attendanceStorage";
 import {
   applyDailyLunchBreak,
   DEFAULT_OT_AFTER_HOUR,
@@ -22,8 +22,8 @@ export function hasCheckOut(row?: StoredAttendanceRow | null): boolean {
   return Boolean(row?.checkOut && row.checkOut !== "-");
 }
 
-export function nextAttendanceId(rows: StoredAttendanceRow[]): number {
-  return rows.length ? Math.max(...rows.map((a) => a.id)) + 1 : 1;
+export function nextAttendanceId(_rows?: StoredAttendanceRow[]): string {
+  return newAttendanceId();
 }
 
 export function sortSessions(rows: StoredAttendanceRow[]): StoredAttendanceRow[] {
@@ -31,7 +31,7 @@ export function sortSessions(rows: StoredAttendanceRow[]): StoredAttendanceRow[]
     const ta = parseTimeToMinutes(a.checkIn) ?? 0;
     const tb = parseTimeToMinutes(b.checkIn) ?? 0;
     if (ta !== tb) return ta - tb;
-    return a.id - b.id;
+    return String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
   });
 }
 
@@ -98,7 +98,7 @@ export function aggregateDayMetrics(
 }
 
 export type PunchSessionView = {
-  id: number;
+  id: string | number;
   checkIn: string;
   checkOut: string;
   location: string;

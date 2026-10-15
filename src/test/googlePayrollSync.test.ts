@@ -12,7 +12,7 @@ import { detectGoogleConflicts, previewGoogleSync, rowContentHash, runRowsHash, 
 import { applyGoogleRowsToMainPayroll, assertCanForcePull, canMutateGooglePayroll, confirmedGoogleDeletes, importGooglePayrollXlsx } from "@/lib/googlePayrollSync";
 import { googleSheetsOpenUrl, parseGoogleSpreadsheetId } from "@/lib/googlePayrollApi";
 import { buildGoogleDataRows, parseGoogleGrid, parseGooglePayrollXlsx, stripLegacyGoogleFormulas } from "@/lib/googlePayrollSheet";
-import { alignGooglePayrollCodesFromEmployees, seedGooglePayrollRows, buildGoogleRowsFromEmployees, ensureGooglePayrollRun, isWipedGoogleSpreadsheet, loadGooglePayrollRun, saveGooglePayrollRun, wipeGooglePayrollSection, type GooglePayrollRow } from "@/lib/googlePayrollStorage";
+import { alignGooglePayrollCodesFromEmployees, seedGooglePayrollRows, buildGoogleRowsFromEmployees, ensureGooglePayrollRun, isWipedGoogleSpreadsheet, loadGooglePayrollRun, publishGooglePayrollLive, saveGooglePayrollRun, wipeGooglePayrollSection, type GooglePayrollRow } from "@/lib/googlePayrollStorage";
 import { loadPayrollRun, savePayrollRun } from "@/lib/payrollIslamStorage";
 import { parsePayrollJsonNumber } from "@/lib/islamPayrollEngine";
 import { statutoryFormulaFor } from "@/lib/payrollSheetLayout";
@@ -459,6 +459,38 @@ describe("google payroll mapping and sync", () => {
     expect(stored?.totalDeductedPlusExtra).toBe("2900");
     expect(stored?.martyrsWage).toBe("0");
     expect(payslipRowForEmployee("EMP-001")?.net).toBe("14900");
+  });
+
+  it("reads the employee payslip from the google live sheet row", () => {
+    const periodKey = currentPeriodKey();
+    const sheet = row({
+      employeeId: "EMP-037",
+      id: "EMP-037",
+      payrollRowId: "grow_37",
+      code: "EMP-037",
+      name: "محمد مصطفى النجدي",
+      baseSalary: "10000",
+      net: "12187.48",
+      computed: { baseSalary: "10000.52", net: "12187.48", name: "محمد مصطفى النجدي", jobTitle: "عامل" },
+    });
+    saveGooglePayrollRun({
+      periodKey,
+      status: "review",
+      spreadsheetId: "sheet_test",
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [sheet],
+      sheetColumns: [
+        { index: 3, letter: "D", key: "name", header: "الاسم", isYellow: false, system: false, identity: false },
+        { index: 8, letter: "I", key: "baseSalary", header: "الراتب الأساسي للعامل (صافي)", isYellow: false, system: false, identity: false },
+        { index: 30, letter: "AE", key: "net", header: "معامل حساب الاضافى", isYellow: false, system: false, identity: false },
+      ],
+    });
+    publishGooglePayrollLive([sheet], periodKey);
+    const slip = payslipRowForEmployee("EMP-037", periodKey);
+    expect(slip?.baseSalary).toBe("10000.52");
+    expect(slip?.net).toBe("12187.48");
+    expect(slip?.jobTitle).toBe("عامل");
   });
 
   it("does not turn employee codes into negative numbers", () => {

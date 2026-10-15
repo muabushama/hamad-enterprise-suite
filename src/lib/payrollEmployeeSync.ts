@@ -18,9 +18,11 @@ import { isPayrollLocked, loadPayrollRun, transitionPayrollRun } from "@/lib/pay
 import {
   alignGooglePayrollCodesFromEmployees,
   ensureGooglePayrollRun,
+  loadGooglePayrollLive,
   loadGooglePayrollRun,
   upsertGooglePayrollEmployeeRow,
 } from "@/lib/googlePayrollStorage";
+import { hydratePayrollRowFromGoogle } from "@/lib/googlePayrollSheet";
 import {
   employeeMatchesPayrollCode,
   normalizePayrollCode,
@@ -312,9 +314,19 @@ export function findPayrollRowForEmployee(employeeId: string, periodKey?: string
   return rows.find((r) => r.id === employeeId) || rows.find((r) => employeeMatchesPayrollCode({ id: employeeId }, r.code));
 }
 
-/** بون الموظف: من الكشف إن وُجد، وإلا من بيانات ملف الموظف */
+function googlePayslipRow(employeeId: string, periodKey: string): PayrollStoredRow | undefined {
+  const live = loadGooglePayrollLive(employeeId, periodKey);
+  if (live) return hydratePayrollRowFromGoogle(live);
+  const run = loadGooglePayrollRun(periodKey);
+  const row = run?.rows.find((item) => item.employeeId === employeeId || item.id === employeeId);
+  return row ? hydratePayrollRowFromGoogle(row) : undefined;
+}
+
+/** بون الموظف: من شيت جوجل أولاً، وبعدين الكشف المحلي، وإلا من ملف الموظف */
 export function payslipRowForEmployee(employeeId: string, periodKey?: string): PayrollStoredRow | undefined {
   const key = periodKey || currentPeriodKey();
+  const fromGoogle = googlePayslipRow(employeeId, key);
+  if (fromGoogle) return fromGoogle;
   const live = loadPayrollLiveSnapshot(employeeId, key);
   if (live) return withSheetCellValues(live);
   const found = findPayrollRowForEmployee(employeeId, key);

@@ -46,7 +46,6 @@ import {
   syncGooglePayrollPeriod,
   triggerGooglePayrollSync,
 } from "@/lib/googlePayrollSync";
-import { purgeRedSheetRows } from "@/lib/hrEmployeePurge";
 import { GOOGLE_SHEET_TEXT_KEYS as TEXT_KEYS, displaySheetCell as displayCell, sheetCellValue as sheetCell } from "@/lib/googlePayrollSheet";
 import type { GoogleSyncPreview } from "@/lib/googlePayrollDiff";
 import { ERP_PAYROLL_SYNC_LOG_EVENT, latestPayrollSyncLog } from "@/lib/payrollSyncLog";
@@ -123,7 +122,6 @@ export default function PayrollGooglePage() {
   const totals = useMemo(() => googlePayrollTotals(run.rows), [run.rows]);
   const employees = useMemo(() => loadEmployees([]), [run.rows, empTick]);
   const sheetColumns = useMemo(() => (run.sheetColumns || []).filter((col) => !col.identity), [run.sheetColumns]);
-  const redRows = run.redRows || [];
   const locked = isGooglePayrollLocked(run.status);
   const displayCode = (row: GooglePayrollRun["rows"][number]) => {
     const emp =
@@ -190,16 +188,6 @@ export default function PayrollGooglePage() {
       toast.success("اتسمع من الشيت في المرتبات وصفحة الموظفين");
     });
 
-  const purgeRed = () => {
-    const names = redRows.map((row) => `${row.name || "—"} (${row.code || row.employeeId})`).join("\n");
-    if (!confirm(`حذف نهائي للموظفين دول من السيستم كله ومن الشيت؟ مش هيرجعوا تاني.\n\n${names}`)) return;
-    wrap(async () => {
-      const result = await purgeRedSheetRows(periodKey);
-      const skipped = result.skipped.length ? ` — صفوف ما اتمسحتش من الشيت: ${result.skipped.length} (اتحركت أو اتغير لونها)` : "";
-      toast.success(`اتحذف ${result.purged.length} موظف نهائي واتمسح ${result.deleted.length} صف من الشيت${skipped}`);
-    });
-  };
-
   const uploadXlsx = (file: File) =>
     wrap(async () => {
       const result = await importGooglePayrollXlsx(periodKey, await file.arrayBuffer(), actor);
@@ -212,7 +200,6 @@ export default function PayrollGooglePage() {
       if (next === "approved") {
         if (!run.spreadsheetId) throw new Error("اربط Google Sheet أولاً");
         if (cannotApproveWithFormulaErrors(run.rows)) throw new Error("توجد أخطاء معادلات في الشيت");
-        if (redRows.length) throw new Error("في صفوف حمرا في الشيت — احذفها نهائي الأول أو شيل اللون");
         const remote = await readGooglePayrollSpreadsheet(run.spreadsheetId, run.sheetTab, run.sheetId);
         if (remote.ok && googleSheetNeedsSync(run, remote.modifiedTime)) {
           throw new Error("يوجد تعديلات جديدة في Google Sheets لم تتم مزامنتها");
@@ -337,21 +324,6 @@ export default function PayrollGooglePage() {
         )}
       </div>
 
-      {redRows.length ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-900">
-          <div className="flex-1 space-y-1">
-            <p className="font-semibold">في {redRows.length} صف لونه أحمر في الشيت</p>
-            <p className="text-xs">{redRows.map((row) => `${row.name || "—"} (${row.code || row.employeeId})`).join(" · ")}</p>
-            <p className="text-xs">«حذف نهائي» بيشيلهم من الموظفين والمرتبات والحضور والإجازات والمهام والـ KPI والسلف وحساب الدخول، وبيمسح الصف من الشيت. لو اللون بالغلط شيله من الشيت بدل الحذف.</p>
-          </div>
-          {isAdmin ? (
-            <Button variant="destructive" disabled={busy || run.status === "paid"} onClick={purgeRed}>حذف نهائي</Button>
-          ) : (
-            <span className="text-xs">الحذف النهائي للأدمن بس</span>
-          )}
-        </div>
-      ) : null}
-
       <div className="flex flex-wrap gap-2">
         {run.status === "draft" || run.status === "review" ? (
           <Button size="sm" disabled={busy} onClick={() => changeStatus("approved")}>اعتماد المرتبات</Button>
@@ -408,15 +380,6 @@ export default function PayrollGooglePage() {
                   ))}
                 </tr>
               ))}
-              {redRows.map((row) => (
-                <tr key={`red-${row.sheetRow}`} className="border-t bg-red-50 text-red-900">
-                  {sheetColumns.map((col, index) => (
-                    <td key={col.key} className="whitespace-nowrap p-2">
-                      {col.key === "code" ? row.code || row.employeeId : col.key === "name" ? row.name : index === sheetColumns.length - 1 ? "صف أحمر — في انتظار الحذف النهائي" : ""}
-                    </td>
-                  ))}
-                </tr>
-              ))}
             </tbody>
           </table>
         </div>
@@ -452,10 +415,6 @@ export default function PayrollGooglePage() {
           </table>
         </div>
       )}
-
-      <p className="text-xs text-muted-foreground">
-        عدّل في Google Sheets: القيم والمعادلات بتتسمع فورًا في المرتبات وصفحات الموظفين. السيستم ما بيكتبش في الشيت غير في عواميده الـ 3 (اللون الأزرق): السلف، وخصومات/إضافات KPI، والصافي النهائي = «معامل حساب الاضافى» − السلف ± KPI. العواميد اللي عنوانها أصفر بتظهر للموظف في حسابه. الموظف الجديد من قسم الموظفين بيتضاف صف تحت آخر صف بنفس المعادلات.
-      </p>
     </div>
   );
 }

@@ -1331,7 +1331,7 @@ export default function PurchaseInvoicesPage() {
             </Select>
           </div>
           <div>
-            <Label>فرع المخزن</Label>
+            <Label>فرع النشاط</Label>
             <Select
               value={form.branchId || "none"}
               onValueChange={(v) => {
@@ -1632,15 +1632,15 @@ export default function PurchaseInvoicesPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>العملة</Label>
+            <div><Label>العملة</Label>
                 <Select value={form.currency} onValueChange={v => setForm({ ...form, currency: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {currencyOptions.map((c) => (
                       <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
                     ))}
                   </SelectContent>
-                </Select>
+              </Select>
                 {form.currency !== "EGP" && (
                   <p className="text-xs text-muted-foreground mt-1">
                     سعر الصرف الحالي: <strong className="text-foreground">{exchangeRate.toFixed(2)} ج.م</strong> لكل 1 {form.currency}
@@ -1648,17 +1648,17 @@ export default function PurchaseInvoicesPage() {
                     <Link to="/purchases/currency" className="text-primary underline">تعديل الأسعار</Link>
                   </p>
                 )}
-              </div>
-              <div><Label>نوع الشحن</Label>
+            </div>
+            <div><Label>نوع الشحن</Label>
                 {form.invoiceKind === "local" ? (
                   <p className="text-sm text-muted-foreground h-10 flex items-center">لا ينطبق على الفاتورة المصرية</p>
                 ) : (
                 <Select value={form.shippingType} onValueChange={v => setForm({ ...form, shippingType: v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="FOB">FOB</SelectItem><SelectItem value="CIF">CIF</SelectItem><SelectItem value="EX WORK">EX WORK</SelectItem></SelectContent>
-                </Select>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="FOB">FOB</SelectItem><SelectItem value="CIF">CIF</SelectItem><SelectItem value="EX WORK">EX WORK</SelectItem></SelectContent>
+              </Select>
                 )}
-              </div>
+            </div>
             </div>
 
             {/* خصم إجمالي — قبل جدول الأصناف */}
@@ -2826,8 +2826,8 @@ export default function PurchaseInvoicesPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent><SelectItem value="bank">البنك (1462)</SelectItem><SelectItem value="cash">الصندوق (1461)</SelectItem></SelectContent>
               </Select>
-            </div>
-          </div>
+                </div>
+                </div>
           <DialogFooter><Button onClick={doPay}>تسجيل السداد</Button></DialogFooter>
         </DialogContent>
       </Dialog>
@@ -2850,11 +2850,11 @@ export default function PurchaseInvoicesPage() {
             <div>
               <Label>مبلغ المرتجع (ج.م)</Label>
               <Input type="number" min={0} value={returnForm.amount} onChange={(e) => setReturnForm({ ...returnForm, amount: e.target.value })} />
-            </div>
+                </div>
             <div>
               <Label>بيان المرتجع</Label>
               <Input value={returnForm.statement} onChange={(e) => setReturnForm({ ...returnForm, statement: e.target.value })} />
-            </div>
+              </div>
             <div className="rounded-lg border border-border p-3 space-y-2">
               <Label className="text-base">الكميات الراجعة للمورد من المخزون</Label>
               {returnLines.length === 0 ? (
@@ -2865,7 +2865,7 @@ export default function PurchaseInvoicesPage() {
                     <div className="col-span-12 sm:col-span-6">
                       <Label className="text-xs">الصنف</Label>
                       <Input value={l.name} readOnly />
-                    </div>
+            </div>
                     <div className="col-span-5 sm:col-span-3">
                       <Label className="text-xs">كمية مرتجعة</Label>
                       <Input type="number" min={0} value={l.qty} onChange={(e) => setReturnLines((p) => p.map((x) => x.id === l.id ? { ...x, qty: Math.max(0, Number(e.target.value) || 0) } : x))} />

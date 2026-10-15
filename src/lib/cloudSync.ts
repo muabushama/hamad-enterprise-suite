@@ -2,9 +2,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { durableDelete, durableSet, restoreDurableBackup } from "@/lib/durableLocalBackup";
 import { ERP_CLOUD_ORIGIN, ERP_SYNC_API_URL } from "@/lib/cloudEndpoints";
 import { HR_DIRECT_FLAG_KEY, HR_DIRECT_KEY_SET } from "@/lib/hrDirectKeys";
-import { EMPTY_ARRAY_KEYS, isPreservedWipeKey, listHrWipeKeys, HR_RESET_PUSH_KEY, GOOGLE_PAYROLL_RESET_PUSH_KEY, GOOGLE_PAYROLL_WIPE_KEYS } from "@/lib/systemDataBackup";
+import { EMPTY_ARRAY_KEYS, isPreservedWipeKey, listHrWipeKeys, HR_RESET_PUSH_KEY, GOOGLE_PAYROLL_RESET_PUSH_KEY, GOOGLE_PAYROLL_WIPE_KEYS, PRODUCT_WIPE_KEYS, PRODUCTS_RESET_PUSH_KEY } from "@/lib/systemDataBackup";
 import { compactStorageValue, isQuotaExceededError, reclaimLocalStorageSpace, warnQuotaOnce } from "@/lib/localStorageQuota";
 import { ERP_EMPLOYEES_CHANGED_EVENT, purgeDefaultSeedEmployeesFromStorage, sanitizeEmployeesStorageValue } from "@/lib/employeesStorage";
+import { purgeDefaultSeedCatalogFromStorage, sanitizeCatalogStorageValue } from "@/lib/productCatalogStorage";
+import { applyMandatoryProductsReset } from "@/lib/productsReset";
 import {
   ERP_SYNC_TOMBSTONE_KEY,
   PAYROLL_SHEET_REMOVED_SYNC_KEY,
@@ -61,6 +63,8 @@ const EXCLUDED_KEYS = new Set([
   "erp_google_payroll_reset_push_v20261003",
   "erp_google_payroll_cleared_v1",
   "erp_google_payroll_wiped_sheets_v1",
+  "erp_products_reset_v20261007",
+  "erp_products_reset_push_v20261007",
   HR_DIRECT_FLAG_KEY,
 ]);
 
@@ -780,7 +784,17 @@ function notifyRemoteChange() {
 }
 
 function writeLocalProtected(key: string, value: string) {
-  const stored = value === "" ? "" : compactStorageValue(key, key === "erp_employees_v1" ? sanitizeEmployeesStorageValue(value) : value);
+  const stored =
+    value === ""
+      ? ""
+      : compactStorageValue(
+          key,
+          key === "erp_employees_v1"
+            ? sanitizeEmployeesStorageValue(value)
+            : key === "erp_product_catalog_v1"
+              ? sanitizeCatalogStorageValue(value)
+              : value,
+        );
   const setNative = nativeSetItem || Storage.prototype.setItem;
   const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
   try {
@@ -1069,6 +1083,47 @@ export async function ensureHrResetAfterCloud(): Promise<void> {
   if (localStorage.getItem(GOOGLE_PAYROLL_RESET_PUSH_KEY) === "pending") {
     localStorage.setItem(GOOGLE_PAYROLL_RESET_PUSH_KEY, "done");
   }
+}
+
+export async function pushEmptyProductKeys(): Promise<void> {
+  if (!hasCloudSync()) return;
+  const ts = Date.now();
+  const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
+  for (const key of PRODUCT_WIPE_KEYS) {
+    if (!shouldSyncKey(key)) continue;
+    const value = localStorage.getItem(key) ?? "[]";
+    touchMeta(key, ts);
+    pending.push({ key, value, updated_at_ms: ts });
+  }
+  const tombstones = localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY);
+  if (tombstones && shouldSyncKey(ERP_SYNC_TOMBSTONE_KEY)) {
+    touchMeta(ERP_SYNC_TOMBSTONE_KEY, ts);
+    pending.push({ key: ERP_SYNC_TOMBSTONE_KEY, value: tombstones, updated_at_ms: ts });
+  }
+  if (!pending.length) return;
+  if (backend === "supabase" && pending.length > 1) {
+    try {
+      const savedRows = await pushKeysSupabase(pending);
+      bumpLastSeen(savedRows);
+      return;
+    } catch (error) {
+      console.warn("[cloudSync] products wipe supabase batch failed", error);
+    }
+  }
+  for (const row of pending) {
+    try {
+      await pushKey(row.key, row.value, row.updated_at_ms);
+    } catch (error) {
+      console.warn("[cloudSync] products wipe push failed", row.key, error);
+    }
+  }
+}
+
+export async function ensureProductsResetAfterCloud(): Promise<void> {
+  if (typeof localStorage === "undefined") return;
+  if (localStorage.getItem(PRODUCTS_RESET_PUSH_KEY) !== "pending") return;
+  await pushEmptyProductKeys();
+  localStorage.setItem(PRODUCTS_RESET_PUSH_KEY, "done");
 }
 
 export async function pushEmptyGooglePayrollKeys(): Promise<void> {
@@ -1576,6 +1631,8 @@ export async function initializeCloudSync(): Promise<void> {
       console.warn("[cloudSync] HR direct purge failed", error);
     }
     purgeDefaultSeedEmployeesFromStorage();
+    purgeDefaultSeedCatalogFromStorage();
+    applyMandatoryProductsReset();
     backend = await detectBackend();
     await ensureHrResetAfterCloud();
     if (!hasCloudSync()) {
@@ -1585,6 +1642,7 @@ export async function initializeCloudSync(): Promise<void> {
     }
     await importCloudflareToSupabaseOnce();
     await pullCloudData(false);
+    await ensureProductsResetAfterCloud();
     await flushQueues();
     await pushAllLocalData();
     installTabBroadcast();
