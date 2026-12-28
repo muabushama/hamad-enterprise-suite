@@ -47,19 +47,19 @@ export function PageHeader({ title, subtitle, actionLabel, actionIcon: ActionIco
       </div>
       <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
         {onPrint && (
-          <Button onClick={onPrint} variant="outline" className="min-w-[7.5rem] flex-1 gap-2 sm:flex-none">
+          <Button onClick={onPrint} variant="outline" className="min-w-[7.5rem] flex-1 gap-2 rounded-full sm:flex-none">
             <Printer className="h-4 w-4" />
             طباعة
           </Button>
         )}
         {canExcel && (
-          <Button onClick={exportExcel} variant="outline" className="min-w-[7.5rem] flex-1 gap-2 sm:flex-none">
+          <Button onClick={exportExcel} variant="outline" className="min-w-[7.5rem] flex-1 gap-2 rounded-full sm:flex-none">
             <FileSpreadsheet className="h-4 w-4" />
             إكسل
           </Button>
         )}
         {actionLabel && (
-          <Button onClick={onAction} className="min-w-[7.5rem] flex-1 gap-2 sm:flex-none">
+          <Button onClick={onAction} className="min-w-[7.5rem] flex-1 gap-2 rounded-full sm:flex-none">
             <ActionIcon className="h-4 w-4" />
             {actionLabel}
           </Button>

@@ -4,6 +4,16 @@ import { HR_DIRECT_FLAG_KEY, isHrDirectReadKey } from "@/lib/hrDirectKeys";
 const DB_NAME = "erp-durable-backup-v1";
 const STORE = "kv";
 
+function catalogLen(raw: string | null): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   return new Promise((resolve) => {
@@ -68,7 +78,30 @@ export async function restoreDurableBackup(): Promise<number> {
       continue;
     }
     if (hrReset && isHrOperationalKey(key)) continue;
-    if (isProductsResetDone() && isProductWipeKey(key)) continue;
+    if (isProductsResetDone() && isProductWipeKey(key)) {
+      if (key !== "erp_product_catalog_v1" && key !== "erp_inventory_v1") continue;
+      const current = localStorage.getItem(key);
+      const curN = catalogLen(current);
+      const durN = catalogLen(value);
+      if (durN <= curN) continue;
+      try {
+        const curRows = JSON.parse(current || "[]") as Array<Record<string, unknown>>;
+        const durRows = JSON.parse(value) as Array<Record<string, unknown>>;
+        if (Array.isArray(curRows) && Array.isArray(durRows)) {
+          const map = new Map<string, Record<string, unknown>>();
+          for (const row of [...durRows, ...curRows]) {
+            const id = String(row?.id || row?.productCode || "");
+            if (id) map.set(id, row);
+          }
+          Storage.prototype.setItem.call(localStorage, key, JSON.stringify([...map.values()]));
+          restored += 1;
+          continue;
+        }
+      } catch {
+        /* fall through to skip */
+      }
+      continue;
+    }
     if (localStorage.getItem(HR_DIRECT_FLAG_KEY) === "done" && isHrDirectReadKey(key)) continue;
     if (isGooglePayrollCleared() && key.startsWith("erp_google_payroll") && key !== "erp_google_payroll_settings_v1") continue;
     const current = localStorage.getItem(key);

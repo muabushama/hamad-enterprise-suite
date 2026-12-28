@@ -1,10 +1,11 @@
 import {
   applySalesInvoiceStock,
+  cogsAmountForLines,
   type InvoiceStockLine,
   type SalesStockRemaining,
 } from "@/lib/invoiceStockOps";
 import { canonicalStockSku, getMovementsByRef } from "@/lib/stockMovementsStorage";
-import { createSalesInvoiceJournal, upsertCustomerReceiptJournal } from "@/lib/journalEntries";
+import { createCogsJournal, createSalesInvoiceJournal, upsertCustomerReceiptJournal } from "@/lib/journalEntries";
 import { upsertPosInvoiceDoc, POS_PAYMENT_LABELS, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
 import { upsertSalesInvoiceRow, type SalesInvoiceRow } from "@/lib/salesInvoicesStorage";
 
@@ -99,6 +100,13 @@ export function commitPosSale(params: {
       tax: 0,
       date: params.invoice.date,
       statement: params.invoice.statement,
+    });
+    createCogsJournal({
+      invoiceId: params.invoice.id,
+      amount: cogsAmountForLines(params.items),
+      date: params.invoice.date,
+      customer: params.customer,
+      statement: `تكلفة بضاعة نقطة بيع ${params.invoice.id}`,
     });
     journalPosted = true;
   } catch (err) {

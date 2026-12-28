@@ -151,6 +151,32 @@ describe("localStorage quota compact", () => {
     }
   });
 
+  it("trims old tombstones and drops bulky outbox copies", () => {
+    const old = Date.now() - 400 * 24 * 60 * 60 * 1000;
+    const fresh = Date.now();
+    const tombstones = compactStorageValue(
+      "erp_sync_tombstones_v1",
+      JSON.stringify({
+        erp_attendance_v2: { keep: fresh, drop: old },
+      }),
+    );
+    const parsed = JSON.parse(tombstones) as { erp_attendance_v2?: Record<string, number> };
+    expect(parsed.erp_attendance_v2?.keep).toBe(fresh);
+    expect(parsed.erp_attendance_v2?.drop).toBeUndefined();
+
+    const outbox = JSON.parse(
+      compactStorageValue(
+        "erp_cloud_sync_outbox_v1",
+        JSON.stringify({
+          erp_attendance_v2: { kind: "set", value: "[]", updated_at_ms: 1 },
+          erp_payroll_live_employees_v1: { kind: "set", value: "{\"fat\":true}", updated_at_ms: 1 },
+        }),
+      ),
+    ) as Record<string, unknown>;
+    expect(outbox.erp_attendance_v2).toBeDefined();
+    expect(outbox.erp_payroll_live_employees_v1).toBeUndefined();
+  });
+
   it("compacts google audit and snapshots keys", () => {
     const audit = Array.from({ length: 80 }, (_, i) => ({ id: i }));
     expect(JSON.parse(compactStorageValue("erp_google_payroll_audit_v1", JSON.stringify(audit)))).toHaveLength(40);

@@ -2,9 +2,10 @@ import {
   LayoutDashboard, ShoppingCart, Package, Warehouse, Users, FileText,
   CreditCard, UserCog, Building2, Wrench, BarChart3,
   MessageSquare, ChevronDown, TrendingUp, TrendingDown, Boxes,
-  ClipboardList, DollarSign, UserCheck, Calendar, Calculator, Settings, LayoutList, MapPinned, MapPin,
+  ClipboardList, ClipboardCheck, DollarSign, UserCheck, Calendar, Calculator, Settings, LayoutList, MapPinned, MapPin,
   QrCode, Layers, Scale, Shield, History, Receipt, Banknote, Mic, Plus, Globe, Tags, Network, Clock, Home,
-  Container, Sparkles, Hand, Camera, Bot, Cpu, Gauge, FileSpreadsheet, Wallet
+  Percent,
+  Container, Sparkles, Hand, Camera, Bot, Cpu, Gauge, FileSpreadsheet, Wallet, Sheet
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -13,7 +14,8 @@ export type NavMenuGroup = { label: string; items: NavMenuItem[] };
 import { NavLink } from "@/components/NavLink";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import { filterMenuByPermissions, type PermissionMap } from "@/lib/permissions";
+import { filterMenuByPermissions, type AccessScope, type PermissionMap } from "@/lib/permissions";
+import { isTemnaMobileApp } from "@/lib/mobileAppShell";
 import { APP_LOGO_SRC } from "@/lib/branding";
 import { NAV_GROUP_TONE } from "@/lib/uiPalette";
 import {
@@ -38,6 +40,7 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "فواتير البيع", url: "/sales/invoices", icon: FileText },
       { title: "نقطة البيع POS", url: "/sales/pos", icon: ShoppingCart },
       { title: "فواتير نقطة البيع", url: "/sales/pos/invoices", icon: Receipt },
+      { title: "خصم طلبات نقطة بيع POS", url: "/sales/pos/discounts", icon: Percent },
       { title: "عملاء نقاط البيع", url: "/sales/pos/customers", icon: Users },
       { title: "المبيعات المنتظرة", url: "/sales/pending", icon: Receipt },
       { title: "عروض الأسعار", url: "/sales/quotes", icon: TrendingUp },
@@ -74,7 +77,8 @@ export const menuGroups: NavMenuGroup[] = [
   {
     label: "المشتريات والاستيراد",
     items: [
-      { title: "فواتير الشراء", url: "/purchases/invoices", icon: ShoppingCart },
+      { title: "فاتورة شراء مصرية", url: "/purchases/invoices/local", icon: ShoppingCart },
+      { title: "فاتورة شراء استيرادية", url: "/purchases/invoices/import", icon: Globe },
       { title: "الشحنات", url: "/purchases/shipments", icon: Boxes },
       { title: "الجمارك والإفراج", url: "/purchases/customs", icon: ClipboardList },
       { title: "الاعتمادات المستندية", url: "/purchases/lcs", icon: CreditCard },
@@ -112,7 +116,8 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "شجرة المنتجات", url: "/warehouse/product-tree", icon: Package },
       { title: "تسكين المنتجات", url: "/warehouse/placement", icon: MapPinned },
       { title: "الأرقام التسلسلية", url: "/warehouse/serials", icon: QrCode },
-      { title: "أذون الاستلام", url: "/warehouse/receipts", icon: ClipboardList },
+      { title: "إذن فاتورة", url: "/warehouse/receipts", icon: ClipboardList },
+      { title: "إذن استلام", url: "/warehouse/goods-receipts", icon: ClipboardCheck },
       { title: "أذون الصرف", url: "/warehouse/dispatch", icon: FileText },
       { title: "إذن نقل (صرف/استلام)", url: "/warehouse/transfer", icon: Boxes },
       { title: "كارت المنتج (حركة مخزون)", url: "/warehouse/item-card", icon: ClipboardList },
@@ -142,9 +147,7 @@ export const menuGroups: NavMenuGroup[] = [
     label: "الموارد البشرية",
     items: [
       { title: "الموظفين", url: "/hr/employees", icon: UserCog },
-      { title: "الأقسام والهيكل", url: "/hr/employees/departments", icon: Network },
       { title: "الشفتات", url: "/hr/employees/shifts", icon: Clock },
-      { title: "أماكن الحضور", url: "/hr/locations", icon: MapPinned },
       { title: "الحضور والانصراف", url: "/hr/attendance", icon: Calendar },
       { title: "الإجازات", url: "/hr/leaves", icon: UserCheck },
       { title: "أنواع الإجازات/التأخير", url: "/hr/leave-policy", icon: ClipboardList },
@@ -156,9 +159,20 @@ export const menuGroups: NavMenuGroup[] = [
     ],
   },
   {
+    label: "الأقسام والهياكل",
+    items: [
+      { title: "هيكل الأقسام", url: "/hr/employees/departments", icon: Network },
+      { title: "أنواع المهام وتصنيفها", url: "/hr/task-categories", icon: Tags },
+      { title: "أماكن العمل", url: "/hr/locations", icon: MapPinned },
+      { title: "فروع النشاط", url: "/warehouse/branches", icon: MapPin },
+      { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
+    ],
+  },
+  {
     label: "رفع شيت المرتبات",
     items: [
-      { title: "رفع شيت Excel / Google", url: "/hr/payroll-2", icon: FileSpreadsheet },
+      { title: "رفع شيت Excel", url: "/hr/payroll-2", icon: FileSpreadsheet },
+      { title: "ربط Google Sheet", url: "/hr/google-sheets", icon: Sheet },
     ],
   },
   {
@@ -225,9 +239,7 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
     label: "الموارد البشرية",
     items: [
       { title: "الموظفين", url: "/hr/employees", icon: UserCog },
-      { title: "الأقسام والهيكل", url: "/hr/employees/departments", icon: Network },
       { title: "الشفتات", url: "/hr/employees/shifts", icon: Clock },
-      { title: "أماكن الحضور", url: "/hr/locations", icon: MapPinned },
       { title: "الحضور والانصراف", url: "/hr/attendance", icon: Calendar },
       { title: "الإجازات", url: "/hr/leaves", icon: UserCheck },
       { title: "أنواع الإجازات/التأخير", url: "/hr/leave-policy", icon: ClipboardList },
@@ -239,9 +251,20 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
     ],
   },
   {
+    label: "الأقسام والهياكل",
+    items: [
+      { title: "هيكل الأقسام", url: "/hr/employees/departments", icon: Network },
+      { title: "أنواع المهام وتصنيفها", url: "/hr/task-categories", icon: Tags },
+      { title: "أماكن العمل", url: "/hr/locations", icon: MapPinned },
+      { title: "فروع النشاط", url: "/warehouse/branches", icon: MapPin },
+      { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
+    ],
+  },
+  {
     label: "رفع شيت المرتبات",
     items: [
-      { title: "رفع شيت Excel / Google", url: "/hr/payroll-2", icon: FileSpreadsheet },
+      { title: "رفع شيت Excel", url: "/hr/payroll-2", icon: FileSpreadsheet },
+      { title: "ربط Google Sheet", url: "/hr/google-sheets", icon: Sheet },
     ],
   },
   {
@@ -253,16 +276,69 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
   },
 ];
 
+export const mobileShellMenuGroups: NavMenuGroup[] = [
+  {
+    label: "الرئيسية",
+    items: [{ title: "الشاشة الرئيسية", url: "/home", icon: Home }],
+  },
+  {
+    label: "الموارد البشرية",
+    items: [
+      { title: "الحضور والانصراف", url: "/hr/attendance", icon: Calendar },
+      { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
+      { title: "الموظفين", url: "/hr/employees", icon: UserCog },
+      { title: "الإجازات", url: "/hr/leaves", icon: UserCheck },
+      { title: "أماكن العمل", url: "/hr/locations", icon: MapPinned },
+    ],
+  },
+  {
+    label: "المبيعات والمشتريات",
+    items: [
+      { title: "فواتير البيع", url: "/sales/invoices", icon: FileText },
+      { title: "فاتورة شراء مصرية", url: "/purchases/invoices/local", icon: ShoppingCart },
+      { title: "فاتورة شراء استيرادية", url: "/purchases/invoices/import", icon: Globe },
+    ],
+  },
+  {
+    label: "المنتجات",
+    items: [
+      { title: "جميع المنتجات", url: "/products/all", icon: LayoutList },
+      { title: "إضافة منتج", url: "/products/new", icon: Plus },
+      { title: "التصنيفات", url: "/products/categories", icon: Package },
+    ],
+  },
+  {
+    label: "المخازن",
+    items: [
+      { title: "المخزون", url: "/warehouse/inventory", icon: Warehouse },
+      { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
+      { title: "شجرة المنتجات", url: "/warehouse/product-tree", icon: Package },
+      { title: "تسكين المنتجات", url: "/warehouse/placement", icon: MapPinned },
+      { title: "الأرقام التسلسلية", url: "/warehouse/serials", icon: QrCode },
+      { title: "إذن فاتورة", url: "/warehouse/receipts", icon: ClipboardList },
+      { title: "إذن استلام", url: "/warehouse/goods-receipts", icon: ClipboardCheck },
+      { title: "أذون الصرف", url: "/warehouse/dispatch", icon: FileText },
+      { title: "إذن نقل (صرف/استلام)", url: "/warehouse/transfer", icon: Boxes },
+      { title: "كارت المنتج (حركة مخزون)", url: "/warehouse/item-card", icon: ClipboardList },
+      { title: "فروع النشاط", url: "/warehouse/branches", icon: MapPin },
+      { title: "إعداد المخزن للذكاء الاصطناعي", url: "/warehouse/slotting-setup", icon: Sparkles },
+      { title: "عمليات الجرد", url: "/stocktake", icon: ClipboardList },
+    ],
+  },
+];
+
 export function getNavMenuGroups(opts: {
   isEmployeePortal?: boolean;
   isHrPortal?: boolean;
   isAdmin?: boolean;
   permissions?: PermissionMap;
+  accessScope?: AccessScope;
 }): NavMenuGroup[] {
   if (opts.isEmployeePortal) return employeePortalMenuGroups;
+  if (isTemnaMobileApp()) return mobileShellMenuGroups;
   if (opts.isAdmin) return menuGroups;
   if (opts.isHrPortal && opts.permissions) {
-    return filterMenuByPermissions(menuGroups, opts.permissions);
+    return filterMenuByPermissions(menuGroups, opts.permissions, opts.accessScope);
   }
   if (opts.isHrPortal) return hrPortalMenuGroups;
   return menuGroups;
@@ -272,8 +348,14 @@ export function AppSidebar() {
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
   const location = useLocation();
-  const { isEmployeePortal, isHrPortal, isAdmin, permissions } = useAuth();
-  const groups = getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions });
+  const { isEmployeePortal, isHrPortal, isAdmin, permissions, accessScope } = useAuth();
+  const groups = (() => {
+    try {
+      return getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions, accessScope });
+    } catch {
+      return isEmployeePortal ? employeePortalMenuGroups : [];
+    }
+  })();
 
   return (
     <Sidebar collapsible="icon" side="right">
@@ -310,11 +392,19 @@ export function AppSidebar() {
                       <SidebarMenuItem key={item.title}>
                         <SidebarMenuButton
                           asChild
-                          isActive={location.pathname === item.url}
+                          isActive={
+                            location.pathname === item.url ||
+                            location.pathname.startsWith(`${item.url}/`)
+                          }
                           tooltip={item.title}
                         >
-                          <NavLink to={item.url} end className="hover:bg-sidebar-accent/50" activeClassName="bg-sidebar-accent text-sidebar-primary font-semibold">
-                            <item.icon className="h-4 w-4" />
+                          <NavLink
+                            to={item.url}
+                            end={item.url !== "/purchases/invoices/local" && item.url !== "/purchases/invoices/import"}
+                            className="hover:bg-sidebar-accent/50"
+                            activeClassName="bg-sidebar-accent text-sidebar-primary font-semibold"
+                          >
+                            {item.icon ? <item.icon className="h-4 w-4" /> : null}
                             {!collapsed && <span>{item.title}</span>}
                           </NavLink>
                         </SidebarMenuButton>

@@ -2,9 +2,10 @@ import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadInventory } from "@/lib/inventoryStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import { productDeleteBlockers } from "@/lib/referenceGuards";
-import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { addTombstoneIds, isIdTombstoned, stampChangedArrayItems, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 
 const KEY = "erp_product_catalog_v1";
+const LAST_GOOD_KEY = "erp_product_catalog_last_good_v1";
 
 export type AssemblyLine = { sku: string; name: string; qty: number; color?: string; productId?: string };
 
@@ -36,34 +37,48 @@ export const BARCODE_TYPE_OPTIONS = [
 ] as const;
 
 /** وحدات البيع المتاحة لهذا المنتج (مخصّصة للمنتج فقط) */
+export type SaleUnitInner = {
+  unitName: string;
+  qty: number;
+};
+
 export type ProductSaleUnit = {
   unitName: string;
   piecesPerUnit: number;
+  /** وحدات داخل الطقم/الوحدة: 2 كرتونة + 1 جوز … */
+  innerUnits?: SaleUnitInner[];
+  /** سم */
+  length?: number;
+  /** سم */
+  width?: number;
+  /** سم */
+  height?: number;
+  /** سم³ */
+  volume?: number;
 };
 
-/** يمين/شمال أو أمامي/خلفي — بيع فردي مع تتبّع الجانب المتبقي */
-export type ProductSideKind = "left_right" | "front_back";
+/** الوحدة الأساسية على بطاقة المنتج */
+export type ProductPackKind = "piece" | "pair" | "set";
+
+export const PACK_KIND_UNIT: Record<ProductPackKind, string> = {
+  piece: "قطعة",
+  pair: "جوز",
+  set: "طقم",
+};
+
+/** معرف نوع الجانب — الافتراضي left_right / front_back أو نوع مضاف من الفورم */
+export type ProductSideKind = string;
 
 export type ProductSideStock = {
-  /** يمين أو أمامي */
+  /** الجانب الأول (يمين أو أمامي أو ما يسمّيه المستخدم) */
   a: number;
-  /** شمال أو خلفي */
+  /** الجانب الثاني */
   b: number;
 };
 
 export type ProductSideKey = "a" | "b" | "pair";
 
-export function sideLabels(kind?: ProductSideKind | null): { a: string; b: string; pair: string } {
-  if (kind === "front_back") {
-    return { a: "أمامي", b: "خلفي", pair: "جوز (أمامي+خلفي)" };
-  }
-  return { a: "يمين", b: "شمال", pair: "جوز (يمين+شمال)" };
-}
-
-export function sideKeyLabel(kind: ProductSideKind | undefined, key: ProductSideKey): string {
-  const L = sideLabels(kind);
-  return L[key];
-}
+export { sideLabels, sideKeyLabel } from "@/lib/sideKindsStorage";
 
 /** سعر مسمّى (شراء أو بيع) مع نوع / لون / وصف */
 export type NamedPrice = {
@@ -117,6 +132,56 @@ export function normalizeNamedPrices(list: NamedPrice[] | undefined | null): Nam
     (r) => String(r?.label ?? "").trim() || (Number(r?.amount) || 0) > 0
   );
   return ensureSingleDefaultNamedPrices(kept).map((r) => ({ ...r, label: r.label.trim() }));
+}
+
+/** يملأ قائمة أسعار افتراضية فقط لو القائمة فاضية — لا يمسح الموجود */
+export function seedNamedPricesIfEmpty(
+  existing: NamedPrice[] | undefined | null,
+  amount: number,
+  label = "افتراضي",
+): NamedPrice[] {
+  if (existing && existing.length) return existing;
+  return normalizeNamedPrices([
+    {
+      id: newNamedPriceId(),
+      label,
+      amount: Math.max(0, Number(amount) || 0),
+      isDefault: true,
+    },
+  ]);
+}
+
+/** تفعيل/إيقاف مالتي على المنتج من غير مسح قوائم الأسعار أو الألوان */
+export function withProductMultiPrices(p: CatalogProduct, on: boolean): CatalogProduct {
+  if (!on) {
+    return {
+      ...p,
+      productType: p.productType === "combo" ? "combo" : "single",
+      multiSalePrices: false,
+      multiPurchasePrices: false,
+    };
+  }
+  const next: CatalogProduct = {
+    ...p,
+    productType: p.productType === "combo" ? "combo" : "variant",
+    multiSalePrices: true,
+    multiPurchasePrices: true,
+    salePrices: seedNamedPricesIfEmpty(p.salePrices, Number(p.defaultSalePrice || p.priceRetail) || 0),
+    purchasePrices: seedNamedPricesIfEmpty(
+      p.purchasePrices,
+      Number(p.defaultPurchasePrice || p.lastPurchasePrice) || 0,
+    ),
+  };
+  if (next.multiColor && (next.colorVariants?.length || 0) > 0) {
+    next.colorVariants = next.colorVariants!.map((c) => ({
+      ...c,
+      multiSalePrices: true,
+      multiPurchasePrices: true,
+      salePrices: seedNamedPricesIfEmpty(c.salePrices, Number(c.defaultSalePrice) || 0),
+      purchasePrices: seedNamedPricesIfEmpty(c.purchasePrices, Number(c.defaultPurchasePrice) || 0),
+    }));
+  }
+  return next;
 }
 
 export function setDefaultNamedPrice(list: NamedPrice[], id: string): NamedPrice[] {
@@ -218,11 +283,19 @@ export type CatalogProduct = {
   piecesPerUnit?: number;
   /** وحدات متعددة يمكن البيع بها — مخصّصة لهذا المنتج فقط */
   saleUnits?: ProductSaleUnit[];
+  /** قطعة | جوز | طقم */
+  packKind?: ProductPackKind;
+  /** الجوز/الطقم ينباع كامل أو بالقطعة */
+  allowSplitSale?: boolean;
+  /** عدد القطع في الطقم */
+  setPieces?: number;
   /**
    * بيع بالجوانب: يمين/شمال أو أمامي/خلفي.
    * عند البيع فردي يُخصم جانب ويبقى الجانب الآخر ظاهراً في الرصيد.
    */
   sideKind?: ProductSideKind;
+  /** الوحدة التي يُباع بها هذا الجانب (من وحدات المنتج) */
+  sideUnit?: string;
   /** رصيد الجوانب (a / b) */
   sideStock?: ProductSideStock;
   /** @deprecated استخدم الوحدة + piecesPerUnit */
@@ -304,8 +377,15 @@ export type CatalogProduct = {
   openingDate?: string;
   openingNote?: string;
   stockByWarehouse?: Record<string, { qty: number; salePrice?: number; bayName?: string }>;
+  /**
+   * on_hand: كمية فعلية تُسجَّل في المخزن بدون فاتورة شراء.
+   * via_purchase: بدون كمية؛ الزيادة لاحقاً بفاتورة شراء.
+   */
+  stockEntryMode?: "on_hand" | "via_purchase";
   /** يحتاج تسكين في المخزن */
   pendingPlacement?: boolean;
+  /** ختم مزامنة — يمنع شواهد الحذف القديمة من مسح المنتج */
+  updatedAtMs?: number;
 
   // ===== بيانات الشحن والتحميل (تحسين تحميل الحاويات) =====
   /** طول عبوة الشحن بالمليمتر */
@@ -342,7 +422,243 @@ export type CatalogProduct = {
   model3dUrl?: string;
   /** لون المنتج */
   color?: string;
+  /** المنتج له أكثر من لون، ولكل لون أسعاره وبياناته */
+  multiColor?: boolean;
+  colorVariants?: ProductColorVariant[];
 };
+
+export function resolvePackKind(
+  p: Pick<CatalogProduct, "packKind" | "unitPiece" | "preferredUnit" | "saleUnits" | "sideKind">,
+): ProductPackKind {
+  if (p.packKind === "piece" || p.packKind === "pair" || p.packKind === "set") return p.packKind;
+  const name = String(p.preferredUnit || p.unitPiece || "").trim();
+  if (name === "جوز") return "pair";
+  if (name === "طقم") return "set";
+  const units = p.saleUnits || [];
+  if (units.some((u) => u.unitName === "طقم")) return "set";
+  if (units.some((u) => u.unitName === "جوز") || p.sideKind) return "pair";
+  return "piece";
+}
+
+function copyUnitDims(
+  from: ProductSaleUnit | undefined,
+  unitName: string,
+  piecesPerUnit: number,
+  innerUnits?: SaleUnitInner[],
+): ProductSaleUnit {
+  const inners = innerUnits ?? from?.innerUnits;
+  return {
+    unitName,
+    piecesPerUnit,
+    innerUnits: inners?.length ? inners : undefined,
+    length: from?.length,
+    width: from?.width,
+    height: from?.height,
+    volume: from?.volume,
+  };
+}
+
+export function setInnerUnitsOf(p: CatalogProduct): SaleUnitInner[] {
+  return normalizeSaleInners(resolveSaleUnits(p).find((u) => u.unitName === "طقم")?.innerUnits);
+}
+
+export function normalizeSaleInners(list: SaleUnitInner[] | undefined | null): SaleUnitInner[] {
+  const byName = new Map<string, number>();
+  for (const row of list || []) {
+    const unitName = String(row.unitName || "").trim();
+    const qty = Math.max(0, Number(row.qty) || 0);
+    if (!unitName || qty <= 0) continue;
+    byName.set(unitName, (byName.get(unitName) || 0) + qty);
+  }
+  return [...byName.entries()].map(([unitName, qty]) => ({ unitName, qty }));
+}
+
+function defaultPiecesForUnitName(name: string): number {
+  if (name === "قطعة") return 1;
+  if (name === "جوز") return 2;
+  if (/^(نص|نصف)\s*دستة$/.test(name)) return 6;
+  if (name === "دستة") return 12;
+  if (name === "أروسة" || name === "عروسة") return 6;
+  return 1;
+}
+
+export function computeSaleUnitPieces(
+  unit: ProductSaleUnit,
+  all: ProductSaleUnit[],
+  seen: Set<string> = new Set(),
+): number {
+  if (seen.has(unit.unitName)) return Math.max(1, unit.piecesPerUnit || 1);
+  seen.add(unit.unitName);
+  const inners = normalizeSaleInners(unit.innerUnits);
+  if (!inners.length) return Math.max(1, unit.piecesPerUnit || 1);
+  let total = 0;
+  for (const inner of inners) {
+    const child = all.find((u) => u.unitName === inner.unitName);
+    const childPieces = child
+      ? computeSaleUnitPieces(child, all, new Set(seen))
+      : defaultPiecesForUnitName(inner.unitName);
+    total += Math.max(1, inner.qty) * Math.max(1, childPieces);
+  }
+  return Math.max(1, total);
+}
+
+function ensureUnitsForInners(units: ProductSaleUnit[], inners: SaleUnitInner[]): ProductSaleUnit[] {
+  const next = [...units];
+  for (const inner of inners) {
+    if (next.some((u) => u.unitName === inner.unitName)) continue;
+    next.push({ unitName: inner.unitName, piecesPerUnit: defaultPiecesForUnitName(inner.unitName) });
+  }
+  return next;
+}
+
+/** يضبط وحدات البيع حسب قطعة / جوز / طقم، مع تجزئة اختيارية */
+export function applyPackKindToProduct(
+  p: CatalogProduct,
+  kind: ProductPackKind,
+  extras?: { allowSplit?: boolean; setPieces?: number; setInners?: SaleUnitInner[] },
+): CatalogProduct {
+  const allowSplit = kind === "piece" ? false : extras?.allowSplit ?? p.allowSplitSale !== false;
+  const current = resolveSaleUnits(p);
+  const packName = PACK_KIND_UNIT[kind];
+  const packFrom = current.find((u) => u.unitName === packName);
+  const pieceFrom = current.find((u) => u.unitName === "قطعة");
+  const setInners =
+    kind === "set" ? normalizeSaleInners(extras?.setInners ?? packFrom?.innerUnits) : [];
+  const extra = current.filter((u) => {
+    if (u.unitName === packName) return false;
+    if (u.unitName === "قطعة" && (kind === "piece" || !allowSplit)) return false;
+    if (kind === "pair" && u.unitName === "جوز") return false;
+    if (kind === "set" && u.unitName === "طقم") return false;
+    return true;
+  });
+  let pool = ensureUnitsForInners(extra, setInners);
+  const setPiecesFallback = Math.max(2, Math.round(Number(extras?.setPieces ?? p.setPieces) || 3));
+  const packPieces =
+    kind === "piece"
+      ? 1
+      : kind === "pair"
+        ? 2
+        : setInners.length
+          ? computeSaleUnitPieces(
+              { unitName: "طقم", piecesPerUnit: setPiecesFallback, innerUnits: setInners },
+              [{ unitName: "طقم", piecesPerUnit: 1, innerUnits: setInners }, ...pool],
+            )
+          : setPiecesFallback;
+  const saleUnits: ProductSaleUnit[] = [
+    copyUnitDims(packFrom, packName, packPieces, kind === "set" ? setInners : undefined),
+  ];
+  if (kind !== "piece" && allowSplit) {
+    if (!saleUnits.some((u) => u.unitName === "قطعة") && !pool.some((u) => u.unitName === "قطعة")) {
+      saleUnits.push(copyUnitDims(pieceFrom, "قطعة", 1));
+    }
+  }
+  saleUnits.push(...pool.filter((u) => !saleUnits.some((x) => x.unitName === u.unitName)));
+  const next: CatalogProduct = {
+    ...p,
+    packKind: kind,
+    allowSplitSale: kind === "piece" ? undefined : allowSplit,
+    setPieces: kind === "set" ? packPieces : undefined,
+    saleUnits,
+    preferredUnit: packName,
+    unitPiece: packName,
+    piecesPerUnit: packPieces,
+  };
+  if (kind !== "pair") {
+    next.sideKind = undefined;
+    next.sideStock = undefined;
+    next.sideUnit = undefined;
+  }
+  return next;
+}
+
+export function resolveStockEntryMode(
+  p: Pick<CatalogProduct, "stockEntryMode" | "openingQty" | "branchStocks"> | null | undefined,
+): "on_hand" | "via_purchase" {
+  if (p?.stockEntryMode === "on_hand" || p?.stockEntryMode === "via_purchase") return p.stockEntryMode;
+  if ((Number(p?.openingQty) || 0) > 0 || (p?.branchStocks || []).some((s) => (s.qty || 0) > 0)) {
+    return "on_hand";
+  }
+  return "via_purchase";
+}
+
+/** لون مستقل داخل المنتج: بياناته وأسعاره */
+export type ProductColorVariant = {
+  id: string;
+  name: string;
+  sku?: string;
+  barcode?: string;
+  imageUrl?: string;
+  statement?: string;
+  description?: string;
+  weight?: string;
+  openingQty?: number;
+  defaultSalePrice?: number;
+  defaultPurchasePrice?: number;
+  multiSalePrices?: boolean;
+  multiPurchasePrices?: boolean;
+  salePrices?: NamedPrice[];
+  purchasePrices?: NamedPrice[];
+  tierPrices?: Record<string, number>;
+  tierPurchasePrices?: Record<string, number>;
+};
+
+export function newProductColorId(): string {
+  return `CLR-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
+export function emptyProductColor(partial?: Partial<ProductColorVariant>): ProductColorVariant {
+  return { id: newProductColorId(), name: "", ...partial };
+}
+
+export function normalizeColorVariants(list: ProductColorVariant[] | undefined | null): ProductColorVariant[] {
+  return (list || [])
+    .map((row) => ({
+      ...row,
+      id: row.id || newProductColorId(),
+      name: String(row.name || "").trim(),
+      sku: row.sku?.trim() || undefined,
+      barcode: row.barcode?.replace(/\D/g, "") || undefined,
+      imageUrl: row.imageUrl?.trim() || undefined,
+      statement: row.statement?.trim() || undefined,
+      description: row.description?.trim() || undefined,
+      weight: row.weight?.trim() || undefined,
+      openingQty: row.openingQty != null ? Math.max(0, Number(row.openingQty) || 0) : undefined,
+      defaultSalePrice: row.defaultSalePrice != null ? Math.max(0, Number(row.defaultSalePrice) || 0) : undefined,
+      defaultPurchasePrice:
+        row.defaultPurchasePrice != null ? Math.max(0, Number(row.defaultPurchasePrice) || 0) : undefined,
+      salePrices: row.multiSalePrices ? normalizeNamedPrices(row.salePrices) : row.salePrices,
+      purchasePrices: row.multiPurchasePrices ? normalizeNamedPrices(row.purchasePrices) : row.purchasePrices,
+    }))
+    .filter((row) => row.name);
+}
+
+/** سعر بيع اللون: قائمة مسماة ثم مجموعة الأسعار ثم السعر الافتراضي */
+export function colorSaleAmount(color: ProductColorVariant, saleType: string, groupId?: string): number {
+  if (color.multiSalePrices && color.salePrices?.length) {
+    const rows = normalizeNamedPrices(color.salePrices);
+    const byLabel = rows.find((r) => r.label.trim() === (saleType || "").trim() && r.amount > 0);
+    if (byLabel) return byLabel.amount;
+    const def = getDefaultNamedPrice(rows);
+    if (def && def.amount > 0) return def.amount;
+  }
+  if (groupId) {
+    const tier = color.tierPrices?.[groupId];
+    if (typeof tier === "number" && tier > 0) return tier;
+  }
+  return Number(color.defaultSalePrice) || 0;
+}
+
+export function colorPurchaseAmount(color: ProductColorVariant, groupId?: string): number {
+  if (color.multiPurchasePrices && color.purchasePrices?.length) {
+    const def = getDefaultNamedPrice(normalizeNamedPrices(color.purchasePrices));
+    if (def && def.amount > 0) return def.amount;
+  }
+  if (groupId) {
+    const tier = color.tierPurchasePrices?.[groupId];
+    if (typeof tier === "number" && tier > 0) return tier;
+  }
+  return Number(color.defaultPurchasePrice) || 0;
+}
 
 /** مصدر قياس أبعاد المنتج */
 export type ProductMeasurementSource =
@@ -412,10 +728,71 @@ export function parseWeightKg(raw?: string | number): number {
   return num;
 }
 
+const CARTON_UNIT_NAME_RE = /كرتون|carton|عبوة/i;
+
+export function isCartonSaleUnit(u: Pick<ProductSaleUnit, "unitName">): boolean {
+  return CARTON_UNIT_NAME_RE.test(String(u.unitName || "").trim());
+}
+
+/** سم → مم لأبعاد عبوة الشحن */
+function cmToPackMm(cm: number): number {
+  return Math.round(cm * 10);
+}
+
+export function shippingPatchFromCartonUnit(u: ProductSaleUnit): Partial<CatalogProduct> {
+  const patch: Partial<CatalogProduct> = {};
+  const length = Number(u.length) || 0;
+  const width = Number(u.width) || 0;
+  const height = Number(u.height) || 0;
+  if (length > 0 && width > 0 && height > 0) {
+    patch.packLengthMm = cmToPackMm(length);
+    patch.packWidthMm = cmToPackMm(width);
+    patch.packHeightMm = cmToPackMm(height);
+    const volCm3 = Number(u.volume) > 0 ? Number(u.volume) : length * width * height;
+    patch.cbm = Math.round((volCm3 / 1_000_000) * 1_000_000) / 1_000_000;
+    patch.measurementSource = "manual";
+  }
+  const pieces = Math.max(1, Math.round(Number(u.piecesPerUnit) || 1));
+  patch.piecesPerCarton = pieces;
+  patch.cartonDetails = `${pieces} قطعة / ${u.unitName}`;
+  return patch;
+}
+
+/** ينقل مقاسات وحدة الكرتونة إلى بيانات الشحن والتحميل */
+export function applyCartonShippingFromSaleUnits<T extends CatalogProduct>(
+  product: T,
+  units: ProductSaleUnit[] = resolveSaleUnits(product),
+  mode: "overwrite" | "fill-empty" = "fill-empty",
+): T {
+  const carton = units.find(isCartonSaleUnit);
+  if (!carton) return product;
+  const patch = shippingPatchFromCartonUnit(carton);
+  const overwrite = mode === "overwrite";
+  const take = (current: number | undefined, next: number | undefined) =>
+    next && next > 0 && (overwrite || !(Number(current) > 0)) ? next : current;
+  const next: T = { ...product };
+  if (patch.packLengthMm) {
+    next.packLengthMm = take(next.packLengthMm, patch.packLengthMm);
+    next.packWidthMm = take(next.packWidthMm, patch.packWidthMm);
+    next.packHeightMm = take(next.packHeightMm, patch.packHeightMm);
+    next.cbm = take(next.cbm, patch.cbm);
+    if (overwrite || !next.measurementSource) next.measurementSource = patch.measurementSource;
+  }
+  if (patch.piecesPerCarton) {
+    next.piecesPerCarton = take(next.piecesPerCarton, patch.piecesPerCarton);
+    if (overwrite || !String(next.cartonDetails || "").trim()) next.cartonDetails = patch.cartonDetails;
+  }
+  return next;
+}
+
 /** يستنتج عدد القطع في الكرتونة من النص الحر عند غياب الحقل الرقمي */
-export function parsePiecesPerCarton(p: Pick<CatalogProduct, "piecesPerCarton" | "cartonDetails" | "unitCartonQty">): number {
+export function parsePiecesPerCarton(
+  p: Pick<CatalogProduct, "piecesPerCarton" | "cartonDetails" | "unitCartonQty" | "saleUnits" | "unitPiece" | "piecesPerUnit">,
+): number {
   if ((Number(p.piecesPerCarton) || 0) > 0) return Number(p.piecesPerCarton);
   if ((Number(p.unitCartonQty) || 0) > 0) return Number(p.unitCartonQty);
+  const carton = resolveSaleUnits(p as CatalogProduct).find(isCartonSaleUnit);
+  if (carton && carton.piecesPerUnit > 0) return carton.piecesPerUnit;
   const text = String(p.cartonDetails ?? "").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
   const num = Number((text.match(/\d+(\.\d+)?/) || ["0"])[0]);
   return num > 0 ? Math.round(num) : 1;
@@ -430,13 +807,22 @@ export function resolveProductBox(p: CatalogProduct): ProductShippingBox {
   const explicitW = Math.round(Number(p.packWidthMm) || 0);
   const explicitH = Math.round(Number(p.packHeightMm) || 0);
   const hasExplicit = explicitL > 0 && explicitW > 0 && explicitH > 0;
+  const carton = !hasExplicit ? resolveSaleUnits(p).find(isCartonSaleUnit) : undefined;
+  const cartonL = carton ? Math.round((Number(carton.length) || 0) * 10) : 0;
+  const cartonW = carton ? Math.round((Number(carton.width) || 0) * 10) : 0;
+  const cartonH = carton ? Math.round((Number(carton.height) || 0) * 10) : 0;
+  const hasCarton = cartonL > 0 && cartonW > 0 && cartonH > 0;
 
   let lengthMm = explicitL;
   let widthMm = explicitW;
   let heightMm = explicitH;
   let estimated = false;
 
-  if (!hasExplicit) {
+  if (!hasExplicit && hasCarton) {
+    lengthMm = cartonL;
+    widthMm = cartonW;
+    heightMm = cartonH;
+  } else if (!hasExplicit) {
     const cbm = Number(p.cbm) || 0;
     if (cbm > 0) {
       // مكعب مكافئ للحجم: الضلع = الجذر التكعيبي للحجم
@@ -456,7 +842,7 @@ export function resolveProductBox(p: CatalogProduct): ProductShippingBox {
   const keepUpright = p.keepUpright ?? false;
   const rotationAllowed = p.rotationAllowed ?? true;
   const source: ProductMeasurementSource =
-    p.measurementSource ?? (hasExplicit ? "manual" : "estimated_cbm");
+    p.measurementSource ?? (hasExplicit || hasCarton ? "manual" : "estimated_cbm");
 
   return {
     productId: p.id,
@@ -478,10 +864,10 @@ export function resolveProductBox(p: CatalogProduct): ProductShippingBox {
     measurementConfidence:
       (Number(p.measurementConfidence) || 0) > 0
         ? Number(p.measurementConfidence)
-        : hasExplicit
+        : hasExplicit || hasCarton
           ? 100
           : 45,
-    measurementErrorMm: Number(p.measurementErrorMm) || (hasExplicit ? 0 : Math.round(Math.max(lengthMm, widthMm, heightMm) * 0.15)),
+    measurementErrorMm: Number(p.measurementErrorMm) || (hasExplicit || hasCarton ? 0 : Math.round(Math.max(lengthMm, widthMm, heightMm) * 0.15)),
     estimated,
     imageUrl: p.imageUrl,
     color: p.color,
@@ -499,45 +885,39 @@ export const PRODUCT_UNITS = ["قطعة", "جوز", "كيلو", "متر", "دس�
 export const ORIGIN_COUNTRIES = ["مصر", "الصين", "تركيا", "الهند", "ألمانيا", "إيطاليا", "اليابان", "كوريا", "الإمارات"] as const;
 export const DEFAULT_BRANDS = ["بدون علامة", "TechMotor", "Bosch", "Total", "Makita", "Stanley", "KMC"] as const;
 
+function catalogIdentityKeys(p: Pick<CatalogProduct, "id" | "sku" | "warehouseSku">) {
+  return [...new Set([p.warehouseSku, p.sku, p.id].map((x) => String(x || "").trim()).filter(Boolean))];
+}
+
+function inventoryHitsCatalog(r: { productCode?: string; id: string }, keys: string[]) {
+  const code = String(r.productCode || r.id || "").trim();
+  const id = String(r.id || "").trim();
+  return keys.includes(code) || keys.includes(id);
+}
+
 export function catalogProductsPendingPlacement(): CatalogProduct[] {
-  const catalog = loadCatalog();
-  const unplacedSkus = new Set<string>();
-  try {
-    for (const r of loadInventory()) {
-      if ((Number(r.qty) || 0) <= 0) continue;
-      if (!isUnplacedLocation(r.bayName, r.shelfName)) continue;
-      if (r.productCode) unplacedSkus.add(r.productCode);
-      if (r.id) unplacedSkus.add(r.id);
-    }
-  } catch {
-    /* ignore */
-  }
-  return catalog.filter((p) => {
-    if (p.pendingPlacement) return true;
-    const sku = p.warehouseSku || p.sku || p.id;
-    return (
-      unplacedSkus.has(sku) ||
-      (p.sku ? unplacedSkus.has(p.sku) : false) ||
-      unplacedSkus.has(p.id)
-    );
-  });
+  return loadCatalog().filter((p) => catalogUnplacedQty(p) > 0);
 }
 
 /** كمية بانتظار التسكين من صفوف المخزون (موقع غير محدد) */
 export function catalogUnplacedQty(
   p: Pick<CatalogProduct, "id" | "sku" | "warehouseSku" | "openingQty" | "pendingPlacement">
 ): number {
-  const sku = p.warehouseSku || p.sku || p.id;
+  const keys = catalogIdentityKeys(p);
   try {
-    const fromInv = loadInventory()
-      .filter((r) => {
-        const code = r.productCode || r.id;
-        if (code !== sku && r.id !== sku && code !== p.sku && r.id !== p.id) return false;
-        return (Number(r.qty) || 0) > 0 && isUnplacedLocation(r.bayName, r.shelfName);
-      })
-      .reduce((s, r) => s + (Number(r.qty) || 0), 0);
-    if (fromInv > 0) return fromInv;
-    if (p.pendingPlacement && (Number(p.openingQty) || 0) > 0) return Number(p.openingQty) || 0;
+    let unplaced = 0;
+    let placed = 0;
+    for (const r of loadInventory()) {
+      if (!inventoryHitsCatalog(r, keys)) continue;
+      const qty = Number(r.qty) || 0;
+      if (qty <= 0) continue;
+      if (isUnplacedLocation(r.bayName, r.shelfName)) unplaced += qty;
+      else placed += qty;
+    }
+    if (unplaced > 0) return unplaced;
+    // كمية افتتاحية لم تُستلم بعد — تظهر مرة واحدة. بعد التسكين الكامل ما نرجعش openingQty.
+    if (placed > 0) return 0;
+    if (p.pendingPlacement) return Math.max(0, Number(p.openingQty) || 0);
     return 0;
   } catch {
     return p.pendingPlacement ? Math.max(0, Number(p.openingQty) || 0) : 0;
@@ -576,8 +956,31 @@ function isExactDefaultSeedProduct(p: CatalogProduct): boolean {
   );
 }
 
+const JUNK_DEMO_NAMES = new Set([
+  "كرتونة سيراميك 60×60",
+  "غسالة أوتوماتيك 8 كجم",
+  "شاشة LED 55 بوصة",
+  "كرتونة مواسير PVC",
+  "طبلية أدوات صحية",
+  "كرتونة إكسسوارات صغيرة",
+  "منتج تجريبي",
+  "مثال: محرك 5HP",
+]);
+
+export function isJunkDemoCatalogProduct(p: Pick<CatalogProduct, "id" | "sku" | "nameAr" | "categoryPath">): boolean {
+  const id = String(p.id || "");
+  const sku = String(p.sku || "");
+  const path = String(p.categoryPath || "");
+  const name = String(p.nameAr || "").trim();
+  if (id.startsWith("DEMO-CL-") || id.startsWith("DEMO-")) return true;
+  if (sku.startsWith("DEMO-")) return true;
+  if (path.includes("بيانات تجريبية")) return true;
+  if (JUNK_DEMO_NAMES.has(name)) return true;
+  return isExactDefaultSeedProduct(p as CatalogProduct);
+}
+
 export function stripDefaultSeedCatalog(list: CatalogProduct[]): CatalogProduct[] {
-  return list.filter((p) => !isExactDefaultSeedProduct(p));
+  return list.filter((p) => !isJunkDemoCatalogProduct(p));
 }
 
 export function sanitizeCatalogStorageValue(value: string): string {
@@ -598,12 +1001,18 @@ export function purgeDefaultSeedCatalogFromStorage(): boolean {
     if (!raw) return false;
     const parsed = JSON.parse(raw) as CatalogProduct[];
     if (!Array.isArray(parsed)) return false;
-    const next = stripDefaultSeedCatalog(parsed);
+    const junk = parsed.filter((p) => isJunkDemoCatalogProduct(p));
+    const next = parsed.filter((p) => !isJunkDemoCatalogProduct(p));
     if (next.length === parsed.length) return false;
+    addTombstoneIds(
+      KEY,
+      junk.flatMap((p) => [p.id, p.sku, p.warehouseSku].filter(Boolean) as string[]),
+    );
     const nativeSet = Storage.prototype.setItem;
     const nativeRemove = Storage.prototype.removeItem;
     if (next.length === 0) nativeRemove.call(localStorage, KEY);
     else nativeSet.call(localStorage, KEY, JSON.stringify(next));
+    persistLastGoodCatalog(next);
     try {
       window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));
     } catch {
@@ -615,32 +1024,131 @@ export function purgeDefaultSeedCatalogFromStorage(): boolean {
   }
 }
 
-/** التخزين الفاضي = قائمة فاضية. DEFAULT_CATALOG للاختبارات فقط */
-export function loadCatalog(_fallback: CatalogProduct[] = []): CatalogProduct[] {
+function parseCatalogArray(raw: string | null | undefined): CatalogProduct[] {
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
-    const p = JSON.parse(raw) as CatalogProduct[];
-    return Array.isArray(p) ? stripDefaultSeedCatalog(p) : [];
+    const parsed = JSON.parse(raw) as CatalogProduct[];
+    return Array.isArray(parsed) ? stripDefaultSeedCatalog(parsed) : [];
   } catch {
     return [];
   }
 }
 
-export function saveCatalog(rows: CatalogProduct[]) {
-  if (rows.length > 0) markSystemDataActive();
-  if (rows.length) {
-    unmarkTombstoneIds(
+export function mergeCatalogById(...lists: CatalogProduct[][]): CatalogProduct[] {
+  const map = new Map<string, CatalogProduct>();
+  const stamp = (p: CatalogProduct) => Number(p.updatedAtMs) || 0;
+  for (const list of lists) {
+    for (const row of list) {
+      if (!row?.id) continue;
+      const prev = map.get(row.id);
+      if (!prev || stamp(row) >= stamp(prev)) map.set(row.id, row);
+    }
+  }
+  return [...map.values()];
+}
+
+function persistLastGoodCatalog(rows: CatalogProduct[]) {
+  if (typeof localStorage === "undefined" || !rows.length) return;
+  try {
+    const slim = rows.map((p) => {
+      const next = { ...p };
+      if (typeof next.imageUrl === "string" && next.imageUrl.startsWith("data:")) next.imageUrl = undefined;
+      if (typeof next.imageUrl2 === "string" && next.imageUrl2.startsWith("data:")) next.imageUrl2 = undefined;
+      return next;
+    });
+    Storage.prototype.setItem.call(localStorage, LAST_GOOD_KEY, JSON.stringify(slim));
+  } catch {
+    /* ignore backup failures */
+  }
+}
+
+/** يسترجع الكتالوج من النسخة المحلية الأخيرة لو المفتاح الأساسي فاضي أو تالف */
+export function recoverCatalogFromLocalBackup(): CatalogProduct[] {
+  const primary = parseCatalogArray(typeof localStorage === "undefined" ? null : localStorage.getItem(KEY));
+  const backup = parseCatalogArray(typeof localStorage === "undefined" ? null : localStorage.getItem(LAST_GOOD_KEY));
+  const merged = mergeCatalogById(backup, primary).filter(
+    (p) => !isJunkDemoCatalogProduct(p) && !isIdTombstoned(KEY, p.id) && !isIdTombstoned(KEY, p.sku),
+  );
+  if (primary.length === 0 && backup.length > 0 && merged.length === 0) {
+    return [];
+  }
+  if (merged.length > primary.length) {
+    try {
+      Storage.prototype.setItem.call(localStorage, KEY, JSON.stringify(merged));
+    } catch {
+      /* quota — keep merged in memory via return */
+    }
+  }
+  return merged;
+}
+
+/** التخزين الفاضي = قائمة فاضية. DEFAULT_CATALOG للاختبارات فقط */
+export function loadCatalog(_fallback: CatalogProduct[] = []): CatalogProduct[] {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
+    const primary = parseCatalogArray(raw);
+    if (primary.length) return primary;
+    if (!raw) return recoverCatalogFromLocalBackup();
+    return recoverCatalogFromLocalBackup();
+  } catch {
+    return recoverCatalogFromLocalBackup();
+  }
+}
+
+export function saveCatalog(rows: CatalogProduct[], opts?: { allowEmpty?: boolean }) {
+  const incoming = stripDefaultSeedCatalog(rows || []);
+  const existing = loadCatalog([]);
+  if (!incoming.length && existing.length && !opts?.allowEmpty) {
+    return;
+  }
+  const keepIds = new Set(incoming.map((p) => String(p.id)));
+  const removed = existing.filter((p) => !keepIds.has(String(p.id)));
+  if (removed.length) {
+    addTombstoneIds(
       KEY,
-      rows.flatMap((p) => [p.id, p.sku, p.warehouseSku].filter(Boolean) as string[]),
+      removed.flatMap((p) => [p.id, p.sku, p.warehouseSku].filter(Boolean) as string[]),
     );
   }
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  const ts = Date.now();
+  const stamped = JSON.parse(
+    stampChangedArrayItems(JSON.stringify(existing), JSON.stringify(incoming), ts),
+  ) as CatalogProduct[];
+  if (stamped.length > 0) markSystemDataActive();
+  if (stamped.length) {
+    unmarkTombstoneIds(
+      KEY,
+      stamped.flatMap((p) => [p.id, p.sku, p.warehouseSku].filter(Boolean) as string[]),
+    );
+  } else {
+    try {
+      Storage.prototype.removeItem.call(localStorage, LAST_GOOD_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+  localStorage.setItem(KEY, JSON.stringify(stamped));
+  persistLastGoodCatalog(stamped);
   try {
     window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));
   } catch {
     /* SSR / non-browser */
   }
+  void import("@/lib/cloudSync")
+    .then((m) => m.flushCloudSyncNow())
+    .catch(() => {});
+}
+
+/** إضافة أو استبدال منتج في الكتالوج بالمعرّف — ما يضيعش التعديل لو الصف مش في نفس ترتيب القائمة */
+export function upsertCatalogProduct(product: CatalogProduct) {
+  const rows = loadCatalog([]);
+  const idx = rows.findIndex((x) => x.id === product.id);
+  if (idx >= 0) {
+    const next = rows.slice();
+    next[idx] = product;
+    saveCatalog(next);
+    return;
+  }
+  saveCatalog([product, ...rows]);
 }
 
 export function nextCatalogId(rows: CatalogProduct[]): string {
@@ -649,7 +1157,9 @@ export function nextCatalogId(rows: CatalogProduct[]): string {
     const m = /^CAT-(\d+)$/i.exec(r.id);
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
-  return `CAT-${String(max + 1).padStart(3, "0")}`;
+  const next = max + 1;
+  if (next < 1000) return `CAT-${String(next).padStart(3, "0")}-${Date.now().toString(36)}`;
+  return `CAT-${String(next).padStart(3, "0")}`;
 }
 
 /**
@@ -671,7 +1181,11 @@ export function deleteCatalogProduct(productId: string): boolean {
     );
   }
 
-  saveCatalog(rows.filter((p) => p.id !== productId));
+  addTombstoneIds(KEY, [target.id, target.sku, target.warehouseSku].filter(Boolean) as string[]);
+  saveCatalog(
+    rows.filter((p) => p.id !== productId),
+    { allowEmpty: true },
+  );
   return true;
 }
 
@@ -707,6 +1221,12 @@ export function resolveSupplierLinks(p: CatalogProduct): ProductSupplierLink[] {
   return [];
 }
 
+/** المورد الأساسي المسجّل على المنتج (الربط الأساسي أو أول مورد). */
+export function primarySupplierLink(p: CatalogProduct): ProductSupplierLink | undefined {
+  const links = resolveSupplierLinks(p);
+  return links.find((l) => l.primary) || links[0];
+}
+
 export function withSupplierLinks(
   p: CatalogProduct,
   links: ProductSupplierLink[]
@@ -737,21 +1257,34 @@ export function withSupplierLinks(
 
 /** وحدات البيع للمنتج (متعددة) مع توافق الحقل القديم */
 export function resolveSaleUnits(p: CatalogProduct): ProductSaleUnit[] {
+  const dim = (value: unknown) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+  const mapUnit = (u: Partial<ProductSaleUnit>): ProductSaleUnit => {
+    const length = dim(u.length);
+    const width = dim(u.width);
+    const height = dim(u.height);
+    const computed = length && width && height ? Math.round(length * width * height * 1000) / 1000 : undefined;
+    const innerUnits = normalizeSaleInners(u.innerUnits);
+    return {
+      unitName: String(u.unitName || "").trim(),
+      piecesPerUnit: Math.max(1, Number(u.piecesPerUnit) || 1),
+      innerUnits: innerUnits.length ? innerUnits : undefined,
+      length,
+      width,
+      height,
+      volume: dim(u.volume) ?? computed,
+    };
+  };
   if (p.saleUnits?.length) {
-    return p.saleUnits
-      .filter((u) => u.unitName?.trim())
-      .map((u) => ({
-        unitName: u.unitName.trim(),
-        piecesPerUnit: Math.max(1, Number(u.piecesPerUnit) || 1),
-      }));
+    const mapped = p.saleUnits.filter((u) => u.unitName?.trim()).map(mapUnit);
+    return mapped.map((u) =>
+      u.innerUnits?.length ? { ...u, piecesPerUnit: computeSaleUnitPieces(u, mapped) } : u,
+    );
   }
   if (p.unitPiece?.trim()) {
-    return [
-      {
-        unitName: p.unitPiece.trim(),
-        piecesPerUnit: Math.max(1, Number(p.piecesPerUnit) || 1),
-      },
-    ];
+    return [mapUnit({ unitName: p.unitPiece.trim(), piecesPerUnit: p.piecesPerUnit })];
   }
   return [{ unitName: "قطعة", piecesPerUnit: 1 }];
 }

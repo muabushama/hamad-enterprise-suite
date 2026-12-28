@@ -1,4 +1,10 @@
-import { defaultHrPermissions, normalizePermissions, type PermissionMap } from "@/lib/permissions";
+import {
+  defaultHrPermissions,
+  normalizeAccessScope,
+  normalizePermissions,
+  type AccessScope,
+  type PermissionMap,
+} from "@/lib/permissions";
 
 const KEY = "erp_hr_staff_accounts_v1";
 
@@ -10,6 +16,7 @@ export type HrStaffRecord = {
   loginPassword: string;
   loginPasswordHash?: string;
   permissions?: PermissionMap;
+  accessScope?: AccessScope;
 };
 
 /** بدون حسابات افتراضية — المدير يضيف الموظفين من صفحة الحسابات */
@@ -19,6 +26,7 @@ function hydrate(row: HrStaffRecord): HrStaffRecord {
   return {
     ...row,
     permissions: normalizePermissions(row.permissions),
+    accessScope: normalizeAccessScope(row.accessScope),
   };
 }
 
@@ -41,6 +49,7 @@ export function saveHrStaff(rows: HrStaffRecord[]) {
       rows.map((row) => ({
         ...row,
         permissions: normalizePermissions(row.permissions),
+        accessScope: normalizeAccessScope(row.accessScope),
       }))
     )
   );
@@ -49,4 +58,9 @@ export function saveHrStaff(rows: HrStaffRecord[]) {
 export function staffPermissionsOf(row: HrStaffRecord | undefined | null): PermissionMap {
   if (!row) return defaultHrPermissions();
   return normalizePermissions(row.permissions);
+}
+
+export function staffAccessScopeOf(row: HrStaffRecord | undefined | null): AccessScope {
+  if (!row) return {};
+  return normalizeAccessScope(row.accessScope);
 }

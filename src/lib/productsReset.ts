@@ -57,8 +57,8 @@ export function wipeProductOperationalData(): string[] {
 export function applyMandatoryProductsReset(): boolean {
   if (typeof localStorage === "undefined") return false;
   if (isProductsResetDone()) return false;
-  wipeProductOperationalData();
+  // المسح لمرة واحدة اتنفّذ قبل كده. تشغيله تاني بيمسح منتجات العميل من الجهاز والسحابة.
   localStorage.setItem(PRODUCTS_RESET_FLAG_KEY, "1");
-  localStorage.setItem(PRODUCTS_RESET_PUSH_KEY, "pending");
-  return true;
+  localStorage.setItem(PRODUCTS_RESET_PUSH_KEY, "done");
+  return false;
 }

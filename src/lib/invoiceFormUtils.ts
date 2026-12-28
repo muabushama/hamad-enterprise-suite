@@ -63,6 +63,8 @@ export function linesToStored(lines: InvoiceLine[]): StoredInvoiceItem[] {
       supplierCode: l.supplierCode || undefined,
       side: l.side,
       sideKind: l.sideKind,
+      colorId: l.colorId,
+      colorName: l.colorName,
     };
   });
 }
@@ -109,6 +111,11 @@ export function storedToLines(stored?: StoredInvoiceItem[]): InvoiceLine[] {
       supplierCode: it.supplierCode || "",
       side: it.side,
       sideKind: it.sideKind,
+      colorId: it.colorId,
+      colorName: it.colorName,
+      colorOptions: cat?.multiColor
+        ? (cat.colorVariants || []).filter((c) => c.name?.trim()).map((c) => ({ id: c.id, name: c.name }))
+        : undefined,
     };
   });
 }

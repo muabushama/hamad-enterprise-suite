@@ -15,10 +15,13 @@ import { getSellableQty } from "@/lib/salesHoldStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import {
   loadCatalog,
+  resolveSaleUnits,
   saveCatalog,
   sideLabels,
+  type ProductSaleUnit,
   type ProductSideKey,
 } from "@/lib/productCatalogStorage";
+import { qtyInBasePieces } from "@/lib/unitPricing";
 import { loadWarehouses } from "@/lib/warehouses";
 
 export type InvoiceStockLine = {
@@ -26,6 +29,8 @@ export type InvoiceStockLine = {
   productId?: string;
   name: string;
   qty: number;
+  unit?: string;
+  saleUnits?: ProductSaleUnit[];
   warehouseId?: string;
   warehouseName?: string;
   bayName?: string;
@@ -33,8 +38,9 @@ export type InvoiceStockLine = {
   columnName?: string;
   roomName?: string;
   salePrice?: number;
+  costPrice?: number;
   side?: ProductSideKey;
-  sideKind?: "left_right" | "front_back";
+  sideKind?: string;
 };
 
 function applySideStockDelta(
@@ -303,6 +309,31 @@ function markPurchasedProductsPendingPlacement(items: InvoiceStockLine[]) {
   if (changed) saveCatalog(next);
 }
 
+export function purchaseAlreadyInStock(invoiceId?: string): boolean {
+  if (!invoiceId?.trim()) return false;
+  return getMovementsByRef(invoiceId.trim(), "purchase_invoice").length > 0;
+}
+
+export function cogsAmountForLines(items: InvoiceStockLine[]): number {
+  const catalog = loadCatalog();
+  let sum = 0;
+  for (const it of items) {
+    if (it.qty <= 0) continue;
+    let cost = Number(it.costPrice) || 0;
+    if (cost <= 0) {
+      const p = catalog.find(
+        (x) =>
+          (it.productId && x.id === it.productId) ||
+          (it.sku && (x.warehouseSku === it.sku || x.sku === it.sku || x.id === it.sku)),
+      );
+      cost = Number(p?.lastPurchasePrice || p?.defaultPurchasePrice || 0) || 0;
+    }
+    const stockQty = it.side === "pair" ? it.qty * 2 : it.qty;
+    sum += stockQty * cost;
+  }
+  return Math.round(sum);
+}
+
 /** إضافة أصناف فاتورة شراء للمخزون (مرة واحدة لكل فاتورة) + طابور التسكين */
 export function applyPurchaseInvoiceStock(params: {
   invoiceId: string;
@@ -321,14 +352,83 @@ export function applyPurchaseInvoiceStock(params: {
     const warehouseId = it.warehouseId || wh?.code || wh?.id;
     const bayName = it.bayName || "غير محدد";
     const shelfName = it.shelfName || "غير محدد";
+    const saleUnits =
+      it.saleUnits?.length
+        ? it.saleUnits
+        : (() => {
+            const cat = loadCatalog().find(
+              (p) =>
+                (it.productId && p.id === it.productId) ||
+                (it.sku && (p.warehouseSku === it.sku || p.sku === it.sku || p.id === it.sku)),
+            );
+            return cat ? resolveSaleUnits(cat) : undefined;
+          })();
+    const stockQty = qtyInBasePieces(it.qty, it.unit || "قطعة", saleUnits);
+    if (stockQty <= 0) continue;
     receiveStock({
       sku,
       productName: it.name,
-      qty: it.qty,
+      qty: stockQty,
       refType: "purchase_invoice",
       refId: params.invoiceId,
       date: params.date,
       note: params.note || `استلام شراء — بانتظار التسكين`,
+      warehouseId,
+      warehouseName,
+      bayName,
+      shelfName,
+      columnName: it.columnName,
+      roomName: it.roomName || "غير محدد",
+      salePrice: it.salePrice,
+    });
+    received.push({ ...it, sku, warehouseId, warehouseName, bayName, shelfName });
+    count += 1;
+  }
+  markPurchasedProductsPendingPlacement(received);
+  return count;
+}
+
+/** استلام فعلي على إذن الاستلام — لا يُكرَّر، ويتخطى الفواتير اللي اتخزنت قديماً على رقم الفاتورة */
+export function applyGoodsReceiptStock(params: {
+  receiptId: string;
+  items: InvoiceStockLine[];
+  purchaseInvoiceId?: string;
+  note?: string;
+  date?: string;
+}): number {
+  if (purchaseAlreadyInStock(params.purchaseInvoiceId)) return 0;
+  if (getMovementsByRef(params.receiptId, "goods_receipt").length > 0) return 0;
+  const wh = defaultWarehouse();
+  let count = 0;
+  const received: InvoiceStockLine[] = [];
+  for (const it of params.items) {
+    const sku = (it.sku || it.productId || "").trim();
+    if (!sku || it.qty <= 0) continue;
+    const warehouseName = it.warehouseName || wh?.name || "مخزن المحل الرئيسي";
+    const warehouseId = it.warehouseId || wh?.code || wh?.id;
+    const bayName = it.bayName || "غير محدد";
+    const shelfName = it.shelfName || "غير محدد";
+    const saleUnits =
+      it.saleUnits?.length
+        ? it.saleUnits
+        : (() => {
+            const cat = loadCatalog().find(
+              (p) =>
+                (it.productId && p.id === it.productId) ||
+                (it.sku && (p.warehouseSku === it.sku || p.sku === it.sku || p.id === it.sku)),
+            );
+            return cat ? resolveSaleUnits(cat) : undefined;
+          })();
+    const stockQty = qtyInBasePieces(it.qty, it.unit || "قطعة", saleUnits);
+    if (stockQty <= 0) continue;
+    receiveStock({
+      sku,
+      productName: it.name,
+      qty: stockQty,
+      refType: "goods_receipt",
+      refId: params.receiptId,
+      date: params.date,
+      note: params.note || `إذن استلام ${params.receiptId}`,
       warehouseId,
       warehouseName,
       bayName,

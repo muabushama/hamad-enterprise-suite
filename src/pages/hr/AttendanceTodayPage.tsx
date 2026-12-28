@@ -6,10 +6,12 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/useAuth";
-import { ERP_ATTENDANCE_CHANGED_EVENT, loadAttendance } from "@/lib/attendanceStorage";
+import { ERP_ATTENDANCE_CHANGED_EVENT, loadAttendance, relinkAttendanceToEmployees } from "@/lib/attendanceStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { ERP_ATTENDANCE_PRESENCE_EVENT, loadPresence, offlineWarningFor } from "@/lib/attendancePresence";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { localIsoDate } from "@/lib/attendanceUtils";
+import { attendanceBelongsToEmployee } from "@/lib/attendanceMatch";
+import { useAttendanceServerRefresh } from "@/lib/hrDirectFetch";
 import { DEFAULT_SHIFTS, loadShifts } from "@/lib/shiftsStorage";
 import { buildAttendanceSummaries, todayAttendanceCounts, type TodayAttendanceStatus } from "@/lib/attendanceBoard";
 import { EmployeeAttendanceCard } from "@/components/hr/EmployeeAttendanceCard";
@@ -20,6 +22,7 @@ const TITLES: Record<TodayAttendanceStatus, { title: string; subtitle: string }>
   late: { title: "متأخرون وغير مكتمل", subtitle: "تأخير اليوم أو حضور بدون انصراف حتى الآن" },
   absent: { title: "غائبون اليوم", subtitle: "موظفون لم يسجّلوا حضور اليوم" },
   break: { title: "في راحة الآن", subtitle: "راحة مدفوعة أثناء الشيفت — بدون خصم من المرتب" },
+  rest: { title: "إجازة أسبوعية / رسمية", subtitle: "الجمعة أو العطلة الرسمية المدفوعة — لا حاجة للبصمة ولا تُحسب غياباً" },
 };
 
 export default function AttendanceTodayPage() {
@@ -27,40 +30,45 @@ export default function AttendanceTodayPage() {
   const [params] = useSearchParams();
   const status = (params.get("status") as TodayAttendanceStatus) || "present";
   const { isEmployeePortal, employeeId } = useAuth();
+  useAttendanceServerRefresh(true);
+  useEffect(() => {
+    relinkAttendanceToEmployees(loadEmployees(DEFAULT_EMPLOYEES));
+  }, []);
   const [search, setSearch] = useState("");
   const [attendanceTick, setAttendanceTick] = useState(0);
-  const [presenceNow, setPresenceNow] = useState(() => Date.now());
-  const presence = useMemo(() => loadPresence(), [attendanceTick, presenceNow]);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localIsoDate();
   const monthRef = todayIso.slice(0, 7);
   const weekDate = parseISO(todayIso);
   const [y, m] = monthRef.split("-").map(Number);
   const monthDate = new Date(y, m - 1, 15);
 
   useEffect(() => {
-    const refresh = () => setAttendanceTick((n) => n + 1);
+    const refresh = () => {
+      setAttendanceTick((n) => n + 1);
+    };
+    refresh();
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(ERP_ATTENDANCE_CHANGED_EVENT, refresh);
-    window.addEventListener(ERP_ATTENDANCE_PRESENCE_EVENT, refresh);
     window.addEventListener("storage", refresh);
     window.addEventListener("focus", refresh);
-    const tick = window.setInterval(() => setPresenceNow(Date.now()), 1000);
     return () => {
       window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
       window.removeEventListener(ERP_ATTENDANCE_CHANGED_EVENT, refresh);
-      window.removeEventListener(ERP_ATTENDANCE_PRESENCE_EVENT, refresh);
       window.removeEventListener("storage", refresh);
       window.removeEventListener("focus", refresh);
-      window.clearInterval(tick);
     };
-  }, []);
+  }, [todayIso]);
 
   const rows = useMemo(() => {
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
     const attendance = loadAttendance();
     const shifts = loadShifts(DEFAULT_SHIFTS);
-    const visible = isEmployeePortal && employeeId ? attendance.filter((a) => a.employeeId === employeeId) : attendance;
+    const emp = employees.find((e) => e.id === employeeId);
+    const visible =
+      isEmployeePortal && employeeId
+        ? attendance.filter((a) => a.employeeId === employeeId || attendanceBelongsToEmployee(a, emp, employeeId))
+        : attendance;
     const ids = isEmployeePortal && employeeId ? [employeeId] : undefined;
     return buildAttendanceSummaries({
       employees,
@@ -82,7 +90,9 @@ export default function AttendanceTodayPage() {
         ? counts.absent
         : status === "break"
           ? counts.onBreak
-          : counts.present
+          : status === "rest"
+            ? counts.rest
+            : counts.present
   ).filter((r) => {
     const q = search.trim();
     if (!q) return true;
@@ -123,6 +133,9 @@ export default function AttendanceTodayPage() {
         <Button variant={status === "absent" ? "default" : "outline"} size="sm" asChild>
           <Link to="/hr/attendance/today?status=absent">غائبون ({counts.absentCount})</Link>
         </Button>
+        <Button variant={status === "rest" ? "default" : "outline"} size="sm" asChild>
+          <Link to="/hr/attendance/today?status=rest">راحة مدفوعة ({counts.restCount})</Link>
+        </Button>
         <Button variant={status === "break" ? "default" : "outline"} size="sm" asChild>
           <Link to="/hr/attendance/today?status=break">في راحة ({counts.onBreakCount})</Link>
         </Button>
@@ -143,7 +156,6 @@ export default function AttendanceTodayPage() {
               key={row.employeeId}
               row={row}
               monthRef={monthRef}
-              offlineCheckout={offlineWarningFor(row.employeeId, presence, presenceNow)}
             />
           ))}
         </div>

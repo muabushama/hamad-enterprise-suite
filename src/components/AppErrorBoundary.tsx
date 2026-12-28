@@ -1,7 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 
-type Props = { children: ReactNode };
+type Props = {
+  children: ReactNode;
+  fallbackPath?: string;
+  resetKey?: string;
+  compact?: boolean;
+};
 type State = { error: Error | null };
 
 export class AppErrorBoundary extends Component<Props, State> {
@@ -9,6 +14,12 @@ export class AppErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(error: Error): State {
     return { error };
+  }
+
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
@@ -29,16 +40,20 @@ export class AppErrorBoundary extends Component<Props, State> {
 
   render() {
     if (!this.state.error) return this.props.children;
+    const fallback = this.props.fallbackPath || "/hr/attendance";
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center" dir="rtl">
+      <div
+        className={`flex flex-col items-center justify-center gap-4 p-6 text-center ${this.props.compact ? "min-h-[50vh]" : "min-h-screen"}`}
+        dir="rtl"
+      >
         <h1 className="text-xl font-bold">حصل خطأ في الصفحة</h1>
         <p className="max-w-md text-sm text-muted-foreground">
-          النظام ما اتقفلش. رجّع للصفحة أو حدّث المتصفح.
+          النظام ما اتقفلش. ارجع للحضور أو حدّث الصفحة.
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           <Button onClick={() => this.setState({ error: null })}>إعادة المحاولة</Button>
-          <Button variant="outline" onClick={() => (window.location.href = "/home")}>
-            الشاشة الرئيسية
+          <Button variant="outline" onClick={() => (window.location.href = fallback)}>
+            الحضور والانصراف
           </Button>
         </div>
       </div>

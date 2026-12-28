@@ -20,8 +20,10 @@ export function resolvePiecesPerUnit(
     if (hit && hit.piecesPerUnit > 0) return hit.piecesPerUnit;
   }
 
-  // مرادفات شائعة
+  // مرادفات شائعة — قبل الميتا عشان لو الوحدات متقفلة/فاضية الحساب يفضل صحيح
   if (/^(نص|نصف)\s*دستة$/i.test(n)) return 6;
+  if (/^دستة$/.test(n)) return 12;
+  if (/^جوز$/.test(n)) return 2;
   if (/^عروسة$/i.test(n)) return 6; // توافق قديم
   if (/^أروسة$/i.test(n)) return 6;
 
@@ -30,6 +32,89 @@ export function resolvePiecesPerUnit(
 
   const fuzzy = findUnitByName(n);
   return fuzzy?.piecesPerUnit && fuzzy.piecesPerUnit > 0 ? fuzzy.piecesPerUnit : 1;
+}
+
+/** الكمية بالقطعة الأساسية: عدد الوحدات المختارة × سعة الوحدة */
+export function qtyInBasePieces(
+  qty: number,
+  unitName: string,
+  saleUnits?: ProductSaleUnit[] | null,
+): number {
+  const q = Number(qty) || 0;
+  const pieces = Math.max(1, resolvePiecesPerUnit(unitName, saleUnits));
+  return Math.round(q * pieces * 1000) / 1000;
+}
+
+function formatUnitCount(n: number): string {
+  const rounded = Math.round(n * 1000) / 1000;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+/** 12 دستة = 1 كرتونة، حسب سعة الوحدات المسجّلة على المنتج */
+export function equivalentUnitLabels(
+  qty: number,
+  unitName: string,
+  saleUnits?: ProductSaleUnit[] | null,
+): string[] {
+  const q = Number(qty) || 0;
+  const current = String(unitName || "").trim();
+  if (!q || !current || !saleUnits?.length) return [];
+  const pieces = qtyInBasePieces(q, current, saleUnits);
+  return [...saleUnits]
+    .filter((u) => u.unitName.trim() && u.unitName.trim() !== current && u.piecesPerUnit > 0)
+    .sort((a, b) => b.piecesPerUnit - a.piecesPerUnit)
+    .map((u) => `${formatUnitCount(pieces / u.piecesPerUnit)} ${u.unitName}`);
+}
+
+function cartonUnit(saleUnits: ProductSaleUnit[]) {
+  return saleUnits.find((u) => /كرتون/.test(u.unitName));
+}
+
+/** (الطول × العرض × الارتفاع ÷ 1,000,000) × عدد الكراتين — الأبعاد بالسم والناتج بالمتر المكعب */
+export function unitShipmentVolume(
+  qty: number,
+  unitName: string,
+  saleUnits?: ProductSaleUnit[] | null,
+): { cbm: number; cartons: number; length?: number; width?: number; height?: number } | null {
+  const q = Number(qty) || 0;
+  const current = String(unitName || "").trim();
+  if (!q || !current || !saleUnits?.length) return null;
+  const selected = saleUnits.find((u) => u.unitName.trim() === current);
+  const carton = cartonUnit(saleUnits);
+  const cartons = carton
+    ? /كرتون/.test(current)
+      ? q
+      : qtyInBasePieces(q, current, saleUnits) / carton.piecesPerUnit
+    : 0;
+  if (!cartons) return null;
+  const cubicCm =
+    selected?.length && selected.width && selected.height
+      ? selected.length * selected.width * selected.height
+      : selected?.volume;
+  if (!cubicCm) return null;
+  const cbm = Math.round(((cubicCm / 1_000_000) * cartons) * 1_000_000) / 1_000_000;
+  return {
+    cbm,
+    cartons: Math.round(cartons * 1000) / 1000,
+    length: selected?.length,
+    width: selected?.width,
+    height: selected?.height,
+  };
+}
+
+/**
+ * إجمالي السطر لما سعر الشراء متسجل للقطعة:
+ * عدد الدست × 12 × سعر القطعة (مش معاملة الدستة كقطعة واحدة)
+ */
+export function lineAmountFromPiecePrice(
+  qty: number,
+  pricePerPiece: number,
+  unitName: string,
+  saleUnits?: ProductSaleUnit[] | null,
+  discount = 0,
+): number {
+  const gross = qtyInBasePieces(qty, unitName, saleUnits) * (Number(pricePerPiece) || 0);
+  return Math.max(0, gross - (Number(discount) || 0));
 }
 
 export function priceForUnit(

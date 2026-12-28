@@ -223,6 +223,18 @@ async function saveToken(workspace: string, row: Record<string, unknown>) {
   });
 }
 
+class GoogleAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GoogleAuthError";
+  }
+}
+
+function isInvalidGoogleGrant(data: { error?: string; error_description?: string }) {
+  const text = `${data.error || ""} ${data.error_description || ""}`.toLowerCase();
+  return /invalid_grant|expired|revoked|invalid_token|unauthorized/.test(text);
+}
+
 async function refreshAccess(workspace: string, refreshToken: string) {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -235,31 +247,53 @@ async function refreshAccess(workspace: string, refreshToken: string) {
     }),
   });
   const data = await res.json();
-  if (!res.ok || !data.access_token) throw new Error(data.error_description || "تعذر تجديد توكن Google");
+  if (!res.ok || !data.access_token) {
+    if (isInvalidGoogleGrant(data)) {
+      await saveToken(workspace, { access_token: null, access_expires_at: null });
+      throw new GoogleAuthError("توكن Google منتهي أو ملغي — اضغط إعادة الاتصال بحساب Google");
+    }
+    throw new Error(data.error_description || "تعذر تجديد توكن Google");
+  }
   const expires = new Date(Date.now() + Number(data.expires_in || 3500) * 1000).toISOString();
   await saveToken(workspace, { access_token: data.access_token, access_expires_at: expires, refresh_token: refreshToken });
   return String(data.access_token);
 }
 
-async function accessToken(workspace: string) {
+async function accessToken(workspace: string, forceRefresh = false) {
   const row = await loadToken(workspace);
-  if (!row?.refresh_token) throw new Error("حساب Google غير مربوط");
-  if (row.access_token && row.access_expires_at && new Date(row.access_expires_at).getTime() > Date.now() + 30_000) {
+  if (!row?.refresh_token) throw new GoogleAuthError("حساب Google غير مربوط");
+  if (
+    !forceRefresh &&
+    row.access_token &&
+    row.access_expires_at &&
+    new Date(row.access_expires_at).getTime() > Date.now() + 30_000
+  ) {
     return String(row.access_token);
   }
   return refreshAccess(workspace, String(row.refresh_token));
 }
 
 async function googleFetch(workspace: string, url: string, init: RequestInit = {}, attempt = 0): Promise<Response> {
-  const token = await accessToken(workspace);
+  const token = await accessToken(workspace, attempt > 0);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    ...((init.headers || {}) as Record<string, string>),
+  };
+  if (init.body != null) headers["Content-Type"] = headers["Content-Type"] || "application/json";
   const res = await fetch(url, {
     ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-      ...(init.headers || {}),
-    },
+    headers,
   });
+  if (res.status === 401 && attempt < 1) {
+    return googleFetch(workspace, url, init, attempt + 1);
+  }
+  if (res.status === 401 || res.status === 403) {
+    const body = await res.clone().text();
+    if (isInvalidGoogleGrant({ error: body, error_description: body })) {
+      await saveToken(workspace, { access_token: null, access_expires_at: null });
+      throw new GoogleAuthError("توكن Google منتهي أو ملغي — اضغط إعادة الاتصال بحساب Google");
+    }
+  }
   if (res.status === 429 && attempt < 4) {
     await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
     return googleFetch(workspace, url, init, attempt + 1);
@@ -277,7 +311,7 @@ function callbackUrl(req: Request) {
 async function spreadsheetTabs(workspace: string, spreadsheetId: string) {
   const meta = await googleFetch(
     workspace,
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title,gridProperties(columnCount,rowCount))`,
   );
   const info = await meta.json();
   if (!meta.ok) throw new Error(info.error?.message || "تعذر قراءة الملف");
@@ -312,7 +346,7 @@ async function readGrids(workspace: string, spreadsheetId: string, tabs: SheetTa
   const fetchValues = async (render: string) => {
     const res = await googleFetch(
       workspace,
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${new URLSearchParams([
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${new URLSearchParams([
         ...ranges.map((range) => ["ranges", range]),
         ["valueRenderOption", render],
       ])}`,
@@ -343,7 +377,7 @@ async function readGrids(workspace: string, spreadsheetId: string, tabs: SheetTa
   });
   const fmt = await googleFetch(
     workspace,
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?${new URLSearchParams([
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?${new URLSearchParams([
       ...colorRanges.map((range) => ["ranges", range]),
       ["fields", "sheets(properties(sheetId,title),data(startRow,rowData(values(effectiveFormat(backgroundColor)))))"],
     ])}`,
@@ -381,7 +415,7 @@ async function readOneGrid(workspace: string, body: Record<string, unknown>, wit
 
 async function writeValues(workspace: string, spreadsheetId: string, data: Array<{ range: string; values: unknown[][] }>) {
   if (!data.length) return;
-  const res = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`, {
+  const res = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
     method: "POST",
     body: JSON.stringify({
       valueInputOption: "USER_ENTERED",
@@ -394,7 +428,7 @@ async function writeValues(workspace: string, spreadsheetId: string, data: Array
 
 async function batchUpdate(workspace: string, spreadsheetId: string, requests: unknown[]) {
   if (!requests.length) return;
-  const res = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+  const res = await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
     method: "POST",
     body: JSON.stringify({ requests }),
   });
@@ -409,6 +443,61 @@ function employeeRowMap(grid: SheetGrid, idCol: number) {
     if (id && !rows.has(id)) rows.set(id, DATA_START_ROW + r);
   });
   return rows;
+}
+
+function normSheetCode(value: unknown) {
+  const raw = compactText(value).toLowerCase();
+  if (!raw) return "";
+  const emp = raw.match(/^emp-?0*(\d+)$/);
+  if (emp) return `emp-${emp[1]}`;
+  return raw.replace(/^0+/, "") || raw;
+}
+
+function isTotalsLine(grid: SheetGrid, r: number) {
+  const nameCol = findColumn(grid, "name", ["الاسم"]);
+  return TOTALS_NAME.test(compactText((grid.input[r] as unknown[] | undefined)?.[nameCol]));
+}
+
+function findExistingEmployeeRow(
+  grid: SheetGrid,
+  emp: { employeeId?: string; code?: string; name?: string },
+) {
+  const idCol = grid.keyRow.indexOf("employee_id");
+  const codeCol = findColumn(grid, "code", ["الكود"]);
+  const nameCol = findColumn(grid, "name", ["الاسم"]);
+  const wantId = String(emp.employeeId || "").trim();
+  const wantCode = normSheetCode(emp.code || wantId);
+  const wantName = compactText(emp.name);
+  for (let r = 0; r < grid.input.length; r += 1) {
+    if (isTotalsLine(grid, r)) continue;
+    const line = (grid.input[r] as unknown[]) || [];
+    const id = String(line[idCol] ?? "").trim();
+    const code = normSheetCode(line[codeCol]);
+    const name = compactText(line[nameCol]);
+    if (wantId && id && id === wantId) return DATA_START_ROW + r;
+    if (wantCode && code && code === wantCode) return DATA_START_ROW + r;
+    if (wantName && name && name === wantName) return DATA_START_ROW + r;
+  }
+  return 0;
+}
+
+function duplicateRowNumbers(grid: SheetGrid) {
+  const idCol = grid.keyRow.indexOf("employee_id");
+  const codeCol = findColumn(grid, "code", ["الكود"]);
+  const nameCol = findColumn(grid, "name", ["الاسم"]);
+  const seen = new Set<string>();
+  const extra: number[] = [];
+  grid.input.forEach((line, r) => {
+    if (isTotalsLine(grid, r)) return;
+    const id = String((line as unknown[])?.[idCol] ?? "").trim();
+    const code = normSheetCode((line as unknown[])?.[codeCol]);
+    const name = compactText((line as unknown[])?.[nameCol]);
+    const key = id ? `id:${id}` : code ? `code:${code}` : name ? `name:${name}` : "";
+    if (!key) return;
+    if (seen.has(key)) extra.push(DATA_START_ROW + r);
+    else seen.add(key);
+  });
+  return extra;
 }
 
 Deno.serve(async (req) => {
@@ -527,7 +616,7 @@ Deno.serve(async (req) => {
       if (!res.ok) return json({ ok: false, error: created.error?.message || "تعذر إنشاء الشيت" }, 400);
       const spreadsheetId = created.spreadsheetId as string;
       const sheetId = created.sheets?.[0]?.properties?.sheetId ?? 0;
-      await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+      await googleFetch(workspace, `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
         method: "POST",
         body: JSON.stringify({
           requests: [
@@ -560,7 +649,10 @@ Deno.serve(async (req) => {
 
     if (action === "sheets_meta") {
       const spreadsheetId = String(body.spreadsheetId || "");
-      const drive = await googleFetch(workspace, `https://www.googleapis.com/drive/v3/files/${spreadsheetId}?fields=modifiedTime,name`);
+      const drive = await googleFetch(
+        workspace,
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}?fields=modifiedTime,name&supportsAllDrives=true`,
+      );
       const file = await drive.json();
       if (!drive.ok) return json({ ok: false, error: file.error?.message || "تعذر قراءة وقت التعديل" }, 400);
       return json({ ok: true, spreadsheetId, modifiedTime: file.modifiedTime, title: file.name });
@@ -569,10 +661,10 @@ Deno.serve(async (req) => {
     if (action === "sheets_get") {
       const spreadsheetId = String(body.spreadsheetId || "");
       const { info, tabs } = await spreadsheetTabs(workspace, spreadsheetId);
-      const picked = pickTab(tabs, body);
-      const selected = picked ? [picked] : tabs;
+      const picked = pickTab(tabs, body) || tabs.find((t) => t.title === "المرتبات") || tabs[0];
+      const selected = picked ? [picked] : [];
       const grids = await readGrids(workspace, spreadsheetId, selected, body.colors !== false);
-      const drive = await googleFetch(workspace, `https://www.googleapis.com/drive/v3/files/${spreadsheetId}?fields=modifiedTime,name`);
+      const drive = await googleFetch(workspace, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}?fields=modifiedTime,name&supportsAllDrives=true`);
       const file = await drive.json();
       const sheets = grids.map((grid) => ({
         title: grid.title,
@@ -741,7 +833,9 @@ Deno.serve(async (req) => {
       if (!employeeId) return json({ ok: false, error: "employeeId مطلوب" }, 400);
       const idCol = grid.keyRow.indexOf("employee_id");
       if (idCol < 0) return json({ ok: false, error: "عمود employee_id مش موجود في الشيت" }, 400);
-      const existingRow = employeeRowMap(grid, idCol).get(employeeId);
+      const existingRow =
+        employeeRowMap(grid, idCol).get(employeeId) ||
+        findExistingEmployeeRow(grid, { employeeId, code: String(emp.code || ""), name: String(emp.name || "") });
       if (existingRow) return json({ ok: true, existing: true, row: existingRow });
       const width = Math.min(MAX_COLUMNS, Math.max(grid.headers.length, grid.keyRow.length));
       const codeCol = findColumn(grid, "code", ["الكود"]);
@@ -831,13 +925,27 @@ Deno.serve(async (req) => {
       return json({ ok: true, existing: false, row });
     }
 
+    if (action === "sheets_dedupe_employees") {
+      const { spreadsheetId, grid } = await readOneGrid(workspace, body, false);
+      const extra = duplicateRowNumbers(grid);
+      extra.sort((a, b) => b - a);
+      await batchUpdate(
+        workspace,
+        spreadsheetId,
+        extra.map((r) => ({
+          deleteDimension: { range: { sheetId: grid.sheetId, dimension: "ROWS", startIndex: r - 1, endIndex: r } },
+        })),
+      );
+      return json({ ok: true, deleted: extra.length, rows: extra });
+    }
+
     if (action === "sheets_update") {
       const spreadsheetId = String(body.spreadsheetId || "");
       const tab = String(body.tab || "المرتبات");
       const values = gridForSheetsValues(body.values);
       const current = await googleFetch(
         workspace,
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(a1(tab, `A${DATA_START_ROW}:AZ1000`))}`,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(a1(tab, `A${DATA_START_ROW}:AZ1000`))}`,
       );
       const existing = await current.json();
       if (!current.ok) return json({ ok: false, error: existing.error?.message || "تعذر قراءة الشيت قبل الكتابة" }, 400);
@@ -850,7 +958,7 @@ Deno.serve(async (req) => {
       }
       const res = await googleFetch(
         workspace,
-        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
         {
           method: "POST",
           body: JSON.stringify({
@@ -866,7 +974,7 @@ Deno.serve(async (req) => {
         const clearRange = `'${tab}'!A${writtenRows + 1}:AZ1000`;
         await googleFetch(
           workspace,
-          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(clearRange)}:clear`,
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(clearRange)}:clear`,
           { method: "POST", body: "{}" },
         );
       }
@@ -876,7 +984,7 @@ Deno.serve(async (req) => {
     if (action === "sheets_duplicate") {
       const spreadsheetId = String(body.spreadsheetId || "");
       const title = String(body.title || "مرتبات");
-      const res = await googleFetch(workspace, `https://www.googleapis.com/drive/v3/files/${spreadsheetId}/copy`, {
+      const res = await googleFetch(workspace, `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}/copy?supportsAllDrives=true`, {
         method: "POST",
         body: JSON.stringify({ name: title }),
       });
@@ -891,6 +999,8 @@ Deno.serve(async (req) => {
 
     return json({ ok: false, error: "unknown action" }, 400);
   } catch (error) {
-    return json({ ok: false, error: error instanceof Error ? error.message : "google payroll failed" }, 500);
+    const message = error instanceof Error ? error.message : "google payroll failed";
+    const auth = error instanceof GoogleAuthError || /منتهي أو ملغي|غير مربوط|invalid_grant|expired|revoked/i.test(message);
+    return json({ ok: false, error: message, auth }, auth ? 401 : 500);
   }
 });

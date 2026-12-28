@@ -9,18 +9,43 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
-import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES, employeeWorkLocationIds, loadEmployees } from "@/lib/employeesStorage";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
-import { loadLeaves, persistLeaves, newLeaveId, leaveIdEq, hoursBetweenTimes, type LeaveRecord } from "@/lib/leavesStorage";
+import {
+  loadLeaves,
+  persistLeaves,
+  newLeaveId,
+  leaveIdEq,
+  hoursBetweenTimes,
+  applyAdminLeaveEdit,
+  leaveAdminNoteText,
+  leaveOriginalRequestLabel,
+  withLeaveSnapshot,
+  type LeaveRecord,
+} from "@/lib/leavesStorage";
 import {
   loadLeaveTypes,
   DEFAULT_LEAVE_TYPES,
   employeeLeaveTypeNames,
+  employeeLeaveTypeDisplayName,
   isBreakLeaveName,
   isPermissionLeaveName,
   isTimeOffLeaveName,
+  leaveTypesForRequestKind,
+  requestKindOfType,
+  type LeaveRequestKind,
 } from "@/lib/leaveTypesStorage";
-import { BreakTimerPicker } from "@/components/hr/BreakTimerPicker";
+import { computeLeaveBalance, DEFAULT_ANNUAL_LEAVE_DAYS } from "@/lib/leaveBalance";
+import { canRequestPermissionHours, summarizeWeeklyPermission } from "@/lib/permissionBalance";
+import { logOps } from "@/lib/opsAudit";
+import { ShiftBoundTimeField } from "@/components/hr/ShiftBoundTimeField";
+import {
+  defaultPermissionWindow,
+  employeeAssignedLocations,
+  employeeAssignedShift,
+  formatClock12ar,
+  shiftUsualTimes,
+} from "@/lib/shiftClock";
 
 type LeaveForm = {
   employeeId: string;
@@ -38,19 +63,22 @@ export default function LeaveFormPage() {
   const isNew = !!useMatch({ path: "/hr/leaves/new", end: true });
   const editMatch = useMatch({ path: "/hr/leaves/:leaveId/edit", end: true });
   const leaveId = editMatch?.params.leaveId;
-  const { isEmployeePortal, employeeId, employeeName } = useAuth();
+  const { isEmployeePortal, employeeId, employeeName, hrStaffName, displayEmail } = useAuth();
+  const actor = employeeName || hrStaffName || displayEmail || "user";
 
   const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
   const policy = useMemo(() => loadHrPolicy(), []);
   const allTypes = useMemo(() => loadLeaveTypes(DEFAULT_LEAVE_TYPES).filter((t) => t.active), []);
+  const [requestKind, setRequestKind] = useState<LeaveRequestKind>("leave");
   const typeOptions = useMemo(() => {
     if (isEmployeePortal) {
-      const vis = employeeLeaveTypeNames();
-      return vis.length ? vis : ["إجازة"];
+      const vis = employeeLeaveTypeNames(requestKind);
+      return vis.length ? vis : requestKind === "permission" ? ["إذن"] : ["إجازة"];
     }
-    const names = allTypes.map((t) => t.name);
-    return [...names, "موسمية"].filter((name, index, arr) => arr.indexOf(name) === index);
-  }, [isEmployeePortal, allTypes]);
+    const names = leaveTypesForRequestKind(requestKind, false).map((t) => t.name);
+    if (requestKind === "leave") names.push("موسمية");
+    return names.filter((name, index, arr) => arr.indexOf(name) === index);
+  }, [isEmployeePortal, requestKind, allTypes]);
 
   const [ready, setReady] = useState(false);
   const [form, setForm] = useState<LeaveForm>({
@@ -68,13 +96,31 @@ export default function LeaveFormPage() {
   const [timerMinutes, setTimerMinutes] = useState(30);
   const [fromTime, setFromTime] = useState("");
   const [toTime, setToTime] = useState("");
+  const [existingRow, setExistingRow] = useState<LeaveRecord | null>(null);
+
+  const targetEmpId = isEmployeePortal ? employeeId || "" : form.employeeId;
+  const assignedShift = useMemo(() => employeeAssignedShift(targetEmpId), [targetEmpId]);
+  const assignedLocations = useMemo(() => employeeAssignedLocations(targetEmpId), [targetEmpId]);
+  const usualTimes = useMemo(() => shiftUsualTimes(assignedShift, 30), [assignedShift]);
+  const weeklyPermission = useMemo(
+    () => summarizeWeeklyPermission(targetEmpId, form.from || new Date().toISOString().slice(0, 10), undefined, leaveId),
+    [targetEmpId, form.from, leaveId],
+  );
 
   useEffect(() => {
     if (isNew) {
+      const empId = isEmployeePortal ? employeeId || "" : employees[0]?.id || "";
+      const today = new Date().toISOString().slice(0, 10);
+      const window = defaultPermissionWindow(employeeAssignedShift(empId));
       setForm((f) => ({
         ...f,
-        employeeId: isEmployeePortal ? employeeId || "" : employees[0]?.id || "",
+        employeeId: empId,
+        from: today,
+        to: today,
       }));
+      setFromTime(window.fromTime);
+      setToTime(window.toTime);
+      setExistingRow(null);
       setReady(true);
       return;
     }
@@ -84,9 +130,11 @@ export default function LeaveFormPage() {
       navigate("/hr/leaves", { replace: true });
       return;
     }
+    setExistingRow(row);
+    setRequestKind(requestKindOfType(row.type));
     setForm({
       employeeId: row.employeeId,
-      type: row.type,
+      type: isEmployeePortal ? employeeLeaveTypeDisplayName(row.type) : row.type,
       from: row.from,
       to: row.to,
       reason: row.reason || "",
@@ -97,8 +145,9 @@ export default function LeaveFormPage() {
     setDaysValue(String(row.days || ""));
     setOpenTimer(Boolean(row.openTimer));
     setTimerMinutes(row.timerMinutes || (row.hours ? Math.round(row.hours * 60) : 30));
-    setFromTime(row.fromTime || "");
-    setToTime(row.toTime || "");
+    const window = defaultPermissionWindow(employeeAssignedShift(row.employeeId));
+    setFromTime(row.fromTime || window.fromTime);
+    setToTime(row.toTime || window.toTime);
     setReady(true);
   }, [isNew, leaveId, navigate, isEmployeePortal, employeeId, employees]);
 
@@ -124,7 +173,7 @@ export default function LeaveFormPage() {
       toast.error("اختر موظفاً صحيحاً");
       return;
     }
-    const permission = isPermissionLeaveName(form.type);
+    const permission = isPermissionLeaveName(form.type) || requestKind === "permission";
     const breakOff = isBreakLeaveName(form.type);
     const timeOff = permission || breakOff || isTimeOffLeaveName(form.type);
     const today = new Date().toISOString().slice(0, 10);
@@ -171,6 +220,25 @@ export default function LeaveFormPage() {
         ? openTimer ? 0 : timerMinutes / 60
         : Number(form.hours) || 0;
     const category: LeaveRecord["category"] = timeOff ? "time_off" : "leave";
+
+    if (!timeOff) {
+      const balance = computeLeaveBalance(
+        emp || { annualLeaveDays: DEFAULT_ANNUAL_LEAVE_DAYS, joinDate: "" },
+        loadLeaves().filter((l) => !leaveIdEq(l.id, leaveId)),
+        targetEmployeeId,
+      );
+      if (finalDays > balance.remaining + 1e-9) {
+        toast.error(`الرصيد المتاح ${balance.remaining.toLocaleString("ar-EG", { maximumFractionDigits: 2 })} يوم فقط`);
+        return;
+      }
+    }
+    if (permission) {
+      const gate = canRequestPermissionHours(targetEmployeeId, from, hoursNum, loadLeaves(), leaveId);
+      if (!gate.ok) {
+        toast.error(`رصيد الأذون الأسبوعي نفد — المتبقي ${gate.remainingHours.toLocaleString("ar-EG", { maximumFractionDigits: 2 })} ساعة`);
+        return;
+      }
+    }
     const reason = form.reason.trim() || (breakOff ? (openTimer ? "راحة — تايمر مفتوح" : `راحة — ${timerMinutes} دقيقة`) : "");
     const timerFields = breakOff
       ? {
@@ -189,12 +257,13 @@ export default function LeaveFormPage() {
         : { openTimer: false, timerMinutes: undefined, fromTime: undefined, toTime: undefined };
 
     const rows = loadLeaves();
+    const storedType = isEmployeePortal && !timeOff ? "إجازة" : form.type;
     if (isNew) {
-      const next: LeaveRecord = {
+      const next = withLeaveSnapshot({
         id: newLeaveId(),
         employeeId: targetEmployeeId,
         employeeName: targetEmployeeName,
-        type: isEmployeePortal && !timeOff ? "إجازة" : permission ? "إذن" : form.type,
+        type: storedType,
         from,
         to,
         days: timeOff ? 0 : finalDays,
@@ -203,32 +272,54 @@ export default function LeaveFormPage() {
         payType: form.payType,
         seasonalHolidayId: form.seasonalHolidayId || undefined,
         hours: timeOff ? hoursNum || undefined : undefined,
+        requestedHours: permission ? hoursNum : undefined,
         category,
+        shiftId: emp?.shiftId || assignedShift?.id,
+        workLocationIds: employeeWorkLocationIds(emp),
         ...timerFields,
-      };
+      });
       persistLeaves([next, ...rows]);
+      logOps({
+        module: "الإجازات",
+        action: "إضافة",
+        recordId: String(next.id),
+        by: actor,
+        summary: permission ? `طلب إذن ${hoursNum} ساعة` : `طلب إجازة ${finalDays} أيام`,
+        after: next,
+      });
       toast.success(permission ? "تم حفظ طلب الإذن" : breakOff ? "تم حفظ طلب الراحة" : "تم حفظ طلب الإجازة");
     } else {
       persistLeaves(
-        rows.map((r) =>
-          leaveIdEq(r.id, leaveId)
-            ? {
-                ...r,
-                employeeId: targetEmployeeId,
-                employeeName: targetEmployeeName,
-                type: permission ? "إذن" : form.type,
-                from,
-                to,
-                days: timeOff ? 0 : finalDays,
-                reason,
-                payType: form.payType,
-                seasonalHolidayId: form.seasonalHolidayId || undefined,
-                hours: timeOff ? hoursNum || undefined : undefined,
-                category,
-                ...timerFields,
-              }
-            : r
-        )
+        rows.map((r) => {
+          if (!leaveIdEq(r.id, leaveId)) return r;
+          const patch: Partial<LeaveRecord> = {
+            employeeId: targetEmployeeId,
+            employeeName: targetEmployeeName,
+            type: storedType,
+            from,
+            to,
+            days: timeOff ? 0 : finalDays,
+            reason,
+            payType: form.payType,
+            seasonalHolidayId: form.seasonalHolidayId || undefined,
+            hours: timeOff ? hoursNum || undefined : undefined,
+            category,
+            shiftId: emp?.shiftId || assignedShift?.id,
+            workLocationIds: employeeWorkLocationIds(emp),
+            ...timerFields,
+          };
+          const next = isEmployeePortal ? { ...r, ...patch } : applyAdminLeaveEdit(r, patch, actor);
+          logOps({
+            module: "الإجازات",
+            action: "تعديل",
+            recordId: String(r.id),
+            by: actor,
+            summary: leaveAdminNoteText(next) || (permission ? "تعديل إذن" : "تعديل إجازة"),
+            before: r,
+            after: next,
+          });
+          return next;
+        }),
       );
       toast.success(permission ? "تم تعديل طلب الإذن" : breakOff ? "تم تعديل طلب الراحة" : "تم تعديل طلب الإجازة");
     }
@@ -250,17 +341,26 @@ export default function LeaveFormPage() {
 
       <h1 className="text-2xl font-bold">
         {isNew
-          ? isPermissionLeaveName(form.type)
+          ? requestKind === "permission"
             ? "طلب إذن"
             : isBreakLeaveName(form.type)
               ? "طلب راحة"
               : "طلب إجازة جديد"
-          : isPermissionLeaveName(form.type)
+          : requestKind === "permission"
             ? "تعديل طلب إذن"
             : isBreakLeaveName(form.type)
               ? "تعديل طلب الراحة"
               : "تعديل طلب إجازة"}
       </h1>
+      <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm font-bold">
+        نوع الطلب المحدد: {requestKind === "permission" ? `إذن — ${form.type}` : `إجازة — ${employeeLeaveTypeDisplayName(form.type)}`}
+      </p>
+      {existingRow && (leaveOriginalRequestLabel(existingRow) || leaveAdminNoteText(existingRow)) ? (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs space-y-1">
+          {leaveOriginalRequestLabel(existingRow) ? <p>{leaveOriginalRequestLabel(existingRow)}</p> : null}
+          {leaveAdminNoteText(existingRow) ? <p className="font-medium">{leaveAdminNoteText(existingRow)}</p> : null}
+        </div>
+      ) : null}
 
       <FormCard title="البيانات">
           {!isEmployeePortal && (
@@ -268,7 +368,12 @@ export default function LeaveFormPage() {
               <Label>الموظف</Label>
               <Select
                 value={form.employeeId}
-                onValueChange={(v) => setForm((f) => ({ ...f, employeeId: v }))}
+                onValueChange={(v) => {
+                  const window = defaultPermissionWindow(employeeAssignedShift(v));
+                  setForm((f) => ({ ...f, employeeId: v }));
+                  setFromTime((cur) => cur || window.fromTime);
+                  setToTime((cur) => cur || window.toTime);
+                }}
               >
                 <SelectTrigger>
                   <SelectValue placeholder="اختر موظف" />
@@ -285,13 +390,36 @@ export default function LeaveFormPage() {
           )}
 
           <div>
-            <Label>{isEmployeePortal ? "نوع الطلب" : "نوع الإجازة / التصنيف (للإدارة)"}</Label>
+            <Label>تصنيف الطلب</Label>
+            <Select
+              value={requestKind}
+              onValueChange={(v) => {
+                const kind = v as LeaveRequestKind;
+                setRequestKind(kind);
+                const first = kind === "permission"
+                  ? (isEmployeePortal ? employeeLeaveTypeNames("permission")[0] : leaveTypesForRequestKind("permission")[0]?.name) || "إذن"
+                  : (isEmployeePortal ? employeeLeaveTypeNames("leave")[0] : "إجازة") || "إجازة";
+                setForm((f) => ({ ...f, type: first }));
+              }}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="leave">إجازة</SelectItem>
+                <SelectItem value="permission">إذن</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div>
+            <Label>{requestKind === "permission" ? "نوع الإذن" : isEmployeePortal ? "نوع الإجازة" : "نوع الإجازة / التصنيف (للإدارة)"}</Label>
             {isEmployeePortal ? (
               <p className="text-xs font-bold text-zinc-800 mb-1">
-                اختَر «إجازة» بالتقويم، أو «راحة» بتايمر، أو «إذن» من الساعة للساعة مع السبب.
+                اختَر «إجازة» من التقويم، أو «إذن» من ساعة لساعة حسب شيفتك. الراحة من شاشة الحضور والانصراف.
               </p>
             ) : (
-              <p className="text-xs text-muted-foreground mb-1">يمكن تغيير النوع بعد التقديم (مثلاً غير مدفوعة) أو تأجيل الطلب.</p>
+              <p className="text-xs text-muted-foreground mb-1">عند اختيار إجازة تظهر أنواع الإجازات فقط، وعند اختيار إذن تظهر الأذون فقط.</p>
             )}
             <Select
               value={form.type}
@@ -300,9 +428,14 @@ export default function LeaveFormPage() {
                 setForm((f) => ({
                   ...f,
                   type: v,
-                  from: isPermissionLeaveName(v) ? f.from || today : f.from,
-                  to: isPermissionLeaveName(v) ? f.to || f.from || today : f.to,
+                  from: f.from || today,
+                  to: f.to || f.from || today,
                 }));
+                if (isPermissionLeaveName(v) && (!fromTime || !toTime)) {
+                  const window = defaultPermissionWindow(assignedShift);
+                  setFromTime((cur) => cur || window.fromTime);
+                  setToTime((cur) => cur || window.toTime);
+                }
               }}
             >
               <SelectTrigger>
@@ -346,19 +479,27 @@ export default function LeaveFormPage() {
             </div>
           )}
 
-          {isEmployeePortal && isBreakLeaveName(form.type) ? (
-            <BreakTimerPicker
-              openTimer={openTimer}
-              minutes={timerMinutes}
-              onChange={(next) => {
-                setOpenTimer(next.openTimer);
-                setTimerMinutes(next.minutes || 30);
-              }}
-            />
-          ) : isPermissionLeaveName(form.type) ? (
+          {isEmployeePortal && (
+            <div className="rounded-md border bg-muted/30 p-3 space-y-1 text-sm">
+              <p>
+                <span className="text-muted-foreground">الشيفت المرتبط: </span>
+                {assignedShift
+                  ? `${assignedShift.name} — يبدأ ${formatClock12ar(assignedShift.startTime)} إلى ${formatClock12ar(assignedShift.endTime)}`
+                  : "غير معيّن من الإدارة"}
+              </p>
+              <p>
+                <span className="text-muted-foreground">أماكن العمل: </span>
+                {assignedLocations.length
+                  ? assignedLocations.map((l) => l.name).join(" · ")
+                  : "غير معيّنة من الإدارة"}
+              </p>
+            </div>
+          )}
+
+          {requestKind === "permission" || isPermissionLeaveName(form.type) ? (
             <>
               <div>
-                <Label>اليوم</Label>
+                <Label>اليوم (التقويم)</Label>
                 <Input
                   type="date"
                   value={form.from}
@@ -366,16 +507,30 @@ export default function LeaveFormPage() {
                 />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <Label>من الساعة</Label>
-                  <Input type="time" value={fromTime} onChange={(e) => setFromTime(e.target.value)} />
-                </div>
-                <div>
-                  <Label>إلى الساعة</Label>
-                  <Input type="time" value={toTime} onChange={(e) => setToTime(e.target.value)} />
-                </div>
+                <ShiftBoundTimeField
+                  label="من الساعة"
+                  value={fromTime}
+                  options={usualTimes}
+                  onChange={setFromTime}
+                />
+                <ShiftBoundTimeField
+                  label="إلى الساعة"
+                  value={toTime}
+                  options={usualTimes}
+                  onChange={setToTime}
+                />
               </div>
-              <p className="text-xs font-bold text-zinc-800">اختَر من الساعة كام للساعة كام، ثم اكتب سبب الإذن تحت.</p>
+              <p className="text-xs font-bold text-zinc-800">
+                الوقت الافتراضي بداية شيفتك
+                {assignedShift ? ` (${formatClock12ar(assignedShift.startTime)})` : " (10:00 صباحاً)"}
+                . اختَر من القائمة أو اكتب يدوياً مثل 1:30 PM.
+              </p>
+              {!isEmployeePortal ? (
+                <p className="text-xs text-muted-foreground">
+                  رصيد الإذن هذا الأسبوع: {weeklyPermission.remainingHours.toLocaleString("ar-EG", { maximumFractionDigits: 2 })} من {weeklyPermission.allowanceHours} ساعة
+                  ({weeklyPermission.weekStart} → {weeklyPermission.weekEnd}).
+                </p>
+              ) : null}
             </>
           ) : (
             <>
@@ -404,7 +559,7 @@ export default function LeaveFormPage() {
               )}
               {isTimeOffLeaveName(form.type) && !isPermissionLeaveName(form.type) && (
                 <div>
-                  <Label>عدد الساعات (انصراف مبكر / منتصف اليوم)</Label>
+                  <Label>عدد ساعات الإذن</Label>
                   <Input
                     type="number"
                     min={0.25}

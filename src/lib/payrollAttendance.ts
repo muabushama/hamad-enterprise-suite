@@ -8,6 +8,8 @@ import { getDemoAttendance } from "@/lib/payrollDemoData";
 import { DEFAULT_SHIFTS, loadShifts } from "@/lib/shiftsStorage";
 import { overtimeFromHours, n as parseNum } from "@/lib/islamPayrollEngine";
 import { aggregateDayMetrics, groupAttendanceByDate, hasCheckIn, openSessionOf } from "@/lib/attendanceSessions";
+import { isPaidWeeklyOrOfficialRest } from "@/lib/egyptHolidays";
+import { loadHrPolicy } from "@/lib/hrPolicyStorage";
 
 export type AttendancePayrollSummary = {
   employeeId: string;
@@ -75,9 +77,10 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
     const start = from > monthStart ? from : monthStart;
     const end = to < monthEnd ? to : monthEnd;
     if (end >= start) {
-      // نعدّ أيام العمل فقط — الجمعة عطلة ولا تُخصم كغياب.
+      const holidays = loadHrPolicy().companyHolidays;
       for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        if (d.getDay() !== 5) unpaidLeaveDays += 1;
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        if (!isPaidWeeklyOrOfficialRest(iso, holidays)) unpaidLeaveDays += 1;
       }
     }
   }
@@ -121,10 +124,11 @@ export function attendanceSummaryForPeriod(employeeId: string, periodKey: string
 export function workingDaysInMonth(periodKey: string): number {
   const [y, m] = periodKey.split("-").map(Number);
   const last = new Date(y, m, 0).getDate();
+  const holidays = loadHrPolicy().companyHolidays;
   let days = 0;
   for (let d = 1; d <= last; d++) {
-    const wd = new Date(y, m - 1, d).getDay();
-    if (wd !== 5) days += 1;
+    const iso = `${periodKey}-${String(d).padStart(2, "0")}`;
+    if (!isPaidWeeklyOrOfficialRest(iso, holidays)) days += 1;
   }
   return days;
 }

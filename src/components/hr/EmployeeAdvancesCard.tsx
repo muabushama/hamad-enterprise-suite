@@ -14,13 +14,17 @@ import {
   advanceStatusLabel,
   createAdvanceRequest,
   decideAdvanceRequest,
+  employeeDebtSummary,
   endDateFromPlan,
   installmentFromPercent,
   loadAdvanceRequests,
   monthsCovered,
+  recordAdvanceCashPayment,
   requestsForEmployee,
   suggestMonthlyInstallment,
   updateAdvancePlan,
+  deleteAdvanceRequest,
+  archiveAdvance,
   type AdvanceDeductMode,
   type AdvanceRequest,
 } from "@/lib/payrollAdvances";
@@ -98,11 +102,13 @@ function ApprovePlanFields({
   salary,
   plan,
   setPlan,
+  canSetPaymentMethod = true,
 }: {
   amount: number;
   salary: number;
   plan: AdvancePlanDraft;
   setPlan: (next: AdvancePlanDraft) => void;
+  canSetPaymentMethod?: boolean;
 }) {
   const monthsNum = Math.max(1, Math.floor(Number(plan.months) || 1));
   const computedPercent = plan.deductMode === "percent" ? installmentFromPercent(salary, n(plan.percent)) : plan.installment;
@@ -110,16 +116,20 @@ function ApprovePlanFields({
 
   return (
     <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-      <p className="text-[11px] text-muted-foreground">
-        الخطة دي لهذا الموظف وهذا الطلب فقط. الراتب الحالي {salary > 0 ? fmtMoney(salary) : "غير مسجّل"}.
-      </p>
-      <div className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2">
-        <div>
-          <Label className="text-xs">سحب القسط من المرتب</Label>
-          <p className="text-[11px] text-muted-foreground">لو اتقفلت، السلفة تتقيد من غير خصم تلقائي</p>
-        </div>
-        <Switch checked={plan.deductFromSalary} onCheckedChange={(v) => setPlan({ ...plan, deductFromSalary: v })} />
-      </div>
+      {canSetPaymentMethod ? (
+        <>
+          <p className="text-[11px] text-muted-foreground">
+            الخطة دي لهذا الموظف وهذا الطلب فقط. الراتب الحالي {salary > 0 ? fmtMoney(salary) : "غير مسجّل"}.
+          </p>
+          <div className="flex items-center justify-between gap-3 rounded-md border bg-background px-3 py-2">
+            <div>
+              <Label className="text-xs">طريقة السداد: خصم من المرتب</Label>
+              <p className="text-[11px] text-muted-foreground">لو اتقفلت = سداد نقدي بدون خصم تلقائي من المرتب</p>
+            </div>
+            <Switch checked={plan.deductFromSalary} onCheckedChange={(v) => setPlan({ ...plan, deductFromSalary: v })} />
+          </div>
+        </>
+      ) : null}
       <div className="grid gap-2 sm:grid-cols-2">
         <div>
           <Label className="text-xs">عدد أشهر السداد</Label>
@@ -175,18 +185,20 @@ function ApprovePlanFields({
             }}
           />
         </div>
-        <div>
-          <Label className="text-xs">طريقة القسط</Label>
-          <select
-            className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-            value={plan.deductMode}
-            onChange={(e) => setPlan({ ...plan, deductMode: e.target.value === "percent" ? "percent" : "amount" })}
-          >
-            <option value="amount">مبلغ ثابت شهرياً</option>
-            <option value="percent">نسبة من مرتب الموظف</option>
-          </select>
-        </div>
-        {plan.deductMode === "percent" ? (
+        {canSetPaymentMethod ? (
+          <div>
+            <Label className="text-xs">طريقة القسط</Label>
+            <select
+              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+              value={plan.deductMode}
+              onChange={(e) => setPlan({ ...plan, deductMode: e.target.value === "percent" ? "percent" : "amount" })}
+            >
+              <option value="amount">مبلغ ثابت شهرياً</option>
+              <option value="percent">نسبة من مرتب الموظف</option>
+            </select>
+          </div>
+        ) : null}
+        {canSetPaymentMethod && plan.deductMode === "percent" ? (
           <div>
             <Label className="text-xs">النسبة من المرتب %</Label>
             <Input
@@ -209,11 +221,17 @@ function ApprovePlanFields({
           </div>
         )}
       </div>
-      <p className="text-[11px] font-medium">
-        {plan.deductFromSalary
-          ? `هيتخصم ${fmtMoney(n(plan.deductMode === "percent" ? computedPercent : plan.installment))} شهرياً من ${plan.startDate || "—"} إلى ${previewEnd || "—"}`
-          : `هتتقيد السلفة من غير خصم من المرتب · ${plan.startDate || "—"} → ${previewEnd || "—"}`}
-      </p>
+      {canSetPaymentMethod ? (
+        <p className="text-[11px] font-medium">
+          {plan.deductFromSalary
+            ? `هيتخصم ${fmtMoney(n(plan.deductMode === "percent" ? computedPercent : plan.installment))} شهرياً من ${plan.startDate || "—"} إلى ${previewEnd || "—"}`
+            : `هتتقيد السلفة من غير خصم من المرتب · ${plan.startDate || "—"} → ${previewEnd || "—"}`}
+        </p>
+      ) : (
+        <p className="text-[11px] text-muted-foreground">
+          شهرياً من {plan.startDate || "—"} إلى {previewEnd || "—"}
+        </p>
+      )}
     </div>
   );
 }
@@ -252,6 +270,8 @@ export function EmployeeAdvancesCard({
   const [tick, setTick] = useState(0);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
+  const [empPlan, setEmpPlan] = useState<AdvancePlanDraft>(() => emptyPlan(0, employeeSalaryAmount(employeeId, employeeName)));
+  const debtSummary = useMemo(() => employeeDebtSummary(employeeId), [employeeId, tick]);
   const requests = useMemo(() => requestsForEmployee(employeeId), [employeeId, tick]);
   const debts = useMemo(
     () => loadEmployeeDebts().filter((d) => d.employeeId === employeeId && n(d.remaining) > 0),
@@ -278,11 +298,22 @@ export function EmployeeAdvancesCard({
       toast.error("أدخل مبلغ السلفة");
       return;
     }
+    const planError = validatePlan({ ...empPlan, deductFromSalary: true });
+    if (planError && (empPlan.months || empPlan.installment || empPlan.endDate)) {
+      toast.error(planError);
+      return;
+    }
     createAdvanceRequest({
       employeeId,
       employeeName,
       amount,
       reason,
+      months: Number(empPlan.months) || undefined,
+      monthlyInstallment: empPlan.installment,
+      startDate: empPlan.startDate,
+      endDate: empPlan.endDate,
+      deductMode: "amount",
+      by: actor || employeeName,
     });
     setAmount("");
     setReason("");
@@ -297,6 +328,11 @@ export function EmployeeAdvancesCard({
         <CardTitle className="text-sm">السلف والمديونية</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        <div className="grid gap-2 rounded-xl border bg-amber-50/70 p-3 text-xs sm:grid-cols-3">
+          <p>إجمالي الديون السابقة: <span className="font-bold">{fmtMoney(debtSummary.total)}</span></p>
+          <p>المستقطع / المحصّل: <span className="font-bold">{fmtMoney(debtSummary.deducted)}</span></p>
+          <p>المتبقي: <span className="font-bold">{fmtMoney(debtSummary.remaining)}</span></p>
+        </div>
         {canRequest ? (
           <div className="grid gap-2 rounded-xl border bg-muted/30 p-3 sm:grid-cols-2">
             <div>
@@ -307,9 +343,15 @@ export function EmployeeAdvancesCard({
               <Label className="text-xs">السبب</Label>
               <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="سبب الطلب" />
             </div>
-            <p className="sm:col-span-2 text-[11px] text-muted-foreground">
-              الإدارة تعتمد أو ترفض، وتحدد لهذا الطلب فقط مدة السداد والتواريخ وهل يتخصم من المرتب بمبلغ أو نسبة.
-            </p>
+            <div className="sm:col-span-2">
+              <ApprovePlanFields
+                amount={n(amount)}
+                salary={employeeSalaryAmount(employeeId, employeeName)}
+                plan={empPlan}
+                setPlan={setEmpPlan}
+                canSetPaymentMethod={false}
+              />
+            </div>
             <Button className="sm:col-span-2" type="button" onClick={submit}>
               طلب سلفة
             </Button>
@@ -366,10 +408,10 @@ function RequestCard({
 }) {
   const salary = employeeSalaryAmount(r.employeeId, r.employeeName);
   const [plan, setPlan] = useState<AdvancePlanDraft>(() =>
-    r.status === "pending" ? emptyPlan(n(r.amount), salary) : planFromRequest(r, salary),
+    r.status === "pending" ? planFromRequest(r, salary) : planFromRequest(r, salary),
   );
-  const [editing, setEditing] = useState(r.status === "pending");
 
+  const [cashAmount, setCashAmount] = useState("");
   const apply = (mode: "approve" | "update") => {
     const error = validatePlan(plan);
     if (error) {
@@ -377,12 +419,15 @@ function RequestCard({
       return;
     }
     const payload = draftToApproval(plan);
-    if (mode === "approve") decideAdvanceRequest(r.id, "approved", actor, payload);
-    else updateAdvancePlan(r.id, actor, payload);
+    if (mode === "approve") {
+      decideAdvanceRequest(r.id, "approved", actor, payload);
+      toast.success("تم اعتماد السلفة بجدول السداد الخاص بالموظف");
+    } else {
+      updateAdvancePlan(r.id, actor, payload, { allowApproved: true });
+      toast.success("تم تعديل السلفة");
+    }
     refreshPayrollFromDebts(payload.startDate, payload.endDate);
     onChanged();
-    setEditing(false);
-    toast.success(mode === "approve" ? "تم اعتماد السلفة بجدول السداد الخاص بالموظف" : "تم تحديث جدول السداد لهذا الموظف");
   };
 
   return (
@@ -418,30 +463,97 @@ function RequestCard({
             >
               رفض
             </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              className="h-7 px-2"
+              type="button"
+              onClick={() => {
+                if (!window.confirm("حذف طلب السلفة؟")) return;
+                deleteAdvanceRequest(r.id, actor);
+                notifyPayrollAdvancesChanged();
+                onChanged();
+                toast.success("تم حذف الطلب");
+              }}
+            >
+              حذف
+            </Button>
           </div>
         </>
       ) : null}
       {canReview && r.status === "approved" ? (
-        editing ? (
-          <>
-            <ApprovePlanFields amount={n(r.amount)} salary={salary} plan={plan} setPlan={setPlan} />
-            <div className="flex gap-1">
-              <Button size="sm" className="h-7 px-2" type="button" onClick={() => apply("update")}>
-                حفظ الجدول
-              </Button>
-              <Button size="sm" variant="outline" className="h-7 px-2" type="button" onClick={() => setEditing(false)}>
-                إلغاء
-              </Button>
-            </div>
-          </>
-        ) : (
-          <Button size="sm" variant="outline" className="h-7 px-2" type="button" onClick={() => {
-            setPlan(planFromRequest(r, salary));
-            setEditing(true);
-          }}>
-            تعديل جدول هذا الموظف
-          </Button>
-        )
+        <div className="space-y-2 rounded-md border bg-muted/20 p-2">
+          <ApprovePlanFields amount={n(r.amount)} salary={salary} plan={plan} setPlan={setPlan} />
+          <div className="flex flex-wrap gap-1">
+            <Button size="sm" className="h-7 px-2" type="button" onClick={() => apply("update")}>
+              حفظ التعديل
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2"
+              type="button"
+              onClick={() => {
+                archiveAdvance(r.id, actor, "collecting");
+                notifyPayrollAdvancesChanged();
+                onChanged();
+                toast.success("تم النقل إلى أرشيف تحت التحصيل");
+              }}
+            >
+              أرشيف تحت التحصيل
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2"
+              type="button"
+              onClick={() => {
+                archiveAdvance(r.id, actor, "collected");
+                notifyPayrollAdvancesChanged();
+                onChanged();
+                toast.success("تم النقل إلى أرشيف تم التحصيل");
+              }}
+            >
+              أرشيف تم التحصيل
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              className="h-7 px-2"
+              type="button"
+              onClick={() => {
+                if (!window.confirm("حذف هذه السلفة ومديونيتها؟")) return;
+                deleteAdvanceRequest(r.id, actor);
+                notifyPayrollAdvancesChanged();
+                onChanged();
+                toast.success("تم حذف السلفة");
+              }}
+            >
+              حذف
+            </Button>
+          </div>
+          <div className="flex gap-2">
+            <Input value={cashAmount} onChange={(e) => setCashAmount(e.target.value)} placeholder="مبلغ التحصيل النقدي" />
+            <Button
+              size="sm"
+              className="h-8"
+              type="button"
+              onClick={() => {
+                if (n(cashAmount) <= 0) {
+                  toast.error("أدخل مبلغ التحصيل");
+                  return;
+                }
+                recordAdvanceCashPayment(r.id, n(cashAmount), actor);
+                notifyPayrollAdvancesChanged();
+                onChanged();
+                setCashAmount("");
+                toast.success("تم تسجيل التحصيل النقدي");
+              }}
+            >
+              تحصيل نقدي
+            </Button>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -475,7 +587,7 @@ export function AdminAdvanceInbox({
       const next = { ...prev };
       for (const r of pending) {
         if (next[r.id]) continue;
-        next[r.id] = emptyPlan(n(r.amount), employeeSalaryAmount(r.employeeId, r.employeeName));
+        next[r.id] = planFromRequest(r, employeeSalaryAmount(r.employeeId, r.employeeName));
       }
       return next;
     });
@@ -505,7 +617,8 @@ export function AdminAdvanceInbox({
       <CardContent className="space-y-3">
         {pending.map((r: AdvanceRequest) => {
           const salary = employeeSalaryAmount(r.employeeId, r.employeeName);
-          const plan = plans[r.id] || emptyPlan(n(r.amount), salary);
+          const plan = plans[r.id] || planFromRequest(r, salary);
+          const debt = employeeDebtSummary(r.employeeId);
           return (
             <div key={r.id} className="space-y-2 rounded-lg border p-3 text-xs">
               <div>
@@ -513,6 +626,9 @@ export function AdminAdvanceInbox({
                 <p className="text-muted-foreground">
                   مبلغ الطلب {fmtMoney(n(r.amount))} · {r.requestDate}
                   {r.reason ? ` · ${r.reason}` : ""}
+                </p>
+                <p className="mt-1 text-amber-800">
+                  مديونية سابقة: إجمالي {fmtMoney(debt.total)} · مدفوع {fmtMoney(debt.paid)} · متبقي {fmtMoney(debt.remaining)}
                 </p>
               </div>
               {canEdit ? (
@@ -536,6 +652,7 @@ export function AdminAdvanceInbox({
                         decideAdvanceRequest(r.id, "rejected", actor);
                         notifyPayrollAdvancesChanged();
                         setTick((t) => t + 1);
+                        toast.message("تم رفض الطلب");
                       }}
                     >
                       رفض

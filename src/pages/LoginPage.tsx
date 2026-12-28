@@ -9,18 +9,17 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { LogIn, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { APP_LOGO_SRC } from "@/lib/branding";
-import { clearRememberedLogin, loadRememberedLogin, saveRememberedLogin } from "@/lib/loginRemember";
 import { SiteFooter } from "@/components/SiteFooter";
 import { LoginBike, LOGIN_BIKE_DURATION_MS } from "@/components/LoginBike";
+import { readRememberedLoginId, setRememberSession, writeRememberedLoginId } from "@/lib/loginRemember";
 import "./loginPage.css";
 
 export default function LoginPage() {
   const { signIn } = useAuth();
   const navigate = useNavigate();
-  const remembered = loadRememberedLogin();
-  const [email, setEmail] = useState(remembered?.email || "");
-  const [password, setPassword] = useState(remembered?.password || "");
-  const [rememberMe, setRememberMe] = useState(!!remembered);
+  const [email, setEmail] = useState(() => readRememberedLoginId());
+  const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(() => Boolean(readRememberedLoginId()));
   const [loading, setLoading] = useState(false);
   const [riding, setRiding] = useState(false);
   const [spot, setSpot] = useState({ x: 50, y: 22 });
@@ -43,11 +42,15 @@ export default function LoginPage() {
     setLoading(true);
     const skipBike =
       typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      (window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        Boolean((window as Window & { TemnaDevice?: unknown }).TemnaDevice));
     if (!skipBike) {
       setRiding(true);
       await new Promise((resolve) => window.setTimeout(resolve, LOGIN_BIKE_DURATION_MS));
     }
+    setRememberSession(remember);
+    if (remember) writeRememberedLoginId(email);
+    else writeRememberedLoginId(null);
     const { error } = await signIn(email, password);
     if (error) {
       setRiding(false);
@@ -57,8 +60,6 @@ export default function LoginPage() {
       );
       return;
     }
-    if (rememberMe) saveRememberedLogin(email, password);
-    else clearRememberedLogin();
     toast.success("تم تسجيل الدخول بنجاح");
     const mode = (() => {
       try {
@@ -69,7 +70,7 @@ export default function LoginPage() {
         return "";
       }
     })();
-    navigate(mode === "employee" || mode === "hr" ? "/home" : "/");
+    navigate(mode === "employee" ? "/hr/attendance" : mode === "hr" ? "/home" : "/");
   };
 
   return (
@@ -115,7 +116,7 @@ export default function LoginPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="relative z-10">
-              <form onSubmit={handleSubmit} className="space-y-4">
+              <form onSubmit={handleSubmit} className="space-y-4" autoComplete={remember ? "on" : "off"}>
                 <div className="login-field" style={{ animationDelay: "0.34s" }}>
                   <Label htmlFor="email">البريد الإلكتروني</Label>
                   <div className="login-input-shell">
@@ -123,7 +124,7 @@ export default function LoginPage() {
                       id="email"
                       type="text"
                       inputMode="email"
-                      autoComplete="username"
+                      autoComplete={remember ? "username" : "off"}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="البريد أو كود الموظف مثل EMP-011"
@@ -138,6 +139,7 @@ export default function LoginPage() {
                     <Input
                       id="password"
                       type="password"
+                      autoComplete={remember ? "current-password" : "off"}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
@@ -147,15 +149,16 @@ export default function LoginPage() {
                   </div>
                 </div>
                 <label
-                  className="login-field flex cursor-pointer items-center gap-2"
+                  htmlFor="remember-me"
+                  className="flex items-center gap-2 text-sm text-muted-foreground cursor-pointer select-none"
                   style={{ animationDelay: "0.56s" }}
                 >
                   <Checkbox
-                    checked={rememberMe}
-                    onCheckedChange={(v) => setRememberMe(v === true)}
                     id="remember-me"
+                    checked={remember}
+                    onCheckedChange={(v) => setRemember(v === true)}
                   />
-                  <span className="text-sm font-extrabold text-zinc-950">تذكرني على هذا الجهاز</span>
+                  تذكرني على هذا الجهاز
                 </label>
                 <Button
                   type="submit"

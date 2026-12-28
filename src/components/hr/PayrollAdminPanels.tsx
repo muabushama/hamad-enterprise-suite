@@ -19,6 +19,9 @@ import { ERP_EMPLOYEES_CHANGED_EVENT, loadEmployees } from "@/lib/employeesStora
 import { fmtMoney, n, type TaxBracket } from "@/lib/islamPayrollEngine";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
 import { AdminAdvanceInbox } from "@/components/hr/EmployeeAdvancesCard";
+import { archiveAdvance, deleteAdvanceRequest, loadAdvanceRequests } from "@/lib/payrollAdvances";
+import { notifyPayrollAdvancesChanged } from "@/lib/payrollStorage";
+import { logOps } from "@/lib/opsAudit";
 
 export function PayrollSettingsPanel({
   onSaved,
@@ -334,6 +337,7 @@ export function PayrollCustomItemsPanel({ canEdit, onChanged }: { canEdit: boole
 export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { canEdit: boolean; actor?: string; onChanged?: () => void }) {
   const [rows, setRows] = useState<EmployeeDebt[]>(() => loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
   const [employees, setEmployees] = useState(() => loadEmployees([]));
+  const requests = loadAdvanceRequests();
 
   useEffect(() => {
     const refresh = () => {
@@ -341,12 +345,25 @@ export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { can
       setRows(loadEmployeeDebts().filter((d) => !isPayrollDemoId(d.employeeId)));
     };
     window.addEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
-    return () => window.removeEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
+    window.addEventListener("erp-payroll-advances-updated", refresh);
+    return () => {
+      window.removeEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
+      window.removeEventListener("erp-payroll-advances-updated", refresh);
+    };
   }, []);
 
-  const persist = (next: EmployeeDebt[]) => {
+  const persist = (next: EmployeeDebt[], summary?: string) => {
     setRows(next);
     saveEmployeeDebts(next);
+    if (summary) {
+      logOps({
+        module: "السلف",
+        action: "تعديل",
+        recordId: "debts",
+        by: actor,
+        summary,
+      });
+    }
     onChanged?.();
   };
 
@@ -372,20 +389,23 @@ export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { can
                 toast.error("أضف موظفين أولاً");
                 return;
               }
-              persist([
-                ...rows,
-                {
-                  id: `DB-${Date.now()}`,
-                  employeeId: e.id,
-                  employeeName: e.name,
-                  total: "0",
-                  paid: "0",
-                  monthlyInstallment: "0",
-                  remaining: "0",
-                  startDate: "",
-                  endDate: "",
-                },
-              ]);
+              persist(
+                [
+                  ...rows,
+                  {
+                    id: `DB-${Date.now()}`,
+                    employeeId: e.id,
+                    employeeName: e.name,
+                    total: "0",
+                    paid: "0",
+                    monthlyInstallment: "0",
+                    remaining: "0",
+                    startDate: "",
+                    endDate: "",
+                  },
+                ],
+                `إضافة مديونية يدوية لـ ${e.name}`,
+              );
             }}
           >
             مديونية جديدة
@@ -403,15 +423,19 @@ export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { can
               <th className="p-1">المتبقي</th>
               <th className="p-1">من</th>
               <th className="p-1">إلى</th>
+              <th className="p-1">إجراءات</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((d) => (
+            {rows.map((d) => {
+              const linked = requests.find((r) => r.debtId === d.id || (r.employeeId === d.employeeId && r.status === "approved"));
+              const editable = canEdit;
+              return (
               <tr key={d.id} className="border-b">
                 <td className="p-1">
                   <select
                     className="h-8 w-full rounded border bg-background"
-                    disabled={!canEdit}
+                    disabled={!editable}
                     value={d.employeeId}
                     onChange={(e) => {
                       const emp = employees.find((x) => x.id === e.target.value);
@@ -428,7 +452,7 @@ export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { can
                 {(["total", "paid", "monthlyInstallment"] as const).map((k) => (
                   <td key={k} className="p-1">
                     <Input
-                      disabled={!canEdit}
+                      disabled={!editable}
                       value={d[k]}
                       onChange={(e) => persist(rows.map((r) => (r.id === d.id ? { ...r, [k]: e.target.value } : r)))}
                     />
@@ -436,13 +460,79 @@ export function PayrollDebtsPanel({ canEdit, actor = "admin", onChanged }: { can
                 ))}
                 <td className="p-1 font-semibold">{fmtMoney(Math.max(0, n(d.total) - n(d.paid)))}</td>
                 <td className="p-1">
-                  <Input type="date" disabled={!canEdit} value={d.startDate} onChange={(e) => persist(rows.map((r) => (r.id === d.id ? { ...r, startDate: e.target.value } : r)))} />
+                  <Input type="date" disabled={!editable} value={d.startDate} onChange={(e) => persist(rows.map((r) => (r.id === d.id ? { ...r, startDate: e.target.value } : r)))} />
                 </td>
                 <td className="p-1">
-                  <Input type="date" disabled={!canEdit} value={d.endDate} onChange={(e) => persist(rows.map((r) => (r.id === d.id ? { ...r, endDate: e.target.value } : r)))} />
+                  <Input type="date" disabled={!editable} value={d.endDate} onChange={(e) => persist(rows.map((r) => (r.id === d.id ? { ...r, endDate: e.target.value } : r)))} />
+                </td>
+                <td className="p-1">
+                  {canEdit ? (
+                    <div className="flex flex-col gap-1">
+                      {linked ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7"
+                            type="button"
+                            onClick={() => {
+                              archiveAdvance(linked.id, actor, "collecting");
+                              notifyPayrollAdvancesChanged();
+                              persist(loadEmployeeDebts().filter((x) => !isPayrollDemoId(x.employeeId)));
+                              toast.success("نُقلت إلى أرشيف تحت التحصيل");
+                            }}
+                          >
+                            تحت التحصيل
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7"
+                            type="button"
+                            onClick={() => {
+                              archiveAdvance(linked.id, actor, "collected");
+                              notifyPayrollAdvancesChanged();
+                              persist(loadEmployeeDebts().filter((x) => !isPayrollDemoId(x.employeeId)));
+                              toast.success("نُقلت إلى أرشيف تم التحصيل");
+                            }}
+                          >
+                            تم التحصيل
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            className="h-7"
+                            type="button"
+                            onClick={() => {
+                              if (!window.confirm("حذف السلفة والمديونية؟")) return;
+                              deleteAdvanceRequest(linked.id, actor);
+                              notifyPayrollAdvancesChanged();
+                              persist(loadEmployeeDebts().filter((x) => !isPayrollDemoId(x.employeeId)), `حذف مديونية ${d.employeeName}`);
+                              toast.success("تم الحذف");
+                            }}
+                          >
+                            حذف
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          className="h-7"
+                          type="button"
+                          onClick={() => {
+                            persist(rows.filter((x) => x.id !== d.id), `حذف مديونية ${d.employeeName}`);
+                          }}
+                        >
+                          حذف
+                        </Button>
+                      )}
+                    </div>
+                  ) : null}
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </CardContent>

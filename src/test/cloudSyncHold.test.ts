@@ -107,6 +107,17 @@ describe("payroll sheet sync hold", () => {
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
 
+  it("uploads catalog data even when sync meta is missing", () => {
+    localStorage.setItem(
+      "erp_product_catalog_v1",
+      JSON.stringify([{ id: "CAT-LOCAL", nameAr: "منتج محلي" }]),
+    );
+    localStorage.removeItem("erp_cloud_sync_outbox_v1");
+    localStorage.removeItem("erp_cloud_sync_meta_v1");
+    expect(collectLocalPushRows().some((row) => row.key === "erp_product_catalog_v1")).toBe(true);
+    localStorage.removeItem("erp_product_catalog_v1");
+  });
+
   it("does not queue a local employees push when sync meta is missing", () => {
     localStorage.setItem(
       "erp_employees_v1",
@@ -130,6 +141,55 @@ describe("payroll sheet sync hold", () => {
     expect(collectLocalPushRows().find((row) => row.key === "erp_employees_v1")?.updated_at_ms).toBe(1_700_000_000_000);
     localStorage.removeItem("erp_employees_v1");
     localStorage.removeItem("erp_cloud_sync_meta_v1");
+    localStorage.removeItem("erp_cloud_sync_outbox_v1");
+  });
+
+  it("keeps an incoming app punch while local attendance is pinned", () => {
+    installStorageCloudBridge();
+    localStorage.setItem(
+      "erp_attendance_v2",
+      JSON.stringify([
+        {
+          id: "ATT-old",
+          employeeId: "EMP-AH",
+          name: "عبدالحميد تست",
+          checkIn: "13:00",
+          checkOut: "23:00",
+          date: "2026-10-18",
+          status: "active",
+        },
+      ]),
+    );
+    pinLocalSyncKey("erp_attendance_v2", 20_000);
+    applyRemoteSyncRows([
+      {
+        storage_key: "erp_attendance_v2",
+        value: JSON.stringify([
+          {
+            id: "ATT-old",
+            employeeId: "EMP-AH",
+            name: "عبدالحميد تست",
+            checkIn: "13:00",
+            checkOut: "23:00",
+            date: "2026-10-18",
+            status: "active",
+          },
+          {
+            id: "ATT-new",
+            employeeId: "EMP-AH",
+            name: "عبدالحميد تست",
+            checkIn: "02:10:05",
+            checkOut: "-",
+            date: "2026-10-19",
+            status: "pending",
+          },
+        ]),
+        updated_at_ms: Date.now(),
+      },
+    ]);
+    const rows = JSON.parse(localStorage.getItem("erp_attendance_v2") || "[]") as Array<{ id: string }>;
+    expect(rows.some((row) => row.id === "ATT-new")).toBe(true);
+    localStorage.removeItem("erp_attendance_v2");
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
 });

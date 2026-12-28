@@ -3,6 +3,8 @@ import {
   employeeLeaveTypeNames,
   isEmployeeHiddenLeaveName,
   isPermissionLeaveName,
+  loadLeaveTypes,
+  persistLeaveTypes,
   saveLeaveTypes,
 } from "@/lib/leaveTypesStorage";
 import { hoursBetweenTimes, leaveTimerLabel } from "@/lib/leavesStorage";
@@ -24,7 +26,7 @@ describe("employee leave type options", () => {
 
     const names = employeeLeaveTypeNames();
     expect(names).toContain("إجازة");
-    expect(names).toContain("راحة");
+    expect(names).not.toContain("راحة");
     expect(names).not.toContain("يخصم من الراتب");
     expect(names).not.toContain("ادارة العمل");
     localStorage.removeItem("erp_hr_leave_types_v1");
@@ -35,12 +37,55 @@ describe("employee leave type options", () => {
     expect(isPermissionLeaveName("تأخير")).toBe(true);
     saveLeaveTypes([
       { id: "LT-leave", name: "إجازة", kind: "leave", active: true, employeeVisible: true },
-      { id: "LT-late", name: "تأخير", kind: "lateness", active: true, employeeVisible: false },
+      { id: "LT-late", name: "تأخير", kind: "lateness", active: true, employeeVisible: true },
       { id: "LT-break", name: "راحة", kind: "early_leave", active: true, employeeVisible: true },
     ]);
     const names = employeeLeaveTypeNames();
     expect(names).toContain("إذن");
     expect(names).not.toContain("تأخير");
+    expect(names).not.toContain("راحة");
+    localStorage.removeItem("erp_hr_leave_types_v1");
+  });
+
+  it("filters leave types separately from permission types", () => {
+    saveLeaveTypes([
+      { id: "LT-leave", name: "إجازة", kind: "leave", active: true, employeeVisible: true },
+      { id: "LT-personal", name: "إذن شخصي", kind: "early_leave", active: true, employeeVisible: true },
+      { id: "LT-late", name: "إذن", kind: "lateness", active: true, employeeVisible: true },
+    ]);
+    expect(employeeLeaveTypeNames("leave")).toEqual(["إجازة"]);
+    expect(employeeLeaveTypeNames("permission")).toContain("إذن شخصي");
+    expect(employeeLeaveTypeNames("permission")).toContain("إذن");
+    expect(employeeLeaveTypeNames("permission")).not.toContain("إجازة");
+    localStorage.removeItem("erp_hr_leave_types_v1");
+  });
+
+  it("shows casual balance leave as إجازة on the employee request list", () => {
+    saveLeaveTypes([
+      { id: "LT-cas", name: "عارضة من رصيد الإجازات", kind: "leave", active: true, employeeVisible: true },
+      { id: "LT-late", name: "إذن", kind: "lateness", active: true, employeeVisible: true },
+      { id: "LT-break", name: "راحة", kind: "early_leave", active: true, employeeVisible: true },
+    ]);
+    const names = employeeLeaveTypeNames();
+    expect(names).toContain("إجازة");
+    expect(names).not.toContain("عارضة من رصيد الإجازات");
+    expect(names).toContain("إذن");
+    expect(names).not.toContain("راحة");
+    localStorage.removeItem("erp_hr_leave_types_v1");
+  });
+});
+
+describe("leave type persistence", () => {
+  it("keeps renamed types after reload and does not re-inject deleted defaults", () => {
+    persistLeaveTypes([
+      { id: "LT-leave", name: "عارضة من رصيد الإجازات", kind: "leave", active: true, employeeVisible: true, notes: "معدل" },
+      { id: "LT-late", name: "إذن", kind: "lateness", active: true, employeeVisible: false },
+    ]);
+    const loaded = loadLeaveTypes();
+    expect(loaded.find((t) => t.id === "LT-leave")?.name).toBe("عارضة من رصيد الإجازات");
+    expect(loaded.find((t) => t.id === "LT-leave")?.notes).toBe("معدل");
+    expect(loaded.find((t) => t.id === "LT-late")?.employeeVisible).toBe(false);
+    expect(loaded.some((t) => t.id === "LT-annual")).toBe(false);
     localStorage.removeItem("erp_hr_leave_types_v1");
   });
 });

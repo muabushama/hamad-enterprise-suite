@@ -104,7 +104,30 @@ export function loadReceipts(fallback: ReceiptRow[] = DEFAULT_RECEIPTS): Receipt
   }
 }
 
+export function nextReceiptId(existing: ReceiptRow[] = loadReceipts([])): string {
+  const used = new Set(existing.map((r) => r.id));
+  let n = Date.now();
+  let id = `REC-${n}`;
+  while (used.has(id)) {
+    n += 1;
+    id = `REC-${n}`;
+  }
+  return id;
+}
+
 export function saveReceipts(rows: ReceiptRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  const serialized = JSON.stringify(rows.map((row) => normalizeReceipt(row)));
+  if (localStorage.getItem(KEY) === serialized) return;
+  try {
+    localStorage.setItem(KEY, serialized);
+  } catch (error) {
+    console.warn("[receipts] failed to persist", error);
+    throw error;
+  }
+  try {
+    window.dispatchEvent(new Event("erp-receipts-updated"));
+  } catch {
+    /* ignore */
+  }
 }

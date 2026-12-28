@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, Clock, Briefcase, CheckCircle2, LogOut, TrendingUp, Hourglass, MapPin, Save, Coffee, WifiOff } from "lucide-react";
-import { formatCountdown, type PresenceWatch } from "@/lib/attendancePresence";
+import { CalendarDays, Clock, Briefcase, CheckCircle2, LogOut, TrendingUp, Hourglass, MapPin, Save, Coffee } from "lucide-react";
 import { TodayPunchPanel } from "@/components/hr/TodayPunchPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { MONTHLY_EMERGENCY_HOURS } from "@/lib/hrTimeAllowance";
-import { parseTimeToMinutes } from "@/lib/attendanceUtils";
+import { clockOnDay, formatDurationMinutes, parseTimeToMinutes } from "@/lib/attendanceUtils";
 import type { EmployeeAttendanceSummary } from "@/lib/attendanceBoard";
 
 export type { EmployeeAttendanceSummary };
@@ -17,13 +17,19 @@ function clampPct(part: number, whole: number): number {
 }
 
 function fmtHm(min: number): string {
-  const abs = Math.abs(Math.round(min));
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  return `${h} h ${m} m`;
+  return formatDurationMinutes(min);
 }
 
-function liveMinutes(checkIn?: string, checkOut?: string, now = new Date()): number {
+function liveMinutes(checkIn?: string, checkOut?: string, now = new Date(), startedAt?: string): number {
+  const startAt = clockOnDay(checkIn || "", now, startedAt);
+  if (startAt) {
+    const endAt = checkOut ? clockOnDay(checkOut, now) : now;
+    if (endAt) {
+      let ms = endAt.getTime() - startAt.getTime();
+      if (ms < 0) ms += 24 * 60 * 60 * 1000;
+      return Math.max(0, Math.round(ms / 60000));
+    }
+  }
   const start = parseTimeToMinutes(checkIn || "");
   if (start == null) return 0;
   const end = parseTimeToMinutes(checkOut || "");
@@ -90,7 +96,6 @@ function initials(name: string): string {
 export function EmployeeAttendanceCard({
   row,
   monthRef,
-  offlineCheckout,
   canManage,
   extraDraft,
   noteDraft,
@@ -100,7 +105,6 @@ export function EmployeeAttendanceCard({
 }: {
   row: EmployeeAttendanceSummary;
   monthRef: string;
-  offlineCheckout?: Extract<PresenceWatch, { state: "offline-pending" | "offline-due" }> | null;
   canManage?: boolean;
   extraDraft?: string;
   noteDraft?: string;
@@ -121,7 +125,7 @@ export function EmployeeAttendanceCard({
   const dateLabel = `${now.getDate()} ${AR_MONTHS[now.getMonth()]} ${now.getFullYear()}`;
   const todayExpected = Math.max(1, row.shiftHours) * 60;
   const displayTodayMin = running
-    ? row.todayNetMin + liveMinutes(openSession?.checkIn, undefined, now)
+    ? row.todayNetMin + liveMinutes(openSession?.checkIn, undefined, now, openSession?.checkInAt)
     : row.todayNetMin;
   const todayPct = clampPct(displayTodayMin, todayExpected);
   const delayTodayPct = clampPct(row.todayDelayMin, todayExpected);
@@ -135,9 +139,13 @@ export function EmployeeAttendanceCard({
   const otWeekPct = clampPct(row.weekOtMin, todayExpected);
   const otMonthPct = clampPct(row.monthOtMin, row.monthExpectedMin);
   const remainPct = clampPct(row.pool.remainingHours, MONTHLY_EMERGENCY_HOURS);
+  const [openDetails, setOpenDetails] = useState(false);
 
   return (
-    <div className="space-y-3 rounded-3xl border bg-white p-4 shadow-sm">
+    <div
+      className="space-y-3 rounded-3xl border bg-white p-4 shadow-sm cursor-pointer"
+      onClick={() => setOpenDetails(true)}
+    >
       <div className="flex items-start gap-3">
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-sky-100 text-sm font-bold text-sky-800">
           {initials(row.name)}
@@ -149,6 +157,12 @@ export function EmployeeAttendanceCard({
             {row.department || "—"}
           </p>
         </div>
+        {row.todayStatus === "rest" && (
+          <span className="inline-flex items-center gap-1 rounded-2xl bg-emerald-50 px-2.5 py-1 text-emerald-800">
+            <CalendarDays className="h-4 w-4" />
+            <span className="text-xs font-bold">راحة مدفوعة — بدون بصمة</span>
+          </span>
+        )}
         {row.onBreak && (
           <span className="inline-flex items-center gap-1 rounded-2xl bg-amber-50 px-2.5 py-1 text-amber-800">
             <Coffee className="h-4 w-4" />
@@ -156,18 +170,6 @@ export function EmployeeAttendanceCard({
           </span>
         )}
       </div>
-      {offlineCheckout && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-200 bg-orange-50 px-3 py-2">
-          <p className="inline-flex items-center gap-1 text-xs font-bold text-orange-950">
-            <WifiOff className="h-3.5 w-3.5" />
-            هيحصل تسجيل خروج بعد قليل بسبب انقطاع الإنترنت
-          </p>
-          <p className="font-mono text-lg font-extrabold tabular-nums text-orange-800" dir="ltr">
-            {formatCountdown(offlineCheckout.remainingMs)}
-          </p>
-        </div>
-      )}
-
       <div className="flex flex-wrap items-center gap-2 text-[11px]">
         <span className="inline-flex items-center gap-1 rounded-full bg-slate-50 px-2 py-1 text-muted-foreground">
           <CalendarDays className="h-3.5 w-3.5 text-sky-600" />
@@ -198,10 +200,13 @@ export function EmployeeAttendanceCard({
             <TodayPunchPanel
               checkIn={row.todayCheckIn}
               checkOut={row.todayCheckOut}
+              checkInAt={openSession?.checkInAt || row.todaySessions?.[0]?.checkInAt}
+              checkOutAt={row.todaySessions?.[row.todaySessions.length - 1]?.checkOutAt}
               location={row.todayLocation}
               checkOutLocation={row.todayCheckOutLocation}
               breaks={row.todayBreaks}
               sessions={row.todaySessions}
+              shiftWindow={row.shiftWindow}
             />
           </div>
         </div>
@@ -285,7 +290,7 @@ export function EmployeeAttendanceCard({
       </div>
 
       {canManage && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
           <Input
             className="h-10 min-w-[8rem] flex-1"
             placeholder="أضف ملاحظة (اختياري)"
@@ -312,6 +317,62 @@ export function EmployeeAttendanceCard({
           ملاحظة: {row.notes}
         </p>
       )}
+
+      <Dialog open={openDetails} onOpenChange={setOpenDetails}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" onClick={(e) => e.stopPropagation()}>
+          <DialogHeader>
+            <DialogTitle>{row.name} — تفاصيل الحضور</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 text-sm">
+            <div>
+              <p className="mb-2 text-xs font-bold text-muted-foreground">شيفت النهاردة · {row.shiftName}</p>
+              {(row.todaySessions?.length || 0) === 0 ? (
+                <p className="text-muted-foreground">لا يوجد تسجيل حضور اليوم</p>
+              ) : (
+                <div className="space-y-1">
+                  {row.todaySessions.map((s, idx) => (
+                    <div key={s.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
+                      <span className="text-xs font-semibold">#{idx + 1}</span>
+                      <span className="font-mono tabular-nums" dir="ltr">
+                        {s.checkIn} — {s.checkOut || "…"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <p className="mb-2 text-xs font-bold text-muted-foreground">سجل الشهر ({monthRef})</p>
+              {(row.monthLog?.length || 0) === 0 ? (
+                <p className="text-muted-foreground">لا سجلات هذا الشهر</p>
+              ) : (
+                <div className="space-y-2">
+                  {row.monthLog.map((day) => (
+                    <div key={day.date} className="rounded-xl border p-2">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="font-semibold">{day.date}</span>
+                        <span className="text-[11px] text-muted-foreground">{fmtHm(day.netMin)}</span>
+                      </div>
+                      <p className="font-mono text-xs tabular-nums" dir="ltr">
+                        {day.checkIn || "—"} — {day.checkOut || "…"}
+                      </p>
+                      {day.sessions.length > 1 && (
+                        <div className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+                          {day.sessions.map((s, idx) => (
+                            <p key={s.id} className="font-mono tabular-nums" dir="ltr">
+                              #{idx + 1} {s.checkIn} — {s.checkOut || "…"}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

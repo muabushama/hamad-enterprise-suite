@@ -63,7 +63,9 @@ export default function AllProductsPage() {
   }, [location.key]);
 
   useEffect(() => {
-    const refresh = () => setTick((t) => t + 1);
+    const refresh = () => {
+      setTick((t) => t + 1);
+    };
     window.addEventListener(CATALOG_UPDATED_EVENT, refresh);
     window.addEventListener("erp-cloud-data-updated", refresh);
     return () => {

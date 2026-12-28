@@ -19,8 +19,8 @@ android {
         applicationId = "online.temna.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 17
+        versionName = "2.6"
     }
 
     signingConfigs {
@@ -46,4 +46,5 @@ android {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.11.0")
 }

@@ -28,6 +28,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Temna"
         android:usesCleartextTraffic="false"
+        android:largeHeap="true"
         android:hardwareAccelerated="true">
         <activity
             android:name=".MainActivity"

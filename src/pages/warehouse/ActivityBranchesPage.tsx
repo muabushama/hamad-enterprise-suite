@@ -1,6 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
+import { MindMapTree, type MindMapNodeData } from "@/components/MindMapTree";
+import { loadWorkLocations } from "@/lib/workLocationsStorage";
+import { loadEmployees } from "@/lib/employeesStorage";
+import { warehousesForActivityBranch } from "@/lib/orgScope";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,6 +21,7 @@ import {
   saveBranchWithWarehouses,
   deleteBranchAndUnlink,
   ensureBranchWarehouseSync,
+  activeActivityBranches,
   type ActivityBranch,
 } from "@/lib/activityBranchesStorage";
 import { loadWarehouses, type Warehouse } from "@/lib/warehouses";
@@ -112,6 +117,51 @@ export default function ActivityBranchesPage() {
     setOpen(false);
   };
 
+  const orgTree = useMemo<MindMapNodeData[]>(() => {
+    const locations = loadWorkLocations();
+    const employees = loadEmployees();
+    const active = activeActivityBranches(branches);
+    return [
+      {
+        id: "org-root",
+        title: "المؤسسة",
+        tone: "root",
+        defaultExpanded: true,
+        children: active.map((branch) => {
+          const whs = warehousesForActivityBranch(branch.id, branches, warehouses);
+          const locs = locations.filter((l) => l.activityBranchId === branch.id);
+          const assigned = employees.filter((e) => e.activityBranchId === branch.id);
+          return {
+            id: branch.id,
+            title: `${branch.code} — ${branch.name}`,
+            subtitle: branch.location,
+            tone: "branch" as const,
+            badge: assigned.length ? `${assigned.length} موظف` : undefined,
+            defaultExpanded: true,
+            children: [
+              ...whs.map((w) => ({
+                id: w.id,
+                title: `${w.code} · ${w.name}`,
+                tone: "warehouse" as const,
+                children: (w.rooms || []).map((room) => ({
+                  id: `${w.id}-${room.id || room.name}`,
+                  title: room.name,
+                  tone: "room" as const,
+                })),
+              })),
+              ...locs.map((l) => ({
+                id: l.id,
+                title: l.name,
+                subtitle: l.kind,
+                tone: "leaf" as const,
+              })),
+            ],
+          };
+        }),
+      },
+    ];
+  }, [branches, warehouses]);
+
   const columns = [
     { key: "code", label: "كود الفرع", render: (v: string) => <span className="font-mono" dir="ltr">{v}</span> },
     { key: "name", label: "اسم الفرع" },
@@ -183,10 +233,17 @@ export default function ActivityBranchesPage() {
     <div className="space-y-6">
       <PageHeader
         title="فروع النشاط"
-        subtitle="كل فرع يضم أكثر من مخزن — الربط يتزامن مع إدارة المخازن والمخزون"
+        subtitle="كل فرع يضم مكتبه ومخازنه. أضف المخازن من إدارة المخازن، وسكّن المكاتب وأماكن العمل من شاشة أماكن العمل."
         actionLabel="فرع جديد"
         onAction={openAdd}
       />
+      <div>
+        <h2 className="text-lg font-semibold mb-1">هيكل فروع النشاط</h2>
+        <p className="text-xs text-muted-foreground mb-3">
+          فرع نشاط ← مخازن ← غرف / أماكن عمل. الفروع غير النشطة تبقى في الجدول ولا تظهر في الشجرة.
+        </p>
+        <MindMapTree roots={orgTree} minHeight="48vh" />
+      </div>
       <DataTable columns={columns} data={branches} />
 
       <Dialog open={open} onOpenChange={setOpen}>

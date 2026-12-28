@@ -18,8 +18,7 @@ import {
   type Customer,
 } from "@/lib/customersStorage";
 import { SearchableSelect } from "@/components/SearchableSelect";
-import { createSalesInvoiceJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
-import { applySalesInvoiceStock, assertSalesStockAvailable } from "@/lib/invoiceStockOps";
+import { createSalesInvoiceJournal } from "@/lib/journalEntries";
 import {
   loadPendingSales,
   savePendingSales,
@@ -140,10 +139,7 @@ export default function PendingSalesPage() {
 
   const doConfirm = (row: SalesInvoiceRow) => {
     const newId = row.id.replace("DRAFT", "INV");
-    const items = row.invoiceItems || [];
-    let dispensed = 0;
     try {
-      assertSalesStockAvailable(items);
       createSalesInvoiceJournal({
         invoiceId: newId,
         customer: { id: row.customerId!, name: row.customer },
@@ -152,17 +148,6 @@ export default function PendingSalesPage() {
         tax: 0,
         statement: row.statement || `فاتورة بيع ${row.id}`,
       });
-      try {
-        dispensed = applySalesInvoiceStock({
-          invoiceId: newId,
-          items,
-          note: row.customer,
-          date: row.date,
-        }).deducted;
-      } catch (stockErr) {
-        voidInvoiceWithRelatedPayments(newId, "sales");
-        throw stockErr;
-      }
     } catch (err) {
       toast.error((err as Error).message);
       return;
@@ -177,11 +162,7 @@ export default function PendingSalesPage() {
     saveSalesInvoiceRows([confirmed, ...rows]);
     upsertSalesInvoiceDoc(confirmed);
     setPending(pending.filter((p) => p.id !== row.id));
-    toast.success(
-      dispensed
-        ? `تم تأكيد الفاتورة وتسميعها وصرف ${dispensed} صنف من المخزون`
-        : "تم تأكيد الفاتورة وتسميعها في حساب العميل"
-    );
+    toast.success("تم تأكيد الفاتورة وتسميعها — الصرف بعد إذن الصرف");
   };
 
   const saveQuickCustomer = () => {

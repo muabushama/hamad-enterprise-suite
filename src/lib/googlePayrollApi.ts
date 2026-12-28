@@ -32,13 +32,19 @@ export function googleApiError(res: { ok: boolean }): string {
   return String((res as { error?: unknown }).error || "تعذر الاتصال بـ Google");
 }
 
+export function isGoogleAuthError(message?: string | null): boolean {
+  return /منتهي أو ملغي|غير مربوط|invalid_grant|expired|revoked|unauthenticated|unauthorized|token has been/i.test(
+    String(message || ""),
+  );
+}
+
 type ApiOk<T> = { ok: true } & T;
-type ApiErr = { ok: false; error: string; configured?: boolean };
+type ApiErr = { ok: false; error: string; configured?: boolean; auth?: boolean };
 
 async function endpoint(): Promise<string> {
-  if (ERP_CLOUD_ORIGIN) return `${ERP_CLOUD_ORIGIN}/api/google-payroll`;
   const url = import.meta.env.VITE_SUPABASE_URL;
   if (url) return `${String(url).replace(/\/$/, "")}/functions/v1/google-payroll`;
+  if (ERP_CLOUD_ORIGIN) return `${ERP_CLOUD_ORIGIN}/api/google-payroll`;
   return "/api/google-payroll";
 }
 
@@ -54,13 +60,32 @@ export async function googlePayrollRequest<T>(action: string, body: Record<strin
     if (key) headers.Authorization = `Bearer ${key}`;
     headers.apikey = key;
     const workspace = import.meta.env.VITE_ERP_WORKSPACE_ID || "eltemna-group";
+    const payload = { workspace, ...body };
+    if (typeof payload.spreadsheetId === "string") {
+      payload.spreadsheetId = parseGoogleSpreadsheetId(payload.spreadsheetId) || payload.spreadsheetId;
+    }
     const res = await fetch(url, {
       method: action === "oauth_callback" ? "GET" : "POST",
       headers,
-      body: JSON.stringify({ workspace, ...body }),
+      body: action === "oauth_callback" ? undefined : JSON.stringify(payload),
     });
-    const data = (await res.json()) as ApiOk<T> | ApiErr;
-    if (!res.ok && !("ok" in data)) return { ok: false, error: `HTTP ${res.status}` };
+    const raw = await res.text();
+    let data: ApiOk<T> | ApiErr | undefined;
+    try {
+      data = raw ? (JSON.parse(raw) as ApiOk<T> | ApiErr) : undefined;
+    } catch {
+      data = undefined;
+    }
+    if (!data || typeof data !== "object") {
+      const error = res.ok ? "رد غير مفهوم من خدمة Google" : raw.trim().slice(0, 180) || `HTTP ${res.status}`;
+      return { ok: false, error, auth: res.status === 401 || isGoogleAuthError(error) };
+    }
+    if (!res.ok && !("ok" in data)) {
+      return { ok: false, error: `HTTP ${res.status}`, auth: res.status === 401 };
+    }
+    if (!data.ok && (res.status === 401 || data.auth || isGoogleAuthError(data.error))) {
+      return { ...data, ok: false, auth: true };
+    }
     return data;
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "تعذر الاتصال بخدمة Google" };
@@ -113,6 +138,11 @@ export async function writeGoogleSheetCells(
 /** حذف صفوف حمرا بس — السيرفر يتأكد من اللون والكود قبل المسح */
 export async function deleteGoogleSheetRows(target: GoogleSheetTarget, rows: Array<{ row: number; employeeId: string; code?: string }>) {
   return googlePayrollRequest<{ deleted: string[]; skipped: string[] }>("sheets_delete_rows", { ...target, rows });
+}
+
+/** يحذف الصفوف المكررة بنفس الموظف ويبقي أول صف فقط */
+export async function dedupeGoogleSheetEmployees(target: GoogleSheetTarget) {
+  return googlePayrollRequest<{ deleted: number; rows: number[] }>("sheets_dedupe_employees", { ...target });
 }
 
 /** صف جديد لموظف من السيستم — بينسخ معادلات العميل من الصف اللي فوقه */

@@ -1,8 +1,5 @@
 import { fmtMoney, n } from "@/lib/islamPayrollEngine";
 import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
-import { computeEmployeeKpi } from "@/lib/hrKpiEngine";
-import { deductionFromCut, normalizeCut, type KpiManualCut } from "@/lib/hrKpiStorage";
-import { loadKpiSettings } from "@/lib/hrKpiSettings";
 import { loadAdvanceRequests } from "@/lib/payrollAdvances";
 import { loadEmployeeDebts, resolveDebtInstallment, type EmployeeDebt } from "@/lib/payrollIslamStorage";
 import { currentPeriodKey } from "@/lib/payrollStorage";
@@ -80,12 +77,6 @@ function sheetNumber(row: GooglePayrollRow | undefined, key: string): number {
   return n((row as Record<string, unknown>)[key] as string);
 }
 
-function cutAmount(cut: KpiManualCut | undefined, base: number): number {
-  const normalized = normalizeCut(cut);
-  if (!normalized) return 0;
-  return normalized.mode === "amount" ? normalized.value : (normalized.value * base) / 100;
-}
-
 function withNote(text: string, note?: string) {
   return note ? `${text} — ${note}` : text;
 }
@@ -153,64 +144,12 @@ export function buildSalaryLedger(
 
   const kpiDeductions: SalaryLedgerLine[] = [];
   const taskBonuses: SalaryLedgerLine[] = [];
-  if (employee) {
-    const settings = loadKpiSettings();
-    const kpi = computeEmployeeKpi({ ...employee, salary: String(baseSalary || employee.salary || "") }, periodKey, settings);
-    const pctMoney = (pct: number) => round2((pct * baseSalary) / 100);
-    const absence = pctMoney(kpi.absenceDeduction);
-    if (absence > 0) {
-      kpiDeductions.push({
-        id: "kpi:absence",
-        kind: "absence",
-        amount: absence,
-        text: `تم خصم ${egp(absence)} من المرتب الشهري بسبب الغياب (${kpi.attendance.absenceDays} يوم — ${kpi.absenceDeduction}% من KPI)`,
-      });
-    }
-    const late = pctMoney(kpi.latePermissionDeduction);
-    if (late > 0) {
-      const extra = Math.max(0, Math.round((kpi.totalDelayHours - settings.policy.latePermissionFreeHours) * 10) / 10);
-      kpiDeductions.push({
-        id: "kpi:lateness",
-        kind: "lateness",
-        amount: late,
-        text: `تم خصم ${egp(late)} من المرتب الشهري بسبب التأخير (${kpi.totalDelayHours} ساعات، منهم ${extra} زيادة — ${kpi.latePermissionDeduction}% من KPI)`,
-      });
-    }
-    const review = kpi.review;
-    const errors = pctMoney(deductionFromCut(review?.workErrors, baseSalary, settings.weights.workErrors));
-    if (errors > 0) {
-      kpiDeductions.push({
-        id: "kpi:workErrors",
-        kind: "workErrors",
-        amount: errors,
-        text: withNote(`تم خصم ${egp(errors)} من المرتب الشهري بسبب أخطاء العمل`, review?.workErrors?.note),
-      });
-    }
-    const tasks = pctMoney(deductionFromCut(review?.tasks, baseSalary, settings.weights.tasks));
-    if (tasks > 0) {
-      kpiDeductions.push({
-        id: "kpi:tasks",
-        kind: "tasks",
-        amount: tasks,
-        text: withNote(`تم خصم ${egp(tasks)} من المرتب الشهري بسبب عدم إنجاز المهام`, review?.tasks?.note),
-      });
-    }
-    const bonus = round2(cutAmount(review?.taskBonus, baseSalary));
-    if (bonus > 0) {
-      taskBonuses.push({
-        id: "kpi:taskBonus",
-        kind: "taskBonus",
-        amount: bonus,
-        text: withNote(`تمت إضافة ${egp(bonus)} على المرتب الشهري مكافأة إتمام المهام`, review?.taskBonus?.note),
-      });
-    }
-  }
 
   const sum = (lines: SalaryLedgerLine[]) => round2(lines.reduce((total, line) => total + line.amount, 0));
   const totalAdvances = sum(advanceDeductions);
-  const totalKpiDeductions = sum(kpiDeductions);
-  const totalBonuses = sum(taskBonuses);
-  const kpiNet = round2(totalBonuses - totalKpiDeductions);
+  const totalKpiDeductions = 0;
+  const totalBonuses = 0;
+  const kpiNet = 0;
   return {
     employeeId,
     periodKey,

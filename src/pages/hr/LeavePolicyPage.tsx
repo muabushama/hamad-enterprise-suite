@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -22,10 +22,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
+import { logOps } from "@/lib/opsAudit";
+import { useAuth } from "@/hooks/useAuth";
 import {
   DEFAULT_LEAVE_TYPES,
   loadLeaveTypes,
-  saveLeaveTypes,
+  persistLeaveTypes,
+  removeLeaveType,
   nextLeaveTypeId,
   type LeaveTypeDef,
   type LeaveTypeKind,
@@ -33,7 +36,7 @@ import {
 
 const KIND_LABELS: Record<LeaveTypeKind, string> = {
   leave: "إجازة",
-  early_leave: "انصراف مبكر",
+  early_leave: "إذن",
   lateness: "إذن",
 };
 
@@ -48,14 +51,12 @@ const emptyForm = (): Omit<LeaveTypeDef, "id"> => ({
 });
 
 export default function LeavePolicyPage() {
+  const { employeeName, hrStaffName, displayEmail } = useAuth();
+  const actor = employeeName || hrStaffName || displayEmail || "admin";
   const [rows, setRows] = useState<LeaveTypeDef[]>(() => loadLeaveTypes(DEFAULT_LEAVE_TYPES));
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm());
-
-  useEffect(() => {
-    saveLeaveTypes(rows);
-  }, [rows]);
 
   const grouped = useMemo(() => {
     const order: LeaveTypeKind[] = ["leave", "early_leave", "lateness"];
@@ -92,27 +93,28 @@ export default function LeavePolicyPage() {
       return;
     }
     if (editId) {
-      setRows((prev) =>
-        prev.map((r) =>
-          r.id === editId
-            ? {
-                ...r,
-                name: form.name.trim(),
-                kind: form.kind,
-                deductsPay: form.deductsPay,
-                defaultUnits: Number(form.defaultUnits) || 1,
-                notes: form.notes?.trim() || undefined,
-                active: form.active,
-                employeeVisible: !!form.employeeVisible,
-              }
-            : r
-        )
+      const next = rows.map((r) =>
+        r.id === editId
+          ? {
+              ...r,
+              name: form.name.trim(),
+              kind: form.kind,
+              deductsPay: form.deductsPay,
+              defaultUnits: Number(form.defaultUnits) || 1,
+              notes: form.notes?.trim() || undefined,
+              active: form.active,
+              employeeVisible: !!form.employeeVisible,
+            }
+          : r
       );
+      persistLeaveTypes(next);
+      setRows(loadLeaveTypes([]));
+      logOps({ module: "أنواع الإجازات", action: "تعديل", recordId: editId, by: actor, summary: `تعديل نوع ${form.name.trim()}` });
       toast.success("تم حفظ النوع");
     } else {
       const id = nextLeaveTypeId(rows);
-      setRows((prev) => [
-        ...prev,
+      persistLeaveTypes([
+        ...rows,
         {
           id,
           name: form.name.trim(),
@@ -124,21 +126,23 @@ export default function LeavePolicyPage() {
           employeeVisible: !!form.employeeVisible,
         },
       ]);
+      setRows(loadLeaveTypes([]));
+      logOps({ module: "أنواع الإجازات", action: "إضافة", recordId: id, by: actor, summary: `إضافة نوع ${form.name.trim()}` });
       toast.success("تمت إضافة النوع");
     }
     setOpen(false);
   };
 
   const remove = (id: string) => {
-    setRows((prev) => prev.filter((r) => r.id !== id));
+    setRows(removeLeaveType(id, rows));
     toast.success("تم الحذف");
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="أنواع الإجازات والتأخير"
-        subtitle="أضف يدوياً أنواع الإجازات، الانصراف المبكر، والتأخير بكل التفاصيل"
+        title="أنواع الإجازات والأذون"
+        subtitle="أضف يدوياً أنواع الإجازات والأذون بكل التفاصيل"
         actionLabel="إضافة نوع"
         onAction={() => openNew("leave")}
       />

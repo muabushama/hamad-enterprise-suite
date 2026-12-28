@@ -2,19 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { parseISO } from "date-fns";
 import { PageHeader } from "@/components/PageHeader";
-import { StatusBadge } from "@/components/StatusBadge";
 import { StatCard } from "@/components/StatCard";
-import { UserCheck, Clock, AlertTriangle, Edit, Trash2, MapPin, CalendarDays, Coffee, WifiOff } from "lucide-react";
+import { UserCheck, Clock, AlertTriangle, Coffee } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
-import { formatDurationMinutes, formatHoursDecimal } from "@/lib/attendanceUtils";
+import { localIsoDate, nowClockWithSeconds } from "@/lib/attendanceUtils";
+import { normalizeLoginId } from "@/lib/demoAuth";
+import { employeeMatchesPayrollCode } from "@/lib/payrollRowMatch";
+import { attendanceBelongsToEmployee } from "@/lib/attendanceMatch";
+import { refreshAttendanceFromServer, useAttendanceServerRefresh } from "@/lib/hrDirectFetch";
 import { useAuth } from "@/hooks/useAuth";
 import {
   loadAttendance,
   persistAttendance,
+  persistAttendanceAndPush,
+  relinkAttendanceToEmployees,
   attendanceIdEq,
   ERP_ATTENDANCE_CHANGED_EVENT,
   type AttendanceId,
@@ -22,42 +27,34 @@ import {
 } from "@/lib/attendanceStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import {
-  applyOfflineInternetCheckout,
   clearPresence,
-  dueOfflineCheckouts,
-  formatCountdown,
-  loadPresence,
-  OFFLINE_AUTO_CHECKOUT_MS,
-  offlineWarningFor,
   upsertPresenceHeartbeat,
   PRESENCE_HEARTBEAT_MS,
-  PRESENCE_STALE_MS,
-  ERP_ATTENDANCE_PRESENCE_EVENT,
-  type AttendancePresence,
 } from "@/lib/attendancePresence";
-import { loadEmployees, DEFAULT_EMPLOYEES, employeeWorkLocationIds } from "@/lib/employeesStorage";
+import { loadEmployees, DEFAULT_EMPLOYEES, resolveEmployeePunchLocations, ERP_EMPLOYEES_CHANGED_EVENT } from "@/lib/employeesStorage";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { saveTimeAllowanceOverride } from "@/lib/hrTimeAllowance";
-import {
-  loadWorkLocations,
-  DEFAULT_WORK_LOCATIONS,
-} from "@/lib/workLocationsStorage";
-import { validatePunchAtAnyLocation, distanceMeters } from "@/lib/attendanceGeo";
-import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { applyUnusedPermissionReturn } from "@/lib/permissionBalance";
+import { logOps } from "@/lib/opsAudit";
+import { loadWorkLocations } from "@/lib/workLocationsStorage";
+import { validatePunchAtAnyLocation, distanceMeters, punchRadiusMeters, shouldAutoCheckoutOnLeave } from "@/lib/attendanceGeo";
+import { collectPunchLocation } from "@/lib/attendanceLocation";
+import { ensureShiftEndAutoCheckouts } from "@/lib/shiftAutoCheckout";
 import { PerformanceAdjustmentsPanel } from "@/components/hr/PerformanceAdjustmentsPanel";
 import { EmployeeAttendanceCard } from "@/components/hr/EmployeeAttendanceCard";
 import { TodayPunchPanel } from "@/components/hr/TodayPunchPanel";
 import {
-  attendanceMetricsFor,
   buildAttendanceSummaries,
+  isAttendanceRestDay,
   todayAttendanceCounts,
 } from "@/lib/attendanceBoard";
-import { endOpenBreak, isOnBreak, startBreak, breakDurationMs, formatElapsedMs } from "@/lib/attendanceBreaks";
+import { endOpenBreak, isOnBreak, startBreak } from "@/lib/attendanceBreaks";
 import {
   hasCheckIn,
   hasCheckOut,
   nextAttendanceId,
   openSessionOf,
+  sessionsAroundShift,
   sessionsOnDate,
   toPunchSessionViews,
 } from "@/lib/attendanceSessions";
@@ -77,19 +74,33 @@ export default function AttendancePage() {
     displayEmail,
     hrStaffName,
   } = useAuth();
-  const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
+  const [employees, setEmployees] = useState(() => loadEmployees(DEFAULT_EMPLOYEES));
   const shifts = useMemo(() => loadShifts(DEFAULT_SHIFTS), []);
   const [attendance, setAttendance] = useState<StoredAttendanceRow[]>(() => loadAttendance());
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = localIsoDate();
   const [weekRef, setWeekRef] = useState(todayIso);
   const [monthRef, setMonthRef] = useState(todayIso.slice(0, 7));
   const [allowanceDraft, setAllowanceDraft] = useState<Record<string, string>>({});
   const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
   const [allowanceTick, setAllowanceTick] = useState(0);
-  const [deleteAttendanceId, setDeleteAttendanceId] = useState<AttendanceId | null>(null);
-  const [presence, setPresence] = useState<AttendancePresence[]>(() => loadPresence());
-  const [presenceNow, setPresenceNow] = useState(() => Date.now());
+  const [punchBusy, setPunchBusy] = useState(false);
+  const punchLock = useRef(false);
   const canManageAll = (isAdmin || isHrStaff) && !isEmployeePortal;
+  useAttendanceServerRefresh(true);
+
+  useEffect(() => {
+    const refresh = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    window.addEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      window.removeEventListener(ERP_EMPLOYEES_CHANGED_EVENT, refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (relinkAttendanceToEmployees(employees)) setAttendance(loadAttendance());
+  }, [employees]);
 
   const commitAttendance = useCallback((updater: (prev: StoredAttendanceRow[]) => StoredAttendanceRow[]) => {
     setAttendance((prev) => {
@@ -98,8 +109,36 @@ export default function AttendancePage() {
     });
   }, []);
 
+  const commitAttendanceAndPush = useCallback(
+    async (updater: (prev: StoredAttendanceRow[]) => StoredAttendanceRow[], requiredIds: AttendanceId[] = []) => {
+      const prev = loadAttendance();
+      const next = updater(prev);
+      setAttendance(next);
+      try {
+        await persistAttendanceAndPush(next, requiredIds);
+      } catch (error) {
+        const saved = loadAttendance();
+        const message = error instanceof Error ? error.message : "";
+        const saveFailed = message.includes("ما قدرناش نحفظ") || message.includes("لا يوجد حضور");
+        if (saveFailed && !saved.length) {
+          setAttendance(saved);
+        } else {
+          setAttendance(saved.length ? saved : next);
+        }
+        throw error;
+      }
+      setAttendance(loadAttendance());
+    },
+    [],
+  );
+
   useEffect(() => {
-    const refresh = () => setAttendance(loadAttendance());
+    const refresh = () => {
+      ensureShiftEndAutoCheckouts();
+      setAttendance(loadAttendance());
+    };
+    refresh();
+    const tick = window.setInterval(refresh, 30_000);
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(ERP_ATTENDANCE_CHANGED_EVENT, refresh);
     window.addEventListener("storage", refresh);
@@ -109,27 +148,9 @@ export default function AttendancePage() {
       window.removeEventListener(ERP_ATTENDANCE_CHANGED_EVENT, refresh);
       window.removeEventListener("storage", refresh);
       window.removeEventListener("focus", refresh);
+      window.clearInterval(tick);
     };
-  }, []);
-
-  useEffect(() => {
-    const refresh = () => setPresence(loadPresence());
-    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    window.addEventListener(ERP_ATTENDANCE_PRESENCE_EVENT, refresh);
-    window.addEventListener("storage", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-      window.removeEventListener(ERP_ATTENDANCE_PRESENCE_EVENT, refresh);
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
-
-  useEffect(() => {
-    const id = window.setInterval(() => setPresenceNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  }, [todayIso]);
 
   const weekDate = parseISO(weekRef);
   const [y, m] = monthRef.split("-").map(Number);
@@ -137,8 +158,9 @@ export default function AttendancePage() {
 
   const visibleAttendance = useMemo(() => {
     if (!isEmployeePortal || !employeeId) return attendance;
-    return attendance.filter((a) => a.employeeId === employeeId);
-  }, [attendance, isEmployeePortal, employeeId]);
+    const emp = employees.find((e) => e.id === employeeId);
+    return attendance.filter((a) => a.employeeId === employeeId || attendanceBelongsToEmployee(a, emp, employeeId));
+  }, [attendance, isEmployeePortal, employeeId, employees]);
 
   const summaryRows = useMemo(
     () =>
@@ -155,73 +177,86 @@ export default function AttendancePage() {
     [visibleAttendance, weekDate, monthDate, monthRef, todayIso, employees, shifts, allowanceTick, isEmployeePortal, employeeId],
   );
   const todayCounts = todayAttendanceCounts(summaryRows);
-  const presentPct = todayCounts.workforce ? Math.round((todayCounts.presentCount / todayCounts.workforce) * 100) : 0;
-  const latePct = todayCounts.workforce ? Math.round((todayCounts.lateCount / todayCounts.workforce) * 100) : 0;
-  const absentPct = todayCounts.workforce ? Math.round((todayCounts.absentCount / todayCounts.workforce) * 100) : 0;
+  const restDay = isAttendanceRestDay(todayIso);
+  const workingForce = Math.max(0, todayCounts.workforce - todayCounts.restCount);
+  const presentPct = workingForce ? Math.round((todayCounts.presentCount / workingForce) * 100) : 0;
+  const latePct = workingForce ? Math.round((todayCounts.lateCount / workingForce) * 100) : 0;
+  const absentPct = workingForce ? Math.round((todayCounts.absentCount / workingForce) * 100) : 0;
 
-  const selfUserId = employeeId || (isAuthenticated && !isAdmin ? `USR:${displayEmail || "user"}` : "");
+  const selfUserId = useMemo(() => {
+    if (employeeId) return employeeId;
+    const mail = normalizeLoginId(displayEmail || "");
+    const hit = employees.find(
+      (x) =>
+        normalizeLoginId(x.loginEmail || "") === mail ||
+        normalizeLoginId(x.id) === mail ||
+        employeeMatchesPayrollCode(x, mail) ||
+        (employeeName && x.name.trim() === employeeName.trim()),
+    );
+    return hit?.id || "";
+  }, [employeeId, displayEmail, employees, employeeName]);
   const selfUserName =
+    employees.find((e) => e.id === selfUserId)?.name ||
     employeeName ||
     hrStaffName ||
     displayEmail ||
     "مستخدم النظام";
-  const today = new Date().toISOString().split("T")[0];
-  const myTodaySessions = sessionsOnDate(attendance, selfUserId, today);
+  const today = todayIso;
+  const myTodaySessions = sessionsOnDate(attendance, selfUserId, today, employees);
   const myToday = openSessionOf(myTodaySessions) ?? myTodaySessions[myTodaySessions.length - 1];
   const myOpen = openSessionOf(myTodaySessions);
-  const getLocation = () =>
-    new Promise<string>((resolve) => {
-      if (isAdmin) {
-        resolve("admin-skip");
-        return;
-      }
-      if (!navigator.geolocation) {
-        resolve("location-not-supported");
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(
-        (pos) =>
-          resolve(
-            `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`
-          ),
-        () => resolve("location-denied"),
-        { enableHighAccuracy: true, timeout: 10000 }
-      );
-    });
+  const selfShift = shifts.find((s) => s.id === employees.find((e) => e.id === selfUserId)?.shiftId);
+  const assignedPunchSites = useMemo(
+    () => (selfUserId ? resolveEmployeePunchLocations(employees.find((e) => e.id === selfUserId), loadWorkLocations([])) : []),
+    [selfUserId, employees],
+  );
+  const getLocation = async () => {
+    if (isAdmin) return "admin-skip";
+    return collectPunchLocation();
+  };
 
-
-  const nowTime = () =>
-    new Date().toLocaleTimeString("en-GB", {
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
 
   const resolveEmployeeLocations = (empId: string, existingLocId?: string) => {
-    const locs = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
-    const emp = employees.find((e) => e.id === empId);
-    const assigned = employeeWorkLocationIds(emp)
-      .map((id) => locs.find((l) => l.id === id))
-      .filter((l): l is NonNullable<typeof l> => !!l);
-    if (existingLocId) {
-      const current = locs.find((l) => l.id === existingLocId);
-      if (current && !assigned.some((l) => l.id === current.id)) assigned.unshift(current);
-    }
-    if (assigned.length) return assigned;
-    const pref = emp?.defaultAttendanceLocationId || emp?.primaryWorkLocationId;
-    const one = locs.find((l) => l.id === pref);
-    return one ? [one] : locs.slice(0, 1);
+    const locs = loadWorkLocations([]);
+    const emp = loadEmployees([]).find((e) => e.id === empId) || employees.find((e) => e.id === empId);
+    return resolveEmployeePunchLocations(emp, locs, existingLocId);
   };
 
   const handleSelfCheckIn = async () => {
-    if (!selfUserId) return;
+    if (punchLock.current) return;
+    if (!selfUserId) {
+      toast.error("حساب الموظف غير مربوط — راجع الإدارة");
+      return;
+    }
     if (myOpen) {
       toast.info("سجّل الانصراف للحركة الحالية قبل حضور جديد");
       return;
     }
-    const emp = employees.find((e) => e.id === selfUserId);
-    const workLocs = resolveEmployeeLocations(selfUserId);
-    const checkIn = nowTime();
+    punchLock.current = true;
+    setPunchBusy(true);
+    try {
+    try {
+      await refreshAttendanceFromServer();
+    } catch {
+      /* نكمّل بالبيانات المحلية لو السحابة اتأخرت */
+    }
+    const liveEmployees = loadEmployees([]);
+    setEmployees(liveEmployees);
+    const emp =
+      liveEmployees.find((e) => e.id === selfUserId) ||
+      liveEmployees.find((e) =>
+        attendanceBelongsToEmployee({ employeeId: selfUserId, name: employeeName || selfUserName }, e, e.id),
+      );
+    const punchEmployeeId = emp?.id || selfUserId;
+    const workLocs = resolveEmployeeLocations(punchEmployeeId);
+    if (!workLocs.length) {
+      toast.error("حسابك مفيهوش مكان بصمة مربوط. راجع الإدارة وتأكد إن مكان الحضور اتحفظ على حسابك.");
+      return;
+    }
+    const punchedAt = new Date();
+    const checkIn = nowClockWithSeconds(punchedAt);
+    const checkInAt = punchedAt.toISOString();
+    const shift = shifts.find((s) => s.id === emp?.shiftId);
     const loc = await getLocation();
     const geo = validatePunchAtAnyLocation(loc, workLocs, { skipGeo: isAdmin });
     if (geo.ok) {
@@ -229,7 +264,7 @@ export default function AttendancePage() {
       if (matched?.singlePunch) {
         const already = attendance.some(
           (r) =>
-            r.employeeId === selfUserId &&
+            (r.employeeId === punchEmployeeId || r.employeeId === selfUserId) &&
             r.workLocationId === matched.id &&
             hasCheckIn(r)
         );
@@ -244,81 +279,155 @@ export default function AttendancePage() {
       return;
     }
     const placeholder = myTodaySessions.find((r) => !hasCheckIn(r));
-    if (placeholder) {
-      commitAttendance((prev) =>
-        prev.map((r) =>
-          attendanceIdEq(r.id, placeholder.id)
-            ? {
-                ...r,
-                checkIn,
-                checkInLocation: geo.locationStr,
-                checkOut: "-",
-                status: "pending",
-                workLocationId: geo.workLocationId,
-                workLocationName: geo.workLocationName,
-              }
-            : r
-        )
-      );
-    } else {
-      commitAttendance((prev) => [
-        {
-          id: nextAttendanceId(prev),
-          employeeId: selfUserId,
-          name: emp?.name ?? selfUserName ?? selfUserId,
-          department: emp?.department ?? "",
-          checkIn,
-          checkInLocation: geo.locationStr,
-          checkOut: "-",
-          status: "pending",
-          date: today,
-          workLocationId: geo.workLocationId,
-          workLocationName: geo.workLocationName,
-        },
-        ...prev,
-      ]);
+    const punchId = placeholder?.id ?? nextAttendanceId(attendance);
+    try {
+      if (placeholder) {
+        await commitAttendanceAndPush(
+          (prev) =>
+            prev.map((r) =>
+              attendanceIdEq(r.id, placeholder.id)
+                ? {
+                    ...r,
+                    employeeId: punchEmployeeId,
+                    name: emp?.name ?? r.name,
+                    checkIn,
+                    checkInAt,
+                    checkInLocation: geo.locationStr,
+                    checkOut: "-",
+                    status: "pending",
+                    workLocationId: geo.workLocationId,
+                    workLocationName: geo.workLocationName,
+                    updatedAtMs: Date.now(),
+                  }
+                : r,
+            ),
+          [placeholder.id],
+        );
+      } else {
+        await commitAttendanceAndPush(
+          (prev) => [
+            {
+              id: punchId,
+              employeeId: punchEmployeeId,
+              name: emp?.name ?? selfUserName ?? punchEmployeeId,
+              department: emp?.department ?? "",
+              checkIn,
+              checkInAt,
+              checkInLocation: geo.locationStr,
+              checkOut: "-",
+              status: "pending",
+              date: today,
+              updatedAtMs: Date.now(),
+              workLocationId: geo.workLocationId,
+              workLocationName: geo.workLocationName,
+              shiftId: shift?.id || emp?.shiftId,
+              shiftName: shift?.name,
+            },
+            ...prev,
+          ],
+          [punchId],
+        );
+      }
+    } catch (error) {
+      const saved = loadAttendance();
+      const ok = saved.some((r) => attendanceIdEq(r.id, punchId) && hasCheckIn(r));
+      if (ok) {
+        toast.success("تم تسجيل الحضور — هيتزامن مع الأدمن تلقائي");
+        return;
+      }
+      toast.error(error instanceof Error ? error.message : "ما قدرناش نسجّل الحضور — حاول تاني");
+      return;
+    }
+    const returned = applyUnusedPermissionReturn(punchEmployeeId, today, checkIn);
+    if (returned) {
+      logOps({
+        module: "الحضور",
+        action: "تعديل",
+        recordId: String(returned.id),
+        by: selfUserName,
+        summary: `إرجاع ${returned.returnedHours} ساعة إذن غير مستخدمة`,
+        after: returned,
+      });
+      toast.success(`تم تسجيل الحضور وإرجاع ${returned.returnedHours} ساعة إلى رصيد الإذن`);
+      return;
     }
     toast.success(myTodaySessions.some(hasCheckIn) ? "تم تسجيل حضور جديد" : "تم تسجيل الحضور");
+    } finally {
+      punchLock.current = false;
+      setPunchBusy(false);
+    }
   };
 
   const handleSelfCheckOut = async () => {
+    if (punchLock.current) return;
     if (!selfUserId) return;
-    if (!myOpen) {
+    const openRows = myTodaySessions.filter((r) => hasCheckIn(r) && !hasCheckOut(r));
+    if (!openRows.length) {
       toast.error("سجّل الحضور أولاً");
       return;
     }
-    const workLocs = resolveEmployeeLocations(selfUserId, myOpen.workLocationId);
-    const sessionLoc = workLocs.find((l) => l.id === myOpen.workLocationId) ?? workLocs[0];
+    const latestOpen = openRows[openRows.length - 1];
+    const workLocs = resolveEmployeeLocations(selfUserId, latestOpen.workLocationId);
+    const sessionLoc = workLocs.find((l) => l.id === latestOpen.workLocationId) ?? workLocs[0];
     if (sessionLoc?.singlePunch) {
       toast.error(
         `مكان «${sessionLoc.name}» بصمة لمرة واحدة — لا يُسجَّل انصراف منفصل (الحضور يكفي)`
       );
       return;
     }
-    const checkOut = nowTime();
+    punchLock.current = true;
+    setPunchBusy(true);
+    try {
+    const punchedAt = new Date();
+    const checkOut = nowClockWithSeconds(punchedAt);
+    const checkOutAt = punchedAt.toISOString();
     const loc = await getLocation();
     const geo = validatePunchAtAnyLocation(loc, workLocs, { skipGeo: isAdmin });
     if (!geo.ok) {
       toast.error(geo.error);
       return;
     }
-    commitAttendance((prev) =>
-      prev.map((r) =>
-        attendanceIdEq(r.id, myOpen.id)
-          ? {
-              ...r,
-              checkOut,
-              checkOutLocation: geo.locationStr,
-              status: "active",
-              workLocationId: geo.workLocationId ?? r.workLocationId,
-              workLocationName: geo.workLocationName ?? r.workLocationName,
-              breaks: endOpenBreak(r.breaks),
-            }
-          : r
-      )
-    );
+    try {
+      await commitAttendanceAndPush(
+        (prev) =>
+          prev.map((r) =>
+            attendanceIdEq(r.id, latestOpen.id)
+              ? {
+                  ...r,
+                  checkOut,
+                  checkOutAt,
+                  checkOutLocation: geo.locationStr,
+                  status: "active",
+                  workLocationId: geo.workLocationId ?? r.workLocationId,
+                  workLocationName: geo.workLocationName ?? r.workLocationName,
+                  breaks: endOpenBreak(r.breaks),
+                  updatedAtMs: Date.now(),
+                }
+              : r,
+          ),
+        [latestOpen.id],
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "الانصراف اتحفظ هنا ومش وصل الأدمن");
+      return;
+    }
     clearPresence(selfUserId);
+    const returned = applyUnusedPermissionReturn(selfUserId, today, checkOut);
+    if (returned) {
+      logOps({
+        module: "الحضور",
+        action: "تعديل",
+        recordId: String(returned.id),
+        by: selfUserName,
+        summary: `إرجاع ${returned.returnedHours} ساعة إذن غير مستخدمة عند الانصراف`,
+        after: returned,
+      });
+    }
     toast.success("تم تسجيل الانصراف — تقدر تسجّل حضور تاني في نفس اليوم");
+    } finally {
+      punchLock.current = false;
+      setPunchBusy(false);
+    }
   };
 
   const handleToggleBreak = () => {
@@ -327,30 +436,33 @@ export default function AttendancePage() {
       return;
     }
     const currentlyOn = isOnBreak(myOpen.breaks);
-    commitAttendance((prev) =>
-      prev.map((r) =>
-        attendanceIdEq(r.id, myOpen.id)
-          ? { ...r, breaks: currentlyOn ? endOpenBreak(r.breaks) : startBreak(r.breaks) }
-          : r,
-      ),
+    void commitAttendanceAndPush(
+      (prev) =>
+        prev.map((r) =>
+          attendanceIdEq(r.id, myOpen.id)
+            ? { ...r, breaks: currentlyOn ? endOpenBreak(r.breaks) : startBreak(r.breaks), updatedAtMs: Date.now() }
+            : r,
+        ),
+      [myOpen.id],
     );
     toast.success(currentlyOn ? "تم إنهاء الراحة" : "بدأت الراحة — بدون خصم من المرتب");
   };
 
-  const appliedOfflineRef = useRef(new Set<string>());
   const autoLeftRef = useRef(false);
   const outsideSinceRef = useRef<number | null>(null);
   useEffect(() => {
     autoLeftRef.current = false;
     outsideSinceRef.current = null;
     if (isAdmin || !myOpen) return;
+    const selfEmp = loadEmployees(DEFAULT_EMPLOYEES).find((e) => e.id === selfUserId);
+    if (!shouldAutoCheckoutOnLeave(selfEmp)) return;
     if (!navigator.geolocation) return;
     const sites = resolveEmployeeLocations(selfUserId, myOpen.workLocationId)
       .map((l) => {
         const lat = Number(l.lat);
         const lng = Number(l.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-        return { name: l.name, lat, lng, radius: Math.min(100, Math.max(50, l.radiusMeters ?? 100)) };
+        return { name: l.name, lat, lng, radius: punchRadiusMeters(l) };
       })
       .filter((s): s is NonNullable<typeof s> => !!s);
     if (!sites.length) return;
@@ -379,36 +491,81 @@ export default function AttendancePage() {
         }
         if (now - outsideSinceRef.current < AUTO_CHECKOUT_GRACE_MS) return;
 
-        let left = false;
-        commitAttendance((prev) => {
-          const row = prev.find((r) => attendanceIdEq(r.id, openId));
-          if (!row || isOnBreak(row.breaks) || hasCheckOut(row)) return prev;
-          autoLeftRef.current = true;
-          left = true;
-          const loc = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
-          return prev.map((r) =>
-            attendanceIdEq(r.id, openId)
-              ? {
-                  ...r,
-                  checkOut: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }),
-                  checkOutLocation: `${loc} (مغادرة تلقائية ~${Math.round(nearest?.dist ?? 0)}م)`,
-                  status: "active",
-                  breaks: endOpenBreak(r.breaks),
-                }
-              : r,
-          );
-        });
-        if (left) {
-          clearPresence(selfUserId);
-          toast.info(`تم إنهاء الحركة تلقائياً لخروجك من كل أماكن العمل المعتمدة`);
-        }
+        const row = loadAttendance().find((r) => attendanceIdEq(r.id, openId));
+        if (!row || isOnBreak(row.breaks) || hasCheckOut(row)) return;
+        autoLeftRef.current = true;
+        const punchedAt = new Date();
+        const loc = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+        void commitAttendanceAndPush(
+          (prev) =>
+            prev.map((r) =>
+              attendanceIdEq(r.id, openId)
+                ? {
+                    ...r,
+                    checkOut: nowClockWithSeconds(punchedAt),
+                    checkOutAt: punchedAt.toISOString(),
+                    checkOutLocation: `${loc} (مغادرة تلقائية ~${Math.round(nearest?.dist ?? 0)}م)`,
+                    status: "active",
+                    breaks: endOpenBreak(r.breaks),
+                    updatedAtMs: punchedAt.getTime(),
+                  }
+                : r,
+            ),
+          [openId],
+        );
+        clearPresence(selfUserId);
+        toast.info(`تم إنهاء الحركة تلقائياً لخروجك من كل أماكن العمل المعتمدة`);
       },
       () => undefined,
-      { enableHighAccuracy: true, maximumAge: 10000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [commitAttendance, isAdmin, myOpen?.id, selfUserId]);
+  }, [commitAttendanceAndPush, isAdmin, myOpen?.id, selfUserId]);
+
+  useEffect(() => {
+    if (isAdmin || !myOpen) return;
+    const onResume = () => {
+      if (autoLeftRef.current || document.visibilityState !== "visible") return;
+      void (async () => {
+        const loc = await collectPunchLocation();
+        const workLocs = resolveEmployeeLocations(selfUserId, myOpen.workLocationId);
+        const geo = validatePunchAtAnyLocation(loc, workLocs);
+        if (geo.ok) {
+          outsideSinceRef.current = null;
+          return;
+        }
+        if (!geo.ok && !geo.error.includes("خارج نطاق")) return;
+        const openId = myOpen.id;
+        const punchedAt = new Date();
+        autoLeftRef.current = true;
+        await commitAttendanceAndPush(
+          (prev) =>
+            prev.map((r) =>
+              attendanceIdEq(r.id, openId) && !hasCheckOut(r)
+                ? {
+                    ...r,
+                    checkOut: nowClockWithSeconds(punchedAt),
+                    checkOutAt: punchedAt.toISOString(),
+                    checkOutLocation: `${loc} (مغادرة عند فتح التطبيق)`,
+                    status: "active",
+                    breaks: endOpenBreak(r.breaks),
+                    updatedAtMs: punchedAt.getTime(),
+                  }
+                : r,
+            ),
+          [openId],
+        );
+        clearPresence(selfUserId);
+      })();
+    };
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+    return () => {
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
+    };
+  }, [commitAttendanceAndPush, isAdmin, myOpen?.id, myOpen?.workLocationId, selfUserId]);
 
   useEffect(() => {
     if (isAdmin || !selfUserId || !myOpen?.workLocationId) return;
@@ -429,74 +586,6 @@ export default function AttendancePage() {
       window.removeEventListener("online", beat);
     };
   }, [isAdmin, myOpen?.id, myOpen?.workLocationId, myOpen?.workLocationName, selfUserId, selfUserName]);
-
-  useEffect(() => {
-    if (isAdmin || !selfUserId || !myOpen?.workLocationId) return;
-    const sessionId = myOpen.id;
-    let offlineSince = typeof navigator !== "undefined" && navigator.onLine === false ? Date.now() : null;
-    const tick = () => {
-      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-      if (!offline) {
-        offlineSince = null;
-        return;
-      }
-      if (offlineSince == null) offlineSince = Date.now();
-      const due = dueOfflineCheckouts(loadAttendance(), loadPresence()).some(
-        (row) => row.employeeId === selfUserId && attendanceIdEq(row.sessionId, sessionId),
-      );
-      const fallbackDue = Date.now() - offlineSince >= PRESENCE_STALE_MS + OFFLINE_AUTO_CHECKOUT_MS;
-      if (!due && !fallbackDue) return;
-      commitAttendance((prev) => applyOfflineInternetCheckout(prev, sessionId));
-      clearPresence(selfUserId);
-      toast.info("تم تسجيل الانصراف تلقائياً بسبب انقطاع الإنترنت");
-    };
-    const id = window.setInterval(tick, 1000);
-    const onOff = () => {
-      if (offlineSince == null) offlineSince = Date.now();
-    };
-    const onOn = () => {
-      offlineSince = null;
-    };
-    window.addEventListener("offline", onOff);
-    window.addEventListener("online", onOn);
-    return () => {
-      window.clearInterval(id);
-      window.removeEventListener("offline", onOff);
-      window.removeEventListener("online", onOn);
-    };
-  }, [commitAttendance, isAdmin, myOpen?.id, myOpen?.workLocationId, selfUserId]);
-
-  useEffect(() => {
-    if (!canManageAll) return;
-    const due = dueOfflineCheckouts(attendance, presence, presenceNow).filter((row) => {
-      const key = `${row.employeeId}:${row.sessionId}`;
-      if (appliedOfflineRef.current.has(key)) return false;
-      appliedOfflineRef.current.add(key);
-      return true;
-    });
-    if (!due.length) return;
-    commitAttendance((prev) => {
-      let next = prev;
-      for (const row of due) next = applyOfflineInternetCheckout(next, row.sessionId);
-      return next;
-    });
-    for (const row of due) clearPresence(row.employeeId);
-    toast.info(`تم تسجيل انصراف تلقائي بسبب انقطاع الإنترنت (${due.map((row) => row.name).join("، ")})`);
-  }, [attendance, canManageAll, commitAttendance, presence, presenceNow]);
-
-  const pendingOffline = useMemo(
-    () =>
-      presence.flatMap((row) => {
-        const warn = offlineWarningFor(row.employeeId, presence, presenceNow);
-        if (!warn) return [];
-        const session = attendance.find((item) => attendanceIdEq(item.id, row.sessionId));
-        if (!session || hasCheckOut(session) || !session.workLocationId) return [];
-        return [{ ...row, ...warn }];
-      }),
-    [attendance, presence, presenceNow],
-  );
-  const myOfflineWarn =
-    myOpen?.workLocationId && selfUserId ? offlineWarningFor(selfUserId, presence, presenceNow) : null;
 
   const saveEmployeeHours = (employeeId: string, extraHours: number, notes: string) => {
     saveTimeAllowanceOverride({
@@ -535,29 +624,10 @@ export default function AttendancePage() {
           })
         }
       />
-      {canManageAll && pendingOffline.length > 0 && (
-        <div className="space-y-2 rounded-3xl border border-orange-200 bg-orange-50 p-4">
-          <p className="flex items-center gap-2 text-sm font-bold text-orange-950">
-            <WifiOff className="h-4 w-4" />
-            انقطاع إنترنت — انصراف تلقائي خلال ٥ دقائق
-          </p>
-          {pendingOffline.map((row) => (
-            <div
-              key={`${row.employeeId}-${row.sessionId}`}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/80 px-3 py-2"
-            >
-              <div>
-                <p className="text-sm font-bold">{row.name}</p>
-                <p className="text-[11px] text-muted-foreground">
-                  هيحصل تسجيل خروج تلقائي بسبب انقطاع الإنترنت
-                  {row.workLocationName ? ` — ${row.workLocationName}` : ""}
-                </p>
-              </div>
-              <p className="font-mono text-2xl font-extrabold tabular-nums text-orange-800" dir="ltr">
-                {formatCountdown(row.remainingMs)}
-              </p>
-            </div>
-          ))}
+      {restDay && (
+        <div className="rounded-3xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+          <p className="font-bold">إجازة أسبوعية أو رسمية مدفوعة</p>
+          <p className="text-xs mt-1">الجمعة إجازة أسبوعية مدفوعة ضمن أجر الشهر (30 يوماً) — لا حاجة للبصمة ولا تُحسب غياباً. العطلة الرسمية غير يوم العمل تُعامل بنفس الطريقة.</p>
         </div>
       )}
       {canManageAll && (
@@ -579,15 +649,20 @@ export default function AttendancePage() {
             <div>
               <p className="text-sm font-bold text-sky-900">تسجيل اليوم</p>
               <p className="text-xs text-muted-foreground">
-                {today} — مسموح حضور وانصراف أكتر من مرة
+                {today} — {restDay ? "اليوم راحة مدفوعة — البصمة اختيارية لو اشتغلت" : "مسموح حضور وانصراف أكتر من مرة"}
                 {myTodaySessions.filter(hasCheckIn).length
                   ? ` · ${myTodaySessions.filter(hasCheckIn).length} حركة`
                   : ""}
               </p>
+              <p className="mt-1 text-xs font-medium text-sky-800">
+                {assignedPunchSites.length
+                  ? `مكان البصمة: ${assignedPunchSites.map((l) => `${l.name} (${punchRadiusMeters(l)}م)`).join("، ")}`
+                  : "لا يوجد مكان بصمة مربوط على الحساب — راجع الإدارة"}
+              </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button className="bg-blue-700 hover:bg-blue-800" onClick={handleSelfCheckIn} disabled={Boolean(myOpen)}>
-                تسجيل حضور الآن
+              <Button className="bg-blue-700 hover:bg-blue-800" onClick={handleSelfCheckIn} disabled={Boolean(myOpen) || punchBusy}>
+                {punchBusy ? "جاري تحديد الموقع..." : "تسجيل حضور الآن"}
               </Button>
               <Button
                 className={
@@ -601,33 +676,27 @@ export default function AttendancePage() {
                 <Coffee className="h-4 w-4" />
                 {isOnBreak(myOpen?.breaks) ? "إنهاء الراحة" : "راحة"}
               </Button>
-              <Button variant="outline" onClick={handleSelfCheckOut} disabled={!myOpen}>
-                تسجيل انصراف الآن
+              <Button variant="outline" onClick={handleSelfCheckOut} disabled={!myOpen || punchBusy}>
+                {punchBusy ? "جاري التسجيل..." : "تسجيل انصراف الآن"}
               </Button>
             </div>
           </div>
-          {myOfflineWarn && (
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-orange-200 bg-orange-50 px-3 py-2">
-              <p className="text-xs font-bold text-orange-950">
-                انقطع الإنترنت — هيتعمل تسجيل خروج تلقائي بسبب انقطاع الإنترنت
-              </p>
-              <p className="font-mono text-xl font-extrabold tabular-nums text-orange-800" dir="ltr">
-                {formatCountdown(myOfflineWarn.remainingMs)}
-              </p>
-            </div>
-          )}
           <TodayPunchPanel
             checkIn={myOpen?.checkIn || (hasCheckIn(myToday) ? myToday!.checkIn : "")}
             checkOut={myOpen ? "" : hasCheckOut(myToday) ? myToday!.checkOut : ""}
+            checkInAt={myOpen?.checkInAt || myToday?.checkInAt}
+            checkOutAt={myOpen ? undefined : myToday?.checkOutAt}
             location={myOpen?.workLocationName || myOpen?.checkInLocation || myToday?.workLocationName || myToday?.checkInLocation || ""}
             checkOutLocation={myOpen?.checkOutLocation || myToday?.checkOutLocation}
             breaks={myOpen?.breaks ?? myToday?.breaks}
-            sessions={toPunchSessionViews(myTodaySessions)}
+            sessions={toPunchSessionViews(sessionsAroundShift(attendance, selfUserId, today, employees))}
+            shift={selfShift}
             canToggleBreak
             onToggleBreak={handleToggleBreak}
           />
         </div>
       )}
+      {canManageAll && (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="حاضرون اليوم"
@@ -659,14 +728,16 @@ export default function AttendancePage() {
         <StatCard
           title="غائبون"
           value={String(todayCounts.absentCount)}
-          change={`${absentPct}%`}
+          change={restDay ? "راحة مدفوعة — لا غياب" : `${absentPct}%`}
           changeType={todayCounts.absentCount > 0 ? "negative" : "neutral"}
           icon={AlertTriangle}
           iconColor="bg-rose-50 text-rose-700"
           onClick={() => navigate("/hr/attendance/today?status=absent")}
         />
       </div>
+      )}
 
+      {canManageAll && (
       <div className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -689,7 +760,6 @@ export default function AttendancePage() {
               key={row.employeeId}
               row={row}
               monthRef={monthRef}
-              offlineCheckout={offlineWarningFor(row.employeeId, presence, presenceNow)}
               canManage={canManageAll}
               extraDraft={allowanceDraft[row.employeeId] ?? String(row.pool.extraHours || "")}
               noteDraft={noteDraft[row.employeeId] ?? (row.notes !== "—" ? row.notes : "")}
@@ -706,130 +776,9 @@ export default function AttendancePage() {
           ))}
         </div>
       </div>
+      )}
 
       {canManageAll && <PerformanceAdjustmentsPanel canManage />}
-
-      <div className="space-y-3">
-        <h2 className="text-base font-bold">سجلات الحضور اليومية</h2>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visibleAttendance.map((row) => {
-            const m = row.checkIn && row.checkIn !== "-" ? attendanceMetricsFor(row, employees, shifts) : null;
-            const offline = !hasCheckOut(row) ? offlineWarningFor(row.employeeId, presence, presenceNow) : null;
-            const leaveDay = row.status === "inactive";
-            const portionPct = m ? Math.round(m.portion * 100) : 0;
-            const delayPct = m ? Math.round((m.delayMin / Math.max(1, (m.netMin || 1) + m.delayMin + m.earlyMin)) * 100) : 0;
-            return (
-              <div key={row.id} className="space-y-3 rounded-3xl border bg-white p-4 shadow-sm">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-bold">{row.name}</p>
-                    <p className="text-xs text-muted-foreground">{row.department || "—"}</p>
-                  </div>
-                  <StatusBadge
-                    status={row.status === "active" ? "active" : row.status === "pending" ? "pending" : "inactive"}
-                  />
-                </div>
-                {isOnBreak(row.breaks) && (
-                  <p className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800">
-                    <Coffee className="h-3.5 w-3.5" />
-                    في راحة الآن — بدون خصم
-                  </p>
-                )}
-                {offline && (
-                  <p className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-2 py-1 text-[11px] font-bold text-orange-900">
-                    <WifiOff className="h-3.5 w-3.5" />
-                    انصراف تلقائي بسبب انقطاع الإنترنت
-                    <span className="font-mono tabular-nums" dir="ltr">{formatCountdown(offline.remainingMs)}</span>
-                  </p>
-                )}
-                {(row.breaks?.length || 0) > 0 && (
-                  <p className="text-[11px] text-amber-800">
-                    راحة اليوم: {formatElapsedMs(breakDurationMs(row.breaks))} — لا تُخصم من المرتب
-                  </p>
-                )}
-                <div className="grid grid-cols-3 gap-2 text-sm">
-                  <div className="rounded-2xl bg-slate-50 p-2">
-                    <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                      <CalendarDays className="h-3 w-3" />
-                      التاريخ
-                    </p>
-                    <p className="font-semibold">{row.date}</p>
-                  </div>
-                  <div className="rounded-2xl bg-emerald-50 p-2">
-                    <p className="text-[10px] text-muted-foreground">الحضور</p>
-                    <p className="font-mono font-bold" dir="ltr">{row.checkIn}</p>
-                  </div>
-                  <div className="rounded-2xl bg-sky-50 p-2">
-                    <p className="text-[10px] text-muted-foreground">الانصراف</p>
-                    <p className="font-mono font-bold" dir="ltr">{row.checkOut}</p>
-                  </div>
-                </div>
-                {m && (
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="rounded-2xl bg-violet-50 p-2">
-                      ساعات اليوم: {formatHoursDecimal(m.hours)}
-                      <span className="ms-1 rounded-full bg-white px-1.5 py-0.5 font-bold text-violet-700">{portionPct}%</span>
-                    </div>
-                    <div className="rounded-2xl bg-amber-50 p-2">
-                      {leaveDay
-                        ? "إجازة (يوم كامل)"
-                        : `تأخير ${formatDurationMinutes(m.delayMin)} — مبكر ${formatDurationMinutes(m.earlyMin)}`}
-                      {!leaveDay && (
-                        <span className="ms-1 rounded-full bg-white px-1.5 py-0.5 font-bold text-amber-700">{delayPct}%</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                  <MapPin className="h-3 w-3" />
-                  {row.workLocationName || row.checkInLocation || "—"} — الشيفت: {row.shiftName || "—"}
-                  {row.holidayDouble ? " — أجر مضاعف (عطلة)" : ""}
-                </p>
-                {row.notes ? <p className="text-[11px]">ملاحظة: {row.notes}</p> : null}
-                {canManageAll && (
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-info"
-                      onClick={() => navigate(`/hr/attendance/record/${row.id}/edit`)}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                      onClick={() => setDeleteAttendanceId(row.id)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <DeleteConfirmDialog
-        open={!!deleteAttendanceId}
-        onOpenChange={(o) => {
-          if (!o) setDeleteAttendanceId(null);
-        }}
-        title="تأكيد حذف سجل الحضور"
-        description={
-          deleteAttendanceId
-            ? `هل تريد حذف سجل الحضور للموظف «${attendance.find((a) => attendanceIdEq(a.id, deleteAttendanceId))?.name || ""}» بتاريخ ${attendance.find((a) => attendanceIdEq(a.id, deleteAttendanceId))?.date || ""}؟`
-            : ""
-        }
-        onConfirm={() => {
-          if (!deleteAttendanceId) return;
-          commitAttendance((prev) => prev.filter((a) => !attendanceIdEq(a.id, deleteAttendanceId)));
-          toast.success("تم حذف سجل الحضور");
-          setDeleteAttendanceId(null);
-        }}
-      />
     </div>
   );
 }

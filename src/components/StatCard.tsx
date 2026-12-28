@@ -15,23 +15,32 @@ interface StatCardProps {
 export function StatCard({ title, value, change, changeType = "neutral", icon: Icon, iconColor, onClick }: StatCardProps) {
   const tone = statToneFor(title);
   return (
-    <div className={cn("stat-card animate-fade-in", tone.wrap, onClick && "cursor-pointer hover:ring-2 hover:ring-primary/15")} onClick={onClick}>
-      <div className="flex items-start justify-between">
-        <div>
-          <p className={cn("mb-1 text-sm font-semibold", tone.title)}>{title}</p>
-          <p className="text-2xl font-bold text-foreground">{value}</p>
+    <div
+      className={cn(
+        "stat-card animate-fade-in",
+        tone.wrap,
+        onClick && "cursor-pointer hover:-translate-y-0.5",
+      )}
+      onClick={onClick}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className={cn("text-2xl font-extrabold tabular-nums tracking-tight", tone.value)}>{value}</p>
+          <p className={cn("mt-1 text-sm font-medium", tone.title)}>{title}</p>
           {change && (
-            <p className={cn(
-              "mt-1 text-xs font-medium",
-              changeType === "positive" && "text-success",
-              changeType === "negative" && "text-destructive",
-              changeType === "neutral" && "text-muted-foreground",
-            )}>
+            <p
+              className={cn(
+                "mt-1 text-xs font-medium",
+                changeType === "positive" && "text-success",
+                changeType === "negative" && "text-destructive",
+                changeType === "neutral" && "text-muted-foreground",
+              )}
+            >
               {change}
             </p>
           )}
         </div>
-        <div className={cn("flex h-12 w-12 items-center justify-center rounded-xl", iconColor || tone.icon)}>
+        <div className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl", iconColor || tone.icon)}>
           <Icon className="h-6 w-6" />
         </div>
       </div>

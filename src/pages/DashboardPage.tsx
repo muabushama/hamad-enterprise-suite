@@ -157,7 +157,7 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard title="إجمالي المبيعات (الشهر)" value={`${Math.round(dashboardData.salesTotal).toLocaleString("ar-EG")} ج.م`} change="من فواتير البيع الفعلية" changeType="neutral" icon={TrendingUp} iconColor="bg-success/10 text-success" onClick={() => navigate("/sales/invoices")} />
-        <StatCard title="إجمالي المشتريات (الشهر)" value={`${Math.round(dashboardData.purchasesTotal).toLocaleString("ar-EG")} ج.م`} change="من فواتير الشراء الفعلية" changeType="neutral" icon={ShoppingCart} iconColor="bg-info/10 text-info" onClick={() => navigate("/purchases/invoices")} />
+        <StatCard title="إجمالي المشتريات (الشهر)" value={`${Math.round(dashboardData.purchasesTotal).toLocaleString("ar-EG")} ج.م`} change="من فواتير الشراء الفعلية" changeType="neutral" icon={ShoppingCart} iconColor="bg-info/10 text-info" onClick={() => navigate("/purchases/invoices/local")} />
         <StatCard title="عدد الأصناف" value={dashboardData.productCount.toLocaleString("ar-EG")} change="من المخزون الفعلي" changeType="neutral" icon={Package} iconColor="bg-warning/10 text-warning" onClick={() => navigate("/warehouse/inventory")} />
         <StatCard title="العملاء النشطين" value={dashboardData.customerCount.toLocaleString("ar-EG")} change="من قائمة العملاء" changeType="neutral" icon={Users} iconColor="bg-primary/10 text-primary" onClick={() => navigate("/sales/customers")} />
       </div>

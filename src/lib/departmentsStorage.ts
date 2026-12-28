@@ -6,6 +6,8 @@ export type DepartmentNode = {
   id: string;
   name: string;
   parentId: string | null;
+  /** مسؤوليات الإدارة/القسم */
+  responsibilities?: string;
 };
 
 export const DEFAULT_DEPARTMENTS: DepartmentNode[] = [
@@ -81,6 +83,20 @@ export function flattenForSelect(nodes: DepartmentNode[]): { id: string; label: 
     id: n.id,
     label: `${"›".repeat(depth.get(n.id) ?? 0)} ${n.name}`.trim(),
   }));
+}
+
+export function departmentAndDescendantIds(nodes: DepartmentNode[], rootId: string): Set<string> {
+  const out = new Set<string>([rootId]);
+  const stack = [rootId];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    for (const n of nodes.filter((x) => x.parentId === cur)) {
+      if (out.has(n.id)) continue;
+      out.add(n.id);
+      stack.push(n.id);
+    }
+  }
+  return out;
 }
 
 export function resolveDepartmentIdForLegacyName(nodes: DepartmentNode[], deptName: string): string {

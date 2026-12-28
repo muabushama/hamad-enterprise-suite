@@ -44,7 +44,7 @@ function CameraRig({ view, layout }: { view: WarehouseViewPreset; layout: Wareho
   return null;
 }
 
-function Floor({ layout, hideWalls }: { layout: WarehouseLayout; hideWalls?: boolean }) {
+function Floor({ layout, hideWalls, showLabels = true }: { layout: WarehouseLayout; hideWalls?: boolean; showLabels?: boolean }) {
   const l = layout.lengthMm / MM;
   const w = layout.widthMm / MM;
   const h = layout.heightMm / MM;
@@ -73,11 +73,13 @@ function Floor({ layout, hideWalls }: { layout: WarehouseLayout; hideWalls?: boo
             <planeGeometry args={[z.lengthMm / MM, z.widthMm / MM]} />
             <meshStandardMaterial color={z.color} transparent opacity={0.28} />
           </mesh>
-          <Html position={[(z.x + z.lengthMm / 2) / MM, 0.12, (z.y + z.widthMm / 2) / MM]} center style={{ pointerEvents: "none" }}>
-            <span className="rounded-md bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-700 shadow-sm whitespace-nowrap">
-              {z.name}
-            </span>
-          </Html>
+          {showLabels && (
+            <Html position={[(z.x + z.lengthMm / 2) / MM, 0.12, (z.y + z.widthMm / 2) / MM]} center style={{ pointerEvents: "none" }}>
+              <span className="rounded-md bg-white/90 px-2 py-0.5 text-[10px] font-bold text-slate-700 shadow-sm whitespace-nowrap">
+                {z.name}
+              </span>
+            </Html>
+          )}
         </group>
       ))}
       {!hideWalls && (
@@ -212,36 +214,24 @@ function MetalRack({
   );
 }
 
-export function WarehouseViewer3D({
-  layout,
-  placements = [],
-  locations = [],
-  highlightBinId,
-  heatmap,
-  wireframe,
-  showLabels = true,
-  hideWalls,
-  view = "iso",
-  onBinClick,
-  className,
-}: Props) {
-  const occ = useMemo(() => occupiedBinIds(placements, locations), [placements, locations]);
+type SceneProps = {
+  layout: WarehouseLayout;
+  occ: Set<string>;
+  highlightBinId?: string | null;
+  heatmap?: boolean;
+  wireframe?: boolean;
+  showLabels?: boolean;
+  hideWalls?: boolean;
+  onBinClick?: (binId: string) => void;
+};
+
+/** الأرضية والحيطان والرفوف — مشتركة بين العرض المداري والتمشية بالمنظور الأول */
+export function WarehouseScene({ layout, occ, highlightBinId, heatmap, wireframe, showLabels, hideWalls, onBinClick }: SceneProps) {
   // لو التخطيط جاي من رسم هندسي فالجدران الحقيقية تغني عن جدران المحيط الافتراضية
   const hasRealWalls = useMemo(() => layout.obstacles.some((o) => o.kind === "wall"), [layout.obstacles]);
-  const controls = useRef<any>(null);
-  const target: [number, number, number] = [layout.lengthMm / MM / 2, 0.4, layout.widthMm / MM / 2];
-
   return (
-    <div className={className || "h-[420px] rounded-lg border bg-[#eef2f6]"}>
-      <WebGlCanvasGuard>
-        <Canvas shadows camera={{ position: camFor(view, layout), fov: 42, near: 0.1, far: 200 }}>
-          <Suspense fallback={null}>
-            <color attach="background" args={["#e8edf3"]} />
-            <CameraRig view={view} layout={layout} />
-            <ambientLight intensity={0.85} />
-            <directionalLight position={[10, 16, 8]} intensity={1.15} castShadow shadow-mapSize={[1024, 1024]} />
-            <hemisphereLight args={["#ffffff", "#94a3b8", 0.35]} />
-            <Floor layout={layout} hideWalls={hideWalls || hasRealWalls} />
+    <>
+            <Floor layout={layout} hideWalls={hideWalls || hasRealWalls} showLabels={showLabels} />
             {layout.obstacles.map((ob) => {
               const isWall = ob.kind === "wall";
               const isForbidden = ob.kind === "forbidden";
@@ -289,6 +279,47 @@ export function WarehouseViewer3D({
                 onBinClick={onBinClick}
               />
             ))}
+    </>
+  );
+}
+
+export function WarehouseViewer3D({
+  layout,
+  placements = [],
+  locations = [],
+  highlightBinId,
+  heatmap,
+  wireframe,
+  showLabels = true,
+  hideWalls,
+  view = "iso",
+  onBinClick,
+  className,
+}: Props) {
+  const occ = useMemo(() => occupiedBinIds(placements, locations), [placements, locations]);
+  const controls = useRef<any>(null);
+  const target: [number, number, number] = [layout.lengthMm / MM / 2, 0.4, layout.widthMm / MM / 2];
+
+  return (
+    <div className={className || "h-[420px] rounded-lg border bg-[#eef2f6]"}>
+      <WebGlCanvasGuard>
+        <Canvas shadows camera={{ position: camFor(view, layout), fov: 42, near: 0.1, far: 200 }}>
+          <Suspense fallback={null}>
+            <color attach="background" args={["#e8edf3"]} />
+            <CameraRig view={view} layout={layout} />
+            <ambientLight intensity={0.85} />
+            <directionalLight position={[10, 16, 8]} intensity={1.15} castShadow shadow-mapSize={[1024, 1024]} />
+            <hemisphereLight args={["#ffffff", "#94a3b8", 0.35]} />
+            <WarehouseScene
+              layout={layout}
+              occ={occ}
+              highlightBinId={highlightBinId}
+              heatmap={heatmap}
+              wireframe={wireframe}
+              showLabels={showLabels}
+              hideWalls={hideWalls}
+              onBinClick={onBinClick}
+            />
             <OrbitControls ref={controls} makeDefault target={target} maxPolarAngle={Math.PI / 2.05} />
           </Suspense>
         </Canvas>

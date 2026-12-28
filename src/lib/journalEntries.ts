@@ -28,6 +28,8 @@ export interface JournalEntry {
   referenceType:
     | "sales_invoice"
     | "purchase_invoice"
+    | "goods_receipt"
+    | "cogs"
     | "sales_return"
     | "purchase_return"
     | "receipt"
@@ -380,6 +382,14 @@ export function cogsFromInvoiceItems(items?: Array<{ qty?: number; costPrice?: n
   return Math.round(items.reduce((sum, item) => sum + (Number(item.qty) || 0) * (Number(item.costPrice) || 0), 0));
 }
 
+function purchaseClearingAccount(invoiceKind?: "local" | "import") {
+  const map = loadAccountingGovernance().operationMap;
+  if (invoiceKind === "import") {
+    return resolveAccountLine(map.inventorySub || map.purchases || "1412");
+  }
+  return resolveAccountLine(map.purchases || "511");
+}
+
 export function createSalesInvoiceJournal(params: {
   invoiceId: string;
   customer: PartyRef;
@@ -410,13 +420,6 @@ export function createSalesInvoiceJournal(params: {
   if (tax > 0) {
     lines.push({ accountCode: vat.code, accountName: vat.name, debit: 0, credit: tax });
   }
-  const cogsAmt = Math.max(0, Math.round(params.cogs || 0));
-  if (cogsAmt > 0) {
-    const cogs = resolveAccountLine(map.cogs);
-    const inventory = resolveAccountLine(map.inventory || "1411");
-    lines.push({ accountCode: cogs.code, accountName: cogs.name, debit: cogsAmt, credit: 0 });
-    lines.push({ accountCode: inventory.code, accountName: inventory.name, debit: 0, credit: cogsAmt });
-  }
   return addJournalEntry({
     date: params.date || new Date().toISOString().split("T")[0],
     description: `فاتورة بيع - ${params.customer.name}`,
@@ -446,14 +449,14 @@ export function createPurchaseInvoiceJournal(params: {
   currency?: string;
   exchangeRate?: number;
   amountForeign?: number;
+  invoiceKind?: "local" | "import";
 }): JournalEntry {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
   const discount = Math.min(subtotal, Math.max(0, Math.round(params.discount || 0)));
   const tax = 0; // الضريبة ملغاة من النظام
   const net = Math.max(0, subtotal - discount + tax);
-  const purchases = resolveAccountLine(map.purchases);
-  const inventory = resolveAccountLine(map.inventory || "1411");
+  const clearing = purchaseClearingAccount(params.invoiceKind);
   const vatDebit = resolveAccountLine(map.taxVatDebit);
   const suppliers = resolveAccountLine(map.suppliers);
   const fxNote =
@@ -461,9 +464,8 @@ export function createPurchaseInvoiceJournal(params: {
       ? ` | ${params.amountForeign ?? ""} ${params.currency} × ${params.exchangeRate}`
       : "";
   const discNote = discount > 0 ? ` | خصم ${discount}` : "";
-  const stockAcc = inventory.code ? inventory : purchases;
   const lines: JournalLine[] = [
-    { accountCode: stockAcc.code, accountName: stockAcc.name, debit: net, credit: 0, description: params.statement },
+    { accountCode: clearing.code, accountName: clearing.name, debit: net, credit: 0, description: params.statement },
   ];
   if (tax > 0) {
     lines.push({ accountCode: vatDebit.code, accountName: vatDebit.name, debit: tax, credit: 0 });
@@ -484,6 +486,69 @@ export function createPurchaseInvoiceJournal(params: {
   });
 }
 
+/** استلام بضاعة: مدين مخزون 1411 / دائن مشتريات 511 أو بضاعة بالطريق 1412 */
+export function createGoodsReceiptJournal(params: {
+  receiptId: string;
+  amount: number;
+  invoiceKind?: "local" | "import";
+  date?: string;
+  statement?: string;
+  supplier?: PartyRef;
+}): JournalEntry | null {
+  const amount = Math.max(0, Math.round(params.amount));
+  if (!amount) return null;
+  const existing = findPostedJournal(params.receiptId, "goods_receipt");
+  if (existing) return existing;
+  const map = loadAccountingGovernance().operationMap;
+  const inventory = resolveAccountLine(map.inventory || "1411");
+  const clearing = purchaseClearingAccount(params.invoiceKind);
+  return addJournalEntry({
+    date: params.date || new Date().toISOString().split("T")[0],
+    description: params.statement || `إذن استلام ${params.receiptId}`,
+    reference: params.receiptId,
+    referenceType: "goods_receipt",
+    status: "posted",
+    partyType: params.supplier ? "supplier" : undefined,
+    partyId: params.supplier?.id,
+    partyName: params.supplier?.name,
+    lines: [
+      { accountCode: inventory.code, accountName: inventory.name, debit: amount, credit: 0 },
+      { accountCode: clearing.code, accountName: clearing.name, debit: 0, credit: amount },
+    ],
+  });
+}
+
+/** تكلفة البضاعة عند الصرف الفعلي من المخزن: مدين 51 / دائن 1411 */
+export function createCogsJournal(params: {
+  invoiceId: string;
+  amount: number;
+  date?: string;
+  statement?: string;
+  customer?: PartyRef;
+}): JournalEntry | null {
+  const amount = Math.max(0, Math.round(params.amount));
+  if (!amount) return null;
+  const existing = findPostedJournal(params.invoiceId, "cogs");
+  if (existing) return existing;
+  const map = loadAccountingGovernance().operationMap;
+  const cogs = resolveAccountLine(map.cogs || "51");
+  const inventory = resolveAccountLine(map.inventory || "1411");
+  return addJournalEntry({
+    date: params.date || new Date().toISOString().split("T")[0],
+    description: params.statement || `تكلفة بضاعة مباعة - ${params.invoiceId}`,
+    reference: params.invoiceId,
+    referenceType: "cogs",
+    status: "posted",
+    partyType: params.customer ? "customer" : undefined,
+    partyId: params.customer?.id,
+    partyName: params.customer?.name,
+    lines: [
+      { accountCode: cogs.code, accountName: cogs.name, debit: amount, credit: 0 },
+      { accountCode: inventory.code, accountName: inventory.name, debit: 0, credit: amount },
+    ],
+  });
+}
+
 /** مرتجع بيع: مدين 421 / دائن 142 — يخفّض رصيد العميل ويظهر في قائمة الدخل */
 export function createSalesReturnJournal(params: {
   returnId: string;
@@ -491,6 +556,8 @@ export function createSalesReturnJournal(params: {
   amount: number;
   date?: string;
   statement?: string;
+  /** وصف القيد، مثل مرتجع تالف بسعر الشراء */
+  label?: string;
 }): JournalEntry {
   const map = loadAccountingGovernance().operationMap;
   const amount = Math.max(0, Math.round(params.amount));
@@ -498,7 +565,7 @@ export function createSalesReturnJournal(params: {
   const customers = resolveAccountLine(map.customers);
   return addJournalEntry({
     date: params.date || new Date().toISOString().split("T")[0],
-    description: `مرتجع مبيعات - ${params.customer.name}`,
+    description: `${params.label || "مرتجع مبيعات"} - ${params.customer.name}`,
     reference: params.returnId,
     referenceType: "sales_return",
     status: "posted",
@@ -1151,13 +1218,14 @@ export function repostPurchaseInvoiceJournal(params: {
   currency?: string;
   exchangeRate?: number;
   amountForeign?: number;
+  invoiceKind?: "local" | "import";
 }): JournalEntry {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
   const discount = Math.min(subtotal, Math.max(0, Math.round(params.discount || 0)));
   const tax = 0; // الضريبة ملغاة من النظام
   const total = Math.max(0, subtotal - discount + tax);
-  const purchases = resolveAccountLine(map.purchases);
+  const clearing = purchaseClearingAccount(params.invoiceKind);
   const vatDebit = resolveAccountLine(map.taxVatDebit);
   const suppliers = resolveAccountLine(map.suppliers);
   const fxNote =
@@ -1165,7 +1233,7 @@ export function repostPurchaseInvoiceJournal(params: {
       ? ` | ${params.amountForeign ?? ""} ${params.currency} × ${params.exchangeRate}`
       : "";
   const lines: JournalLine[] = [
-    { accountCode: purchases.code, accountName: purchases.name, debit: total, credit: 0, description: params.statement },
+    { accountCode: clearing.code, accountName: clearing.name, debit: total, credit: 0, description: params.statement },
   ];
   if (tax > 0) {
     lines.push({ accountCode: vatDebit.code, accountName: vatDebit.name, debit: tax, credit: 0 });
@@ -1248,6 +1316,7 @@ export function syncMissingJournalsFromDocuments(): { created: number; errors: s
           statement: po.statement || `فاتورة شراء ${po.id}`,
           currency: po.currency,
           exchangeRate: po.exchangeRate,
+          invoiceKind: po.invoiceKind || (po.shippingType ? "import" : "local"),
         });
         created += 1;
       }
@@ -1273,6 +1342,8 @@ export function syncMissingJournalsFromDocuments(): { created: number; errors: s
 export const referenceTypeLabels: Record<string, string> = {
   sales_invoice: "فاتورة بيع",
   purchase_invoice: "فاتورة شراء",
+  goods_receipt: "إذن استلام",
+  cogs: "تكلفة البضاعة المباعة",
   sales_return: "مرتجع مبيعات",
   purchase_return: "مرتجع مشتريات",
   receipt: "سند قبض",

@@ -17,7 +17,7 @@ vi.mock("@/lib/googlePayrollApi", async (importOriginal) => {
   };
 });
 
-const { syncGooglePayrollPeriod, triggerGooglePayrollSync, withoutRemovedPayrollRows } = await import("@/lib/googlePayrollSync");
+const { syncGooglePayrollPeriod, triggerGooglePayrollSync, withoutRemovedPayrollRows, clearGoogleLiveAuthPause, googleLiveAuthPaused } = await import("@/lib/googlePayrollSync");
 const { loadGooglePayrollLive, loadGooglePayrollRun, saveGooglePayrollRun, seedGooglePayrollRows } = await import(
   "@/lib/googlePayrollStorage"
 );
@@ -66,6 +66,7 @@ function seedLinkedRun() {
 describe("google payroll live sync", () => {
   beforeEach(() => {
     localStorage.clear();
+    clearGoogleLiveAuthPause();
     mocks.meta.mockReset();
     mocks.read.mockReset();
     mocks.write.mockReset();
@@ -111,6 +112,17 @@ describe("google payroll live sync", () => {
     mocks.read.mockResolvedValue(sheetPayload([gridRow({ employee_id: "EMP-001", code: "0001", name: "أحمد" })], time));
     await syncGooglePayrollPeriod(PERIOD, "tester");
     expect(mocks.read).toHaveBeenCalledWith("SS1", "المرتبات");
+  });
+
+  it("pauses live polling when the google token is revoked", async () => {
+    mocks.meta.mockResolvedValue({ ok: false, error: "Token has been expired or revoked" });
+    await syncGooglePayrollPeriod(PERIOD, "tester");
+    expect(mocks.read).not.toHaveBeenCalled();
+    expect(googleLiveAuthPaused()).toBe(true);
+    expect(loadGooglePayrollRun(PERIOD)?.syncError).toMatch(/expired|revoked|ملغي/i);
+    mocks.meta.mockClear();
+    await syncGooglePayrollPeriod(PERIOD, "tester");
+    expect(mocks.meta).not.toHaveBeenCalled();
   });
 
   it("stores the failure on the run instead of swallowing it", async () => {

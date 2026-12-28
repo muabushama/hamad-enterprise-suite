@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { loadCompanyProfile } from "@/lib/companyProfileStorage";
 import type { PurchaseInvoiceRow, StoredPurchaseItem } from "@/lib/purchaseInvoicesStorage";
+import { lineAmountFromPiecePrice } from "@/lib/unitPricing";
 
 function money(v: number | string | undefined): string {
   if (v === undefined || v === null || v === "") return "0";
@@ -46,7 +47,12 @@ function itemLocation(it: StoredPurchaseItem): string {
 }
 
 function lineTotal(it: StoredPurchaseItem): number {
-  return (Number(it.qty) || 0) * (Number(it.unitPrice) || 0);
+  return lineAmountFromPiecePrice(
+    Number(it.qty) || 0,
+    Number(it.unitPrice) || 0,
+    it.unit || it.unitPiece || "قطعة",
+    it.saleUnits,
+  );
 }
 
 export function PurchaseInvoiceCard({

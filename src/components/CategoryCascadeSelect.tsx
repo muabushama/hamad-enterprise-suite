@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -48,7 +48,17 @@ export function CategoryCascadeSelect({
   compact,
   minimal,
 }: Props) {
-  const tree = useMemo(() => loadCategoryTree(), []);
+  const [tree, setTree] = useState(() => loadCategoryTree());
+  useEffect(() => {
+    const reload = () => setTree(loadCategoryTree());
+    reload();
+    window.addEventListener("erp-cloud-data-updated", reload);
+    window.addEventListener("storage", reload);
+    return () => {
+      window.removeEventListener("erp-cloud-data-updated", reload);
+      window.removeEventListener("storage", reload);
+    };
+  }, []);
   const selectedChain = useMemo(
     () => (value ? getCategoryIdChain(tree, value) : []),
     [tree, value]
@@ -159,6 +169,7 @@ export function CategoryCascadeSelect({
                   {options.map((n) => (
                     <SelectItem key={n.id} value={n.id}>
                       {n.name}
+                      {n.code ? ` — ${n.code}` : ""}
                       {n.children.length > 0 ? ` (${n.children.length})` : ""}
                     </SelectItem>
                   ))}

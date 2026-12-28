@@ -1,4 +1,6 @@
-import { isHrOperationalKey, isHrResetPushPending, isGooglePayrollResetPushPending, isGooglePayrollWipeKey, isGooglePayrollCleared, hrResetAtMs, isProductWipeKey, isProductsResetPushPending } from "@/lib/systemDataBackup";
+import { isHrOperationalKey, isHrResetPushPending, isGooglePayrollResetPushPending, isGooglePayrollWipeKey, isGooglePayrollCleared, hrResetAtMs } from "@/lib/systemDataBackup";
+import { uniqueRowsByPayrollIdentity } from "@/lib/payrollRowMatch";
+import { isAttendanceOutsideLocalWindow } from "@/lib/localStorageQuota";
 
 /** دمج مزامنة المصفوفات: اتحاد بالإضافة + شواهد حذف حتى لا ترجع الصفوف المحذوفة. */
 
@@ -19,6 +21,94 @@ export function payrollRemovedUpdatedAt(raw?: string | null): number {
   } catch {
     return 0;
   }
+}
+
+export function coerceSyncValue(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
+/** Unwrap jsonb / double-encoded JSON / { items|rows|value: [...] } into the inner value. */
+export function unwrapSyncJson(raw?: unknown): unknown {
+  let value: unknown = raw;
+  for (let i = 0; i < 4; i += 1) {
+    if (typeof value !== "string") break;
+    const text = value.trim();
+    if (!text || text === "null") return null;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      return i === 0 ? raw : value;
+    }
+  }
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    for (const key of ["items", "rows", "keys", "value"]) {
+      const inner = obj[key];
+      if (Array.isArray(inner)) return inner;
+      if (inner == null) continue;
+      const nested = unwrapSyncJson(inner);
+      if (Array.isArray(nested)) return nested;
+    }
+  }
+  return value;
+}
+
+export function parseSyncObjectArray(raw?: unknown): Array<Record<string, unknown>> {
+  const parsed = unwrapSyncJson(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item));
+}
+
+function rowMatchesId(row: Record<string, unknown>, id: string) {
+  return String(row.id ?? "").trim() === id || String(row.employeeId ?? "").trim() === id;
+}
+
+export function syncValueRecordIds(raw?: unknown): string[] {
+  const ids = new Set<string>();
+  for (const row of parseSyncObjectArray(raw)) {
+    const id = String(row.id ?? "").trim();
+    const employeeId = String(row.employeeId ?? "").trim();
+    if (id) ids.add(id);
+    if (employeeId) ids.add(employeeId);
+  }
+  return [...ids];
+}
+
+export function attendanceValueHasRequired(raw: unknown, requiredIds: Array<string | number> = []): boolean {
+  const needed = requiredIds.map((id) => String(id ?? "").trim()).filter(Boolean);
+  const rows = parseSyncObjectArray(raw);
+  if (!needed.length) return rows.length > 0;
+  return needed.every((id) => rows.some((row) => rowMatchesId(row, id)));
+}
+
+export function normalizeAttendanceValue(raw?: unknown): string {
+  return JSON.stringify(parseSyncObjectArray(raw));
+}
+
+/** Keep required punch/employee rows even if merge or tombstones dropped them. */
+export function ensureRecordIdsInValue(
+  base: string | null | undefined,
+  source: string | null | undefined,
+  requiredIds: Array<string | number> = [],
+): string {
+  const needed = requiredIds.map((id) => String(id ?? "").trim()).filter(Boolean);
+  const baseRows = parseSyncObjectArray(base);
+  const sourceRows = parseSyncObjectArray(source);
+  if (!needed.length) return JSON.stringify(baseRows.length ? baseRows : sourceRows);
+  const extra: Array<Record<string, unknown>> = [];
+  for (const id of needed) {
+    if (baseRows.some((row) => rowMatchesId(row, id))) continue;
+    const row = sourceRows.find((item) => rowMatchesId(item, id));
+    if (!row) continue;
+    extra.push(row);
+  }
+  return JSON.stringify([...extra, ...baseRows]);
 }
 
 export function isAbsentSyncValue(value?: string | null): boolean {
@@ -76,7 +166,8 @@ export function addTombstoneIds(storageKey: string, ids: string[], ts = Date.now
 export function isIdTombstoned(storageKey: string, id?: string | null): boolean {
   if (!id) return false;
   const dead = parseTombstoneMap(typeof localStorage === "undefined" ? null : localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY))[storageKey] || {};
-  const deadAt = Number(dead[String(id)] || 0);
+  const wanted = String(id).trim();
+  const deadAt = Number(dead[wanted] || dead[wanted.toUpperCase()] || dead[wanted.toLowerCase()] || 0);
   if (!deadAt) return false;
   const resetAt = hrResetAtMs();
   return !(resetAt > 0 && deadAt < resetAt);
@@ -89,7 +180,10 @@ export function unmarkTombstoneIds(storageKey: string, ids: string[]) {
   const map = parseTombstoneMap(localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY));
   const current = map[storageKey];
   if (!current) return;
-  for (const id of drop) delete current[id];
+  const aliases = new Set([...drop].flatMap((id) => [id, id.toUpperCase(), id.toLowerCase()]));
+  for (const id of Object.keys(current)) {
+    if (aliases.has(id) || aliases.has(id.toUpperCase()) || aliases.has(id.toLowerCase())) delete current[id];
+  }
   if (!Object.keys(current).length) delete map[storageKey];
   localStorage.setItem(ERP_SYNC_TOMBSTONE_KEY, stringifyTombstoneMap(map));
 }
@@ -110,7 +204,10 @@ export function mergeTombstoneMaps(left: TombstoneMap, right: TombstoneMap): Tom
 export function syncItemKey(item: unknown, index: number): string {
   if (item && typeof item === "object") {
     const row = item as Record<string, unknown>;
-    const id = row.id ?? row.sku ?? row.code ?? row.key ?? row.invoiceId ?? row.productId ?? row.employeeId;
+    const attendanceLike = row.checkIn != null || row.checkInAt != null || row.checkOut != null;
+    const id = attendanceLike
+      ? row.id
+      : row.id ?? row.sku ?? row.code ?? row.key ?? row.invoiceId ?? row.productId ?? row.employeeId;
     if (id != null && String(id)) return String(id);
   }
   return `anon:${index}:${JSON.stringify(item)}`;
@@ -136,7 +233,10 @@ export function diffRemovedItemIds(
     previous.forEach((item, index) => {
       const id = syncItemKey(item, index);
       if (id.startsWith("anon:")) return;
-      if (!nextIds.has(id)) removed[id] = ts;
+      if (!nextIds.has(id)) {
+        if (storageKey === "erp_attendance_v2" && isAttendanceOutsideLocalWindow(item)) return;
+        removed[id] = ts;
+      }
     });
     if (!Object.keys(removed).length) return {};
     return { [storageKey]: removed };
@@ -204,10 +304,28 @@ function mergeRecord(
     older = right;
   }
   const merged = { ...older, ...newer };
+  const olderOut = String(older.checkOut ?? "").trim();
+  const mergedOut = String(merged.checkOut ?? "").trim();
+  if (olderOut && olderOut !== "-" && (!mergedOut || mergedOut === "-") && rowUpdatedAtMs(older) >= rowUpdatedAtMs(newer)) {
+    merged.checkOut = older.checkOut;
+    if (older.checkOutAt != null) merged.checkOutAt = older.checkOutAt;
+    if (older.checkOutLocation != null) merged.checkOutLocation = older.checkOutLocation;
+    if (older.status) merged.status = older.status;
+  }
   for (const field of LOGIN_FIELDS) {
     const newerVal = String(newer[field] ?? "").trim();
     const olderVal = String(older[field] ?? "").trim();
     if (!newerVal && olderVal) merged[field] = older[field];
+  }
+  const newerHasSites = Array.isArray(newer.workLocationIds);
+  if (newerHasSites) {
+    merged.workLocationIds = newer.workLocationIds;
+    merged.primaryWorkLocationId = newer.primaryWorkLocationId;
+    merged.defaultAttendanceLocationId = newer.defaultAttendanceLocationId;
+  } else if (Array.isArray(older.workLocationIds)) {
+    merged.workLocationIds = older.workLocationIds;
+    if (older.primaryWorkLocationId != null) merged.primaryWorkLocationId = older.primaryWorkLocationId;
+    if (older.defaultAttendanceLocationId != null) merged.defaultAttendanceLocationId = older.defaultAttendanceLocationId;
   }
   for (const field of ["imageUrl", "imageUrl2"] as const) {
     const newerImg = String(newer[field] || "");
@@ -328,11 +446,13 @@ export function sanitizeGooglePayrollRunsValue(raw?: string | null): string {
         delete next.lastSyncedHash;
       }
       const rows = Array.isArray(next.rows) ? next.rows : [];
-      next.rows = rows.filter((row) => {
-        if (!row || typeof row !== "object") return false;
-        const item = row as { employeeId?: string; id?: string; code?: string };
-        return !isIdTombstoned("erp_employees_v1", item.employeeId) && !isIdTombstoned("erp_employees_v1", item.id);
-      });
+      next.rows = uniqueRowsByPayrollIdentity(
+        rows.filter((row) => {
+          if (!row || typeof row !== "object") return false;
+          const item = row as { employeeId?: string; id?: string; code?: string };
+          return !isIdTombstoned("erp_employees_v1", item.employeeId) && !isIdTombstoned("erp_employees_v1", item.id);
+        }) as Array<{ employeeId?: string; id?: string; code?: string; name?: string }>,
+      );
       if (isGooglePayrollCleared() && !next.spreadsheetId && !(next.rows as unknown[]).length) continue;
       out[period] = next;
     }
@@ -358,7 +478,7 @@ function isHrEmptyLocalWin(
     }
   }
   if (!localRaw || !isEmptySyncContainer(localRaw)) return false;
-  if (isProductWipeKey(rootKey) && isProductsResetPushPending()) return true;
+  // قائمة منتجات فاضية محلية متكسبش على منتجات السحابة — ده كان بيمسح الكتالوج.
   if (
     rootKey === "erp_employees_v1" ||
     rootKey === "erp_attendance_v2" ||

@@ -33,6 +33,9 @@ import {
   leaveTimerLabel,
   leaveIdEq,
   newLeaveId,
+  applyAdminLeaveEdit,
+  leaveAdminNoteText,
+  leaveOriginalRequestLabel,
   type LeaveId,
   type LeaveRecord,
 } from "@/lib/leavesStorage";
@@ -42,7 +45,9 @@ import { loadHrPolicy } from "@/lib/hrPolicyStorage";
 import { Card, CardContent } from "@/components/ui/card";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { computeLeaveBalance, DEFAULT_ANNUAL_LEAVE_DAYS } from "@/lib/leaveBalance";
-import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, isTimeOffLeaveName, isEmployeeHiddenLeaveName } from "@/lib/leaveTypesStorage";
+import { loadLeaveTypes, DEFAULT_LEAVE_TYPES, isTimeOffLeaveName, isEmployeeHiddenLeaveName, isBreakLeaveName, employeeLeaveTypeDisplayName, isPermissionLeaveName, leaveTypesForRequestKind } from "@/lib/leaveTypesStorage";
+import { canRequestPermissionHours } from "@/lib/permissionBalance";
+import { logOps } from "@/lib/opsAudit";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 function remainingForEmployee(leaves: LeaveRecord[], eid: string, emp?: { annualLeaveDays?: number; joinDate?: string }) {
@@ -59,7 +64,10 @@ type LeaveForm = {
 
 export default function LeavesPage() {
   const navigate = useNavigate();
-  const { isEmployeePortal, isAdmin, isHrStaff, employeeId, employeeName } = useAuth();
+  const { isEmployeePortal, isAdmin, isHrStaff, employeeId, employeeName, hrStaffName, displayEmail } = useAuth();
+  const actor = employeeName || hrStaffName || displayEmail || "admin";
+  const [transferRow, setTransferRow] = useState<LeaveRecord | null>(null);
+  const [transferType, setTransferType] = useState("");
   const [leaves, setLeaves] = useState(loadLeaves);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<LeaveRecord | null>(null);
@@ -109,7 +117,23 @@ export default function LeavesPage() {
   }, [leaves, isEmployeePortal, myId]);
 
   const setStatus = (id: LeaveId, status: LeaveRecord["status"]) => {
+    const current = leaves.find((l) => leaveIdEq(l.id, id));
+    if (status === "approved" && current && (isPermissionLeaveName(current.type) || current.category === "time_off")) {
+      const hours = current.requestedHours ?? current.hours ?? 0;
+      const gate = canRequestPermissionHours(current.employeeId, current.from, hours, leaves, current.id);
+      if (!gate.ok) {
+        toast.error(`لا يمكن الاعتماد — رصيد الأذون الأسبوعي ${gate.remainingHours.toLocaleString("ar-EG", { maximumFractionDigits: 2 })} ساعة`);
+        return;
+      }
+    }
     commitLeaves((prev) => prev.map((l) => (leaveIdEq(l.id, id) ? { ...l, status } : l)));
+    logOps({
+      module: "الإجازات",
+      action: status === "approved" ? "اعتماد" : status === "rejected" ? "رفض" : "تعديل",
+      recordId: String(id),
+      by: actor,
+      summary: `تحديث حالة الطلب إلى ${status}`,
+    });
     toast.success("تم تحديث حالة الطلب");
   };
 
@@ -230,18 +254,30 @@ export default function LeavesPage() {
           onValueChange={(v) => {
             const t = leaveTypes.find((x) => x.name === v);
             commitLeaves((prev) =>
-              prev.map((l) =>
-                leaveIdEq(l.id, row.id)
-                  ? {
-                      ...l,
-                      type: v,
-                      category:
-                        (t && (t.kind === "early_leave" || t.kind === "lateness")) || isTimeOffLeaveName(v)
-                          ? "time_off"
-                          : "leave",
-                    }
-                  : l,
-              ),
+              prev.map((l) => {
+                if (!leaveIdEq(l.id, row.id)) return l;
+                const next = applyAdminLeaveEdit(
+                  l,
+                  {
+                    type: v,
+                    category:
+                      (t && (t.kind === "early_leave" || t.kind === "lateness")) || isTimeOffLeaveName(v)
+                        ? "time_off"
+                        : "leave",
+                  },
+                  actor,
+                );
+                logOps({
+                  module: "الإجازات",
+                  action: "تعديل",
+                  recordId: String(l.id),
+                  by: actor,
+                  summary: leaveAdminNoteText(next) || `تغيير النوع إلى ${v}`,
+                  before: l,
+                  after: next,
+                });
+                return next;
+              }),
             );
             toast.success("تم تغيير نوع الإجازة");
           }}
@@ -270,9 +306,15 @@ export default function LeavesPage() {
       key: "reason",
       label: "السبب",
       render: (_: unknown, row: LeaveRecord) => (
-        <span className="text-xs text-muted-foreground line-clamp-2 max-w-[220px]">
-          {row.reason?.trim() ? row.reason : "—"}
-        </span>
+        <div className="text-xs max-w-[240px] space-y-1">
+          <p className="text-muted-foreground line-clamp-2">{row.reason?.trim() ? row.reason : "—"}</p>
+          {leaveOriginalRequestLabel(row) ? (
+            <p className="text-[11px] text-amber-800">{leaveOriginalRequestLabel(row)}</p>
+          ) : null}
+          {leaveAdminNoteText(row) ? (
+            <p className="text-[11px] font-medium text-amber-900">{leaveAdminNoteText(row)}</p>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -348,6 +390,20 @@ export default function LeavesPage() {
           >
             <Edit className="h-3 w-3 ml-1" /> تعديل
           </Button>
+          {(isPermissionLeaveName(row.type) || row.category === "time_off") && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTransferRow(row);
+                setTransferType(row.type);
+              }}
+            >
+              تحويل
+            </Button>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -411,7 +467,7 @@ export default function LeavesPage() {
             ? "تقديم طلباتك ومتابعة حالتها"
             : "إدارة كاملة لطلبات الإجازة (إضافة، تعديل، اعتماد، رفض، تأجيل)"
         }
-        actionLabel={isEmployeePortal ? "طلب إجازة / راحة" : "تسجيل طلب (HR)"}
+        actionLabel={isEmployeePortal ? "طلب إجازة / إذن" : "تسجيل طلب (HR)"}
         onAction={() => navigate("/hr/leaves/new")}
         onPrint={() => printTable({ title: "الإجازات", columns, data: visibleLeaves })}
       />
@@ -420,13 +476,20 @@ export default function LeavesPage() {
         <Card>
           <CardContent className="pt-6 flex flex-wrap gap-6 text-sm">
             <div>
-              <span className="text-muted-foreground">الرصيد الافتتاحي: </span>
-              <span className="font-bold">{myBalance.opening}</span> يوم
+              <span className="text-muted-foreground">متراكم هذا العام: </span>
+              <span className="font-bold">{myBalance.earned.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
             </div>
             <div>
               <span className="text-muted-foreground">مسحوب: </span>
-              <span className="font-bold">{myBalance.used}</span> يوم
+              <span className="font-bold">{myBalance.used.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
             </div>
+            <div>
+              <span className="text-muted-foreground">المتاح الآن: </span>
+              <span className="font-bold">{myBalance.remaining.toLocaleString("ar-EG", { maximumFractionDigits: 2 })}</span> يوم
+            </div>
+            <p className="w-full text-xs text-muted-foreground">
+              الرصيد يظهر شهرياً ({myBalance.monthsServed} شهر × 1.25) بحد أقصى {myBalance.opening} يوماً في السنة.
+            </p>
           </CardContent>
         </Card>
       )}
@@ -501,10 +564,14 @@ export default function LeavesPage() {
                 </SelectTrigger>
                 <SelectContent>
                   {leaveTypes
-                    .filter((t) => t.active && (!isEmployeePortal || !isEmployeeHiddenLeaveName(t.name)))
+                    .filter((t) =>
+                      t.active &&
+                      (!isEmployeePortal ||
+                        (!isEmployeeHiddenLeaveName(t.name) && !isBreakLeaveName(t.name)))
+                    )
                     .map((t) => (
-                    <SelectItem key={t.id} value={t.name}>
-                      {t.name}
+                    <SelectItem key={t.id} value={isEmployeePortal ? employeeLeaveTypeDisplayName(t.name) : t.name}>
+                      {isEmployeePortal ? employeeLeaveTypeDisplayName(t.name) : t.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -538,6 +605,58 @@ export default function LeavesPage() {
           </div>
           <DialogFooter>
             <Button onClick={handleSubmit}>{editItem ? "حفظ التعديل" : "تقديم الطلب"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!transferRow} onOpenChange={(o) => { if (!o) setTransferRow(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>تحويل نوع الإذن</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <p className="text-xs text-muted-foreground">
+              نقل الساعات إلى نوع إذن آخر دون زيادة الرصيد الأسبوعي المستخدم.
+            </p>
+            <Select value={transferType} onValueChange={setTransferType}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {leaveTypesForRequestKind("permission").map((t) => (
+                  <SelectItem key={t.id} value={t.name}>
+                    {t.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <DialogFooter>
+            <Button
+              onClick={() => {
+                if (!transferRow || !transferType) return;
+                commitLeaves((prev) =>
+                  prev.map((l) => {
+                    if (!leaveIdEq(l.id, transferRow.id)) return l;
+                    const next = applyAdminLeaveEdit(l, { type: transferType }, actor);
+                    logOps({
+                      module: "الإجازات",
+                      action: "تعديل",
+                      recordId: String(l.id),
+                      by: actor,
+                      summary: leaveAdminNoteText(next) || `تحويل الإذن إلى ${transferType}`,
+                      before: l,
+                      after: next,
+                    });
+                    return next;
+                  }),
+                );
+                toast.success("تم تحويل نوع الإذن");
+                setTransferRow(null);
+              }}
+            >
+              حفظ التحويل
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -4,6 +4,10 @@ export const HR_DIRECT_FLAG_KEY = "erp_hr_direct_read_v20261006";
 /** Server KV keys that HR pages fetch directly (never via last_seen). */
 export const HR_DIRECT_KEYS = [
   "erp_employees_v1",
+  "erp_attendance_v2",
+  "erp_attendance_presence_v1",
+  "erp_hr_work_locations_v1",
+  "erp_hr_shifts_v1",
   "erp_google_payroll_v1",
   "erp_google_payroll_live_v1",
   "erp_google_payroll_snapshots_v1",

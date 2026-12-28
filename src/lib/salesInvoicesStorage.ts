@@ -36,7 +36,9 @@ export type StoredInvoiceItem = {
   supplierCode?: string;
   /** جانب البيع إن وُجد */
   side?: "a" | "b" | "pair";
-  sideKind?: "left_right" | "front_back";
+  sideKind?: string;
+  colorId?: string;
+  colorName?: string;
 };
 
 export type SalesInvoiceRow = {
@@ -85,6 +87,9 @@ export type SalesInvoiceRow = {
   changeAmount?: number;
   branch?: string;
   warehouse?: string;
+  /** حالة التجهيز عبر مهام الموظفين */
+  preparationStatus?: "preparing" | "prepared";
+  preparationTaskId?: string;
 };
 
 export const SALES_INVOICE_SEED_ROWS: SalesInvoiceRow[] = [
@@ -208,4 +213,62 @@ export function loadPendingSales(): SalesInvoiceRow[] {
 export function savePendingSales(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
   localStorage.setItem(PENDING_KEY, JSON.stringify(rows));
+}
+
+// ─── تجهيز الفواتير عبر المهام ───
+
+/** فواتير بيع مؤكدة يمكن إسناد تجهيزها */
+export function invoicesAvailableForPrep(
+  rows: SalesInvoiceRow[] = loadSalesInvoiceRows(),
+  currentTaskId?: string,
+): SalesInvoiceRow[] {
+  return rows.filter(
+    (r) =>
+      r.confirmed &&
+      !r.isReturn &&
+      r.status !== "returned" &&
+      (r.invoiceItems?.length ?? 0) > 0 &&
+      (r.preparationStatus !== "preparing" || r.preparationTaskId === currentTaskId),
+  );
+}
+
+export function searchInvoicesForPrep(rows: SalesInvoiceRow[], query: string): SalesInvoiceRow[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter((r) => r.id.toLowerCase().includes(q) || (r.customer || "").toLowerCase().includes(q));
+}
+
+/** لقطة البنود للعامل: الاسم والكود والكمية والوحدة والملاحظة فقط */
+export function invoicePrepSnapshot(row: SalesInvoiceRow) {
+  return (row.invoiceItems || []).map((it) => {
+    const line: { name: string; sku?: string; qty: number; unit: string; note?: string } = {
+      name: it.name,
+      qty: Number(it.qty) || 0,
+      unit: it.unit || "",
+    };
+    if (it.sku) line.sku = it.sku;
+    if (it.note) line.note = it.note;
+    return line;
+  });
+}
+
+export function setInvoicePreparation(
+  invoiceId: string,
+  status: SalesInvoiceRow["preparationStatus"],
+  taskId?: string,
+) {
+  const rows = loadSalesInvoiceRows();
+  let changed = false;
+  const next = rows.map((r) => {
+    if (r.id !== invoiceId) return r;
+    if (r.preparationStatus === status && r.preparationTaskId === taskId) return r;
+    changed = true;
+    const out: SalesInvoiceRow = { ...r, preparationStatus: status, preparationTaskId: status ? taskId : undefined };
+    if (!status) {
+      delete out.preparationStatus;
+      delete out.preparationTaskId;
+    }
+    return out;
+  });
+  if (changed) saveSalesInvoiceRows(next);
 }

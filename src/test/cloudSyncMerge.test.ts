@@ -10,6 +10,18 @@ function invoice(id: string, extra?: Record<string, unknown>) {
 }
 
 describe("cloud sync merge + tombstones", () => {
+  it("keeps a product added on the other device even if local catalog is preferred", () => {
+    const catalog = "erp_product_catalog_v1";
+    const local = JSON.stringify([{ id: "CAT-001", nameAr: "قديم", updatedAtMs: 900 }]);
+    const cloud = JSON.stringify([
+      { id: "CAT-001", nameAr: "قديم", updatedAtMs: 100 },
+      { id: "CAT-008", nameAr: "مصر", updatedAtMs: 800 },
+    ]);
+    const merged = JSON.parse(mergeSyncValues(local, cloud, catalog, {}, "left") || "[]");
+    const ids = merged.map((row: { id: string }) => row.id).sort();
+    expect(ids).toEqual(["CAT-001", "CAT-008"]);
+  });
+
   it("keeps concurrent adds from two devices", () => {
     const local = JSON.stringify([invoice("INV-010")]);
     const cloud = JSON.stringify([invoice("INV-011")]);

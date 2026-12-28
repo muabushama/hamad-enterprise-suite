@@ -240,6 +240,17 @@ export function branchLabel(branchId?: string): string {
   return b ? `${b.code} — ${b.name}` : "—";
 }
 
+export function activeActivityBranches(rows: ActivityBranch[] = loadActivityBranches()): ActivityBranch[] {
+  return rows.filter((b) => b.isActive !== false);
+}
+
+export function activityBranchSelectOptions(rows: ActivityBranch[] = loadActivityBranches()) {
+  return activeActivityBranches(rows).map((b) => ({
+    id: b.id,
+    label: `${b.code} — ${b.name}`,
+  }));
+}
+
 /** توليد باركود رقمي فقط (Code 128) */
 export function generateNumericBarcode(seed?: string): string {
   const base = String(Date.now()).slice(-10);

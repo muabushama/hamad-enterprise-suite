@@ -35,6 +35,7 @@ import {
 import { getCloudSyncStatus, hasCloudSync, pullCloudData, pushAllLocalData, pushEmptyHrKeys, pushEmptyOperationalKeys, flushCloudSyncNow } from "@/lib/cloudSync";
 import { ensureWorldCountriesPersisted } from "@/lib/originCountriesStorage";
 import { GoogleSheetsConnectCard } from "@/components/hr/GoogleSheetsConnectCard";
+import { isDeviceBindEnforced, setDeviceBindEnforced } from "@/lib/deviceBindSettings";
 
 const DEMO_DATA_KEY = "erp_demo_data_cleared";
 
@@ -68,7 +69,7 @@ function OperationAccountSelect({
 const modules = [
   { id: "sales", name: "المبيعات", description: "فواتير البيع، العملاء، عروض الأسعار، المرتجعات، الأقساط، الشيكات" },
   { id: "purchases", name: "المشتريات والاستيراد", description: "فواتير الشراء، الموردين، الشحنات، الجمارك، الاعتمادات، التكلفة الاستيرادية" },
-  { id: "warehouse", name: "المخازن", description: "المخزون، الأرقام التسلسلية، الجرد، أذون الاستلام والصرف" },
+  { id: "warehouse", name: "المخازن", description: "المخزون، الأرقام التسلسلية، الجرد، إذن فاتورة، أذون الاستلام والصرف" },
   { id: "finance", name: "الحسابات والخزينة", description: "شجرة الحسابات، القيود، المصروفات، التقارير المالية" },
   { id: "hr", name: "الموارد البشرية", description: "الموظفين، الحضور، الرواتب، الإجازات" },
   { id: "maintenance", name: "الصيانة والدعم", description: "تذاكر الصيانة، خدمة العملاء" },
@@ -105,6 +106,7 @@ export default function SettingsPage() {
   const [dataWiped, setDataWiped] = useState(() => isSystemDataWiped());
   const [wiping, setWiping] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState(() => getCloudSyncStatus());
+  const [deviceBindEnforce, setDeviceBindEnforce] = useState(() => isDeviceBindEnforced());
   const importFileRef = useRef<HTMLInputElement>(null);
   const accountingSchema = getAccountingSchemaVersion();
 
@@ -255,7 +257,7 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      {isAdmin ? <GoogleSheetsConnectCard /> : null}
+      {isAdmin ? <GoogleSheetsConnectCard returnTo="/admin/settings" /> : null}
 
       {/* Financial Settings */}
       <Card>
@@ -430,6 +432,21 @@ export default function SettingsPage() {
                 <SelectItem value="en">English</SelectItem>
               </SelectContent>
             </Select>
+          </div>
+          <Separator />
+          <div className="flex items-center justify-between">
+            <div>
+              <Label className="text-sm font-medium">ربط جهاز أندرويد واحد لكل موظف</Label>
+              <p className="text-xs text-muted-foreground">معطّل حالياً حتى يستقر تبديل الهواتف. إعادة التعيين تبقى من بطاقة الموظف.</p>
+            </div>
+            <Switch
+              checked={deviceBindEnforce}
+              onCheckedChange={(v) => {
+                setDeviceBindEnforce(v);
+                setDeviceBindEnforced(v);
+                toast.success(v ? "سيتم إنفاذ ربط الجهاز عند دخول الموظف" : "إنفاذ ربط الجهاز معطّل");
+              }}
+            />
           </div>
           <Separator />
           <div className="flex items-center justify-between">

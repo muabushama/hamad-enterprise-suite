@@ -12,6 +12,14 @@ const DISPOSABLE_KEYS = [
   "erp_demo_session",
 ];
 
+const EVICTABLE_CACHE_KEYS = [
+  "erp_payroll_live_employees_v1",
+  "erp_google_payroll_live_v1",
+  "erp_google_payroll_snapshots_v1",
+  "erp_google_payroll_audit_v1",
+  "erp_payroll_demo_bundle_v1",
+];
+
 export function isQuotaExceededError(error: unknown) {
   if (!error || typeof error !== "object") return false;
   const name = String((error as { name?: string }).name || "");
@@ -150,7 +158,101 @@ export function compactLiveSnapshotsValue(raw: string): string {
   }
 }
 
+export const ATTENDANCE_LOCAL_KEEP_DAYS = 90;
+const ATTENDANCE_MOBILE_KEEP_DAYS = 21;
+
+function attendanceKeepDays() {
+  try {
+    if (typeof navigator !== "undefined" && /TemnaAndroid/i.test(navigator.userAgent)) {
+      return ATTENDANCE_MOBILE_KEEP_DAYS;
+    }
+    if (typeof window !== "undefined") {
+      const app = new URLSearchParams(window.location.search).get("app") || "";
+      if (app.toLowerCase().includes("temna")) return ATTENDANCE_MOBILE_KEEP_DAYS;
+    }
+  } catch {
+    /* ignore */
+  }
+  return ATTENDANCE_LOCAL_KEEP_DAYS;
+}
+
+const attendanceMemory = new Map<string, string>();
+
+function isoDaysAgo(days: number, from = new Date()) {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() - Math.max(1, days));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function attendanceRowKeep(row: Record<string, unknown>, cutoffIso: string): boolean {
+  const date = String(row.date || "").slice(0, 10);
+  if (date && date >= cutoffIso) return true;
+  const checkOut = String(row.checkOut || "").trim();
+  if (!checkOut || checkOut === "-") return true;
+  const updated = Number(row.updatedAtMs) || 0;
+  if (updated >= Date.now() - 2 * 24 * 60 * 60 * 1000) return true;
+  return false;
+}
+
+function parseAttendanceRows(raw: string): Record<string, unknown>[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
+  } catch {
+    return [];
+  }
+}
+
+function attendanceRowId(row: Record<string, unknown>) {
+  return String(row.id ?? "");
+}
+
+export function resetAttendanceMemoryForTests() {
+  attendanceMemory.clear();
+}
+
+export function rememberAttendanceFull(raw: string) {
+  const incoming = parseAttendanceRows(raw);
+  if (!incoming.length) return;
+  const prev = parseAttendanceRows(attendanceMemory.get("erp_attendance_v2") || "[]");
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of prev) {
+    const id = attendanceRowId(row);
+    if (id) byId.set(id, row);
+  }
+  for (const row of incoming) {
+    const id = attendanceRowId(row);
+    if (!id) continue;
+    const existing = byId.get(id);
+    const nextTs = Number(row.updatedAtMs) || 0;
+    const prevTs = Number(existing?.updatedAtMs) || 0;
+    if (!existing || nextTs >= prevTs) byId.set(id, { ...existing, ...row });
+  }
+  attendanceMemory.set("erp_attendance_v2", JSON.stringify([...byId.values()]));
+}
+
+export function recallAttendanceFull(): string | null {
+  return attendanceMemory.get("erp_attendance_v2") || null;
+}
+
+export function compactAttendanceValue(raw: string, keepDays = ATTENDANCE_LOCAL_KEEP_DAYS): string {
+  const rows = parseAttendanceRows(raw);
+  if (!rows.length) return raw;
+  const cutoff = isoDaysAgo(keepDays);
+  const kept = rows.filter((row) => attendanceRowKeep(row, cutoff));
+  if (kept.length === rows.length) return raw;
+  return JSON.stringify(kept);
+}
+
+export function isAttendanceOutsideLocalWindow(row: unknown, keepDays = ATTENDANCE_LOCAL_KEEP_DAYS): boolean {
+  if (!row || typeof row !== "object") return false;
+  return !attendanceRowKeep(row as Record<string, unknown>, isoDaysAgo(keepDays));
+}
+
 export function compactStorageValue(key: string, value: string): string {
+  if (key === "erp_attendance_v2") {
+    rememberAttendanceFull(value);
+    return compactAttendanceValue(value, attendanceKeepDays());
+  }
   if (key === "erp_payroll_runs_v1") return compactPayrollRunsValue(value);
   if (key === "erp_payroll_live_employees_v1") return compactLiveSnapshotsValue(value);
   if (key === "erp_google_payroll_v1") return compactGooglePayrollRunsValue(value);
@@ -184,7 +286,64 @@ export function compactStorageValue(key: string, value: string): string {
       return value;
     }
   }
+  if (key === "erp_sync_tombstones_v1") return compactTombstonesValue(value);
+  if (key === "erp_cloud_sync_outbox_v1") return compactOutboxValue(value);
   return value;
+}
+
+export function compactTombstonesValue(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
+    const cutoff = Date.now() - 180 * 24 * 60 * 60 * 1000;
+    const out: Record<string, Record<string, number>> = {};
+    for (const [storageKey, val] of Object.entries(parsed)) {
+      if (typeof val === "number" && Number.isFinite(val)) {
+        if (val >= cutoff) {
+          const split = storageKey.indexOf("::");
+          if (split > 0) {
+            const key = storageKey.slice(0, split);
+            const id = storageKey.slice(split + 2);
+            out[key] = out[key] || {};
+            out[key][id] = val;
+          }
+        }
+        continue;
+      }
+      if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+      const ids = Object.entries(val as Record<string, unknown>)
+        .map(([id, ts]) => [id, Number(ts)] as const)
+        .filter(([, ts]) => Number.isFinite(ts) && ts >= cutoff)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 250);
+      if (!ids.length) continue;
+      out[storageKey] = {};
+      for (const [id, ts] of ids) out[storageKey][id] = ts;
+    }
+    return JSON.stringify(out);
+  } catch {
+    return raw;
+  }
+}
+
+function compactOutboxValue(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, { kind?: string; value?: string; updated_at_ms?: number }>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
+    const bulky = new Set(EVICTABLE_CACHE_KEYS.concat(["erp_payroll_runs_v1", "erp_google_payroll_v1", "erp_payroll_v1"]));
+    const out: Record<string, unknown> = {};
+    for (const [key, change] of Object.entries(parsed)) {
+      if (!change || bulky.has(key)) continue;
+      if (change.kind === "set" && typeof change.value === "string") {
+        out[key] = { ...change, value: compactStorageValue(key, change.value) };
+      } else {
+        out[key] = change;
+      }
+    }
+    return JSON.stringify(out);
+  } catch {
+    return raw;
+  }
 }
 
 let reclaiming = false;
@@ -207,7 +366,17 @@ function reclaimLocalStorageSpaceInner(removeItem: (key: string) => void, setIte
       /* ignore */
     }
   }
-  const compactKeys = ["erp_payroll_runs_v1", "erp_payroll_live_employees_v1", "erp_google_payroll_v1", "erp_google_payroll_audit_v1", "erp_google_payroll_snapshots_v1", "erp_google_payroll_live_v1"];
+  const compactKeys = [
+    "erp_attendance_v2",
+    "erp_payroll_runs_v1",
+    "erp_payroll_live_employees_v1",
+    "erp_google_payroll_v1",
+    "erp_google_payroll_audit_v1",
+    "erp_google_payroll_snapshots_v1",
+    "erp_google_payroll_live_v1",
+    "erp_sync_tombstones_v1",
+    "erp_cloud_sync_outbox_v1",
+  ];
   for (const key of compactKeys) {
     try {
       const raw = localStorage.getItem(key);
@@ -223,6 +392,13 @@ function reclaimLocalStorageSpaceInner(removeItem: (key: string) => void, setIte
       } catch {
         /* ignore */
       }
+    }
+  }
+  for (const key of EVICTABLE_CACHE_KEYS) {
+    try {
+      removeItem(key);
+    } catch {
+      /* ignore */
     }
   }
 }

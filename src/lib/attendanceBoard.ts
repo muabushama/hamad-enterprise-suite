@@ -25,8 +25,19 @@ import {
   sortSessions,
   type PunchSessionView,
 } from "@/lib/attendanceSessions";
+import { isPaidWeeklyOrOfficialRest } from "@/lib/egyptHolidays";
+import { loadHrPolicy } from "@/lib/hrPolicyStorage";
+import { attendanceBelongsToEmployee, isPunchOnDay, ownerEmployeeId, parseLocalDay } from "@/lib/attendanceMatch";
 
-export type TodayAttendanceStatus = "present" | "late" | "absent" | "break";
+export type TodayAttendanceStatus = "present" | "late" | "absent" | "break" | "rest";
+
+function isoDateLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function isAttendanceRestDay(isoDate: string): boolean {
+  return isPaidWeeklyOrOfficialRest(isoDate, loadHrPolicy().companyHolidays);
+}
 
 export type EmployeeAttendanceSummary = {
   employeeId: string;
@@ -57,16 +68,24 @@ export type EmployeeAttendanceSummary = {
   todayStatus: TodayAttendanceStatus;
   todayBreaks: StoredAttendanceRow["breaks"];
   todaySessions: PunchSessionView[];
+  monthLog: Array<{
+    date: string;
+    checkIn: string;
+    checkOut: string;
+    netMin: number;
+    sessions: PunchSessionView[];
+  }>;
   onBreak: boolean;
   pool: TimeAllowanceSummary;
 };
 
 export function workingDaysInWeek(weekDate: Date): number {
+  const holidays = loadHrPolicy().companyHolidays;
   const days = eachDayOfInterval({
     start: startOfWeek(weekDate, { weekStartsOn: 6 }),
     end: endOfWeek(weekDate, { weekStartsOn: 6 }),
   });
-  return days.filter((d) => d.getDay() !== 5).length;
+  return days.filter((d) => !isPaidWeeklyOrOfficialRest(isoDateLocal(d), holidays)).length;
 }
 
 export function formatShiftWindow(shift?: WorkShift | null): string {
@@ -117,8 +136,9 @@ function workingDaysElapsed(monthDate: Date, todayIso: string): number {
   const today = parseISO(todayIso);
   const last = isValid(today) && today < monthEnd ? today : monthEnd;
   let days = 0;
+  const holidays = loadHrPolicy().companyHolidays;
   for (let d = new Date(year, month, 1); d <= last; d.setDate(d.getDate() + 1)) {
-    if (d.getDay() !== 5) days += 1;
+    if (!isPaidWeeklyOrOfficialRest(isoDateLocal(d), holidays)) days += 1;
   }
   return days;
 }
@@ -167,19 +187,25 @@ export function buildAttendanceSummaries(opts: {
   const { employees, shifts, attendance, weekDate, monthDate, monthRef, todayIso, employeeIds } = opts;
   const leaves = loadLeaves();
   const fromEmployees = employees.filter((e) => e.status !== "inactive").map((e) => e.id);
-  const fromRecords = [...new Set(attendance.map((a) => a.employeeId).filter(Boolean))];
-  const ids = employeeIds ?? [...new Set([...fromEmployees, ...fromRecords])];
+  const fromRecords = [...new Set(attendance.map((a) => ownerEmployeeId(a, employees)).filter(Boolean))];
+  const rawIds = employeeIds ?? [...fromEmployees, ...fromRecords];
+  const ids: string[] = [];
+  const seenIds = new Set<string>();
+  for (const eid of rawIds) {
+    const canonical = ownerEmployeeId({ employeeId: eid, name: "" }, employees) || eid;
+    if (!canonical || seenIds.has(canonical)) continue;
+    seenIds.add(canonical);
+    ids.push(canonical);
+  }
 
   return ids.map((eid) => {
     const emp = employees.find((e) => e.id === eid);
-    const rows = attendance.filter((a) => a.employeeId === eid);
+    const rows = attendance.filter((a) => attendanceBelongsToEmployee(a, emp, eid) || ownerEmployeeId(a, employees) === eid);
     const name = emp?.name || rows[0]?.name || eid;
-    // تاريخ فارغ أو تالف يُنتج Invalid Date ويُخرج السجل من كل الفترات بصمت
     const dated = rows
-      .map((r) => ({ row: r, at: parseISO(r.date ?? "") }))
+      .map((r) => ({ row: r, at: parseLocalDay(r.date) || parseISO(r.date ?? "") }))
       .filter((x) => isValid(x.at));
-    const todayAt = parseISO(todayIso);
-    const inToday = dated.filter((x) => isSameDay(x.at, todayAt)).map((x) => x.row);
+    const inToday = rows.filter((r) => isPunchOnDay(r, todayIso));
     const inWeek = dated.filter((x) => isSameWeek(x.at, weekDate, { weekStartsOn: 6 })).map((x) => x.row);
     const inMonth = dated.filter((x) => isSameMonth(x.at, monthDate)).map((x) => x.row);
     const weekT = sumRows(inWeek, employees, shifts);
@@ -203,7 +229,14 @@ export function buildAttendanceSummaries(opts: {
     const todayMetrics = aggregateDayMetrics(inToday, shift, emp?.overtimeAfterHour || DEFAULT_OT_AFTER_HOUR);
     const hasIn = inToday.some(hasCheckIn);
     const todayDelay = todayMetrics.delayMin;
-    const todayStatus: TodayAttendanceStatus = !hasIn ? "absent" : todayDelay > 0 ? "late" : "present";
+    const restDay = isAttendanceRestDay(todayIso);
+    const todayStatus: TodayAttendanceStatus = !hasIn
+      ? restDay
+        ? "rest"
+        : "absent"
+      : todayDelay > 0
+        ? "late"
+        : "present";
     const currentOpen = openSessionOf(inToday);
 
     return {
@@ -235,6 +268,21 @@ export function buildAttendanceSummaries(opts: {
       todayStatus,
       todayBreaks: currentOpen?.breaks ?? todayRow?.breaks,
       todaySessions: toPunchSessionViews(inToday),
+      monthLog: [...groupAttendanceByDate(inMonth).entries()]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([date, dayRows]) => {
+          const punches = sortSessions(dayRows.filter(hasCheckIn));
+          const first = punches[0];
+          const lastClosed = [...punches].reverse().find(hasCheckOut) ?? punches[punches.length - 1];
+          const dayMetrics = aggregateDayMetrics(dayRows, shift, emp?.overtimeAfterHour || DEFAULT_OT_AFTER_HOUR);
+          return {
+            date,
+            checkIn: first?.checkIn || "",
+            checkOut: lastClosed && hasCheckOut(lastClosed) && !punches.some((s) => !hasCheckOut(s)) ? lastClosed.checkOut : punches.some((s) => !hasCheckOut(s)) ? "" : lastClosed?.checkOut || "",
+            netMin: dayMetrics.netMin,
+            sessions: toPunchSessionViews(punches),
+          };
+        }),
       onBreak: Boolean(currentOpen && isOnBreak(currentOpen.breaks)),
       pool,
     };
@@ -242,7 +290,8 @@ export function buildAttendanceSummaries(opts: {
 }
 
 export function todayAttendanceCounts(rows: EmployeeAttendanceSummary[]) {
-  const present = rows.filter((r) => r.todayStatus !== "absent");
+  const rest = rows.filter((r) => r.todayStatus === "rest");
+  const present = rows.filter((r) => r.todayStatus === "present" || r.todayStatus === "late" || r.todayStatus === "break");
   const late = rows.filter((r) => r.todayStatus === "late" || r.todaySessions.some((s) => s.checkIn && !s.checkOut));
   const absent = rows.filter((r) => r.todayStatus === "absent");
   const onBreak = rows.filter((r) => r.onBreak);
@@ -250,10 +299,12 @@ export function todayAttendanceCounts(rows: EmployeeAttendanceSummary[]) {
     present,
     late,
     absent,
+    rest,
     onBreak,
     presentCount: present.length,
     lateCount: late.length,
     absentCount: absent.length,
+    restCount: rest.length,
     onBreakCount: onBreak.length,
     workforce: rows.length,
   };

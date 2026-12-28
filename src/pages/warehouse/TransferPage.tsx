@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import {
@@ -36,6 +36,7 @@ import {
   saveTransfers,
   formatTransferFromTo,
   nextTransferIds,
+  nextTransferOrderId,
   type TransferRow,
 } from "@/lib/transferStorage";
 import { DEFAULT_COLUMN_NAME, effectiveColumnName } from "@/lib/warehouses";
@@ -109,9 +110,10 @@ export default function TransferPage() {
   /** أسطر إضافية بنفس المصدر والوجهة وأمر النقل (إضافة فقط) */
   const [extraBatchLines, setExtraBatchLines] = useState<ExtraBatchLine[]>([]);
 
-  useEffect(() => {
-    saveTransfers(transfers);
-  }, [transfers]);
+  const persistTransfers = (next: TransferRow[]) => {
+    setTransfers(next);
+    saveTransfers(next);
+  };
 
   const fromSel = useLocSelectors(warehouses, fromLoc);
   const toSel = useLocSelectors(warehouses, toLoc);
@@ -154,7 +156,7 @@ export default function TransferPage() {
     });
     setQty("");
     setBy("");
-    setTransferOrderId("");
+    setTransferOrderId(nextTransferOrderId(loadTransfers()));
     setHandedByEmployeeId("");
     setReceivedByEmployeeId("");
     setExtraBatchLines([]);
@@ -189,20 +191,6 @@ export default function TransferPage() {
   };
 
   const handleSave = () => {
-    const batchSegments =
-      editItem != null
-        ? [{ item: itemName, qty }]
-        : [
-            { item: itemName, qty },
-            ...extraBatchLines.map((l) => ({ item: l.itemName, qty: l.qty })),
-          ];
-    const bad = batchSegments.find(
-      (s) => !String(s.item).trim() || !(Number(String(s.qty).replace(/,/g, "")) > 0)
-    );
-    if (bad) {
-      toast.error("أدخل اسم كل منتج وكمية صحيحة لكل سطر");
-      return;
-    }
     if (
       !fromLoc.warehouseName ||
       !toLoc.warehouseName ||
@@ -212,84 +200,47 @@ export default function TransferPage() {
       toast.error("حدد المخزن والغرفة على الأقل في المصدر والوجهة");
       return;
     }
-    const hand = employees.find((e) => e.id === handedByEmployeeId);
-    const recv = employees.find((e) => e.id === receivedByEmployeeId);
+    const locPatch = {
+      fromWarehouse: fromLoc.warehouseName,
+      fromRoom: fromLoc.roomName,
+      fromBay: fromLoc.bayName,
+      fromColumn: fromLoc.columnName || undefined,
+      fromShelf: fromLoc.shelfName,
+      toWarehouse: toLoc.warehouseName,
+      toRoom: toLoc.roomName,
+      toBay: toLoc.bayName,
+      toColumn: toLoc.columnName || undefined,
+      toShelf: toLoc.shelfName,
+    };
     if (editItem) {
-      const q = Number(qty) || 0;
-      if (q <= 0) {
-        toast.error("كمية غير صحيحة");
-        return;
-      }
-      setTransfers((prev) =>
-        prev.map((t) =>
+      persistTransfers(
+        transfers.map((t) =>
           t.id === editItem.id
             ? {
                 ...t,
-                item: itemName.trim(),
-                qty: q,
-                by: by.trim(),
-                fromWarehouse: fromLoc.warehouseName,
-                fromRoom: fromLoc.roomName,
-                fromBay: fromLoc.bayName,
-                fromColumn: fromLoc.columnName || undefined,
-                fromShelf: fromLoc.shelfName,
-                toWarehouse: toLoc.warehouseName,
-                toRoom: toLoc.roomName,
-                toBay: toLoc.bayName,
-                toColumn: toLoc.columnName || undefined,
-                toShelf: toLoc.shelfName,
-                transferOrderId: transferOrderId.trim() || undefined,
-                handedByEmployeeId: handedByEmployeeId || undefined,
-                handedByEmployeeName: hand?.name,
-                receivedByEmployeeId: receivedByEmployeeId || undefined,
-                receivedByEmployeeName: recv?.name,
+                ...locPatch,
+                transferOrderId: transferOrderId.trim() || t.transferOrderId,
               }
             : t
         )
       );
-      toast.success("تم تعديل عملية النقل");
+      toast.success("تم تعديل مواقع إذن النقل");
     } else {
-      const ids = nextTransferIds(batchSegments.length, transfers);
-      const date = new Date().toISOString().split("T")[0];
-      const orderId = transferOrderId.trim() || undefined;
-      const newRows: TransferRow[] = batchSegments.map((seg, i) => {
-        const inv = findInventoryBySkuOrName(
-          sourceInvId ? inventory.find((x) => x.id === sourceInvId)?.productCode : undefined,
-          String(seg.item).trim()
-        );
-        const sku = inv?.productCode || inv?.id || catalogSkuForName(String(seg.item).trim());
-        return {
-          id: ids[i],
-          item: String(seg.item).trim(),
-          sku,
-          qty: Number(String(seg.qty).replace(/,/g, "")) || 0,
-          date,
-          by: by.trim(),
-          fromWarehouse: fromLoc.warehouseName,
-          fromRoom: fromLoc.roomName,
-          fromBay: fromLoc.bayName,
-          fromColumn: fromLoc.columnName || undefined,
-          fromShelf: fromLoc.shelfName,
-          toWarehouse: toLoc.warehouseName,
-          toRoom: toLoc.roomName,
-          toBay: toLoc.bayName,
-          toColumn: toLoc.columnName || undefined,
-          toShelf: toLoc.shelfName,
-          transferOrderId: orderId,
-          handedByEmployeeId: handedByEmployeeId || undefined,
-          handedByEmployeeName: hand?.name,
-          receivedByEmployeeId: receivedByEmployeeId || undefined,
-          receivedByEmployeeName: recv?.name,
-          permitStatus: "draft" as const,
-        };
-      });
-      // إذن صرف/استلام — لا يُحرَّك المخزون إلا عند التنفيذ
-      setTransfers([...newRows, ...transfers]);
-      toast.success(
-        newRows.length > 1
-          ? `تم إنشاء إذن نقل لـ ${newRows.length} منتجات (مسودة) — نفّذ الإذن لصرف واستلام المخزون`
-          : "تم إنشاء إذن النقل (مسودة) — اضغط تنفيذ لصرف واستلام المخزون"
-      );
+      const [id] = nextTransferIds(1, transfers);
+      const orderId = transferOrderId.trim() || nextTransferOrderId(transfers);
+      const newRow: TransferRow = {
+        id,
+        item: "",
+        sku: "",
+        qty: 0,
+        date: new Date().toISOString().split("T")[0],
+        by: "",
+        ...locPatch,
+        transferOrderId: orderId,
+        permitStatus: "approved",
+      };
+      persistTransfers([newRow, ...transfers]);
+      toast.success(`تم إنشاء إذن النقل ${orderId} — جاهز للاختيار في مهمة نقل مخازن`);
     }
     setOpen(false);
     setEditItem(null);
@@ -298,6 +249,10 @@ export default function TransferPage() {
   const executePermit = (row: TransferRow) => {
     if (row.permitStatus === "executed") {
       toast.info("الإذن منفَّذ بالفعل");
+      return;
+    }
+    if (!String(row.item || "").trim() || !(row.qty > 0)) {
+      toast.error("أكمل اسم المنتج والكمية من مهمة نقل مخازن أولاً");
       return;
     }
     try {
@@ -327,9 +282,7 @@ export default function TransferPage() {
         },
         note: row.transferOrderId ? `إذن نقل ${row.transferOrderId}` : `إذن نقل ${row.id}`,
       });
-      setTransfers((prev) =>
-        prev.map((t) => (t.id === row.id ? { ...t, permitStatus: "executed" } : t))
-      );
+      persistTransfers(transfers.map((t) => (t.id === row.id ? { ...t, permitStatus: "executed" } : t)));
       toast.success("تم تنفيذ إذن الصرف والاستلام وتحديث المخزون");
     } catch (err) {
       toast.error((err as Error).message);
@@ -346,44 +299,54 @@ export default function TransferPage() {
   );
 
   const columns = [
+    {
+      key: "transferOrderId",
+      label: "كود العملية",
+      render: (_: unknown, row: TransferRow) => (
+        <span className="font-mono" dir="ltr">
+          {row.transferOrderId || row.id}
+        </span>
+      ),
+    },
     { key: "id", label: "رقم الإذن" },
-    { key: "item", label: "المنتج" },
     { key: "from", label: "من (مخزن ← غرفة ← باكية ← رف)" },
     { key: "to", label: "إلى (مخزن ← غرفة ← باكية ← رف)" },
-    { key: "qty", label: "الكمية" },
     { key: "date", label: "التاريخ" },
-    { key: "by", label: "بواسطة" },
+    {
+      key: "item",
+      label: "التفاصيل",
+      render: (_: unknown, row: TransferRow) =>
+        String(row.item || "").trim() && row.qty > 0
+          ? `${row.item} × ${row.qty}`
+          : "تُستكمل من المهمة",
+    },
     {
       key: "permitStatus",
       label: "حالة الإذن",
-      render: (v: string | undefined) => {
+      render: (v: string | undefined, row: TransferRow) => {
         const s = v || "executed";
+        const waitingDetails = !String(row.item || "").trim() || !(row.qty > 0);
         const label =
-          s === "draft" ? "مسودة" : s === "approved" ? "معتمد" : s === "executed" ? "منفَّذ" : s;
-        return <Badge variant={s === "executed" ? "secondary" : "outline"}>{label}</Badge>;
+          waitingDetails && s !== "cancelled"
+            ? "جاهز للمهمة"
+            : s === "draft"
+              ? "مسودة"
+              : s === "approved"
+                ? "معتمد"
+                : s === "executed"
+                  ? "منفَّذ"
+                  : s;
+        return <Badge variant={s === "executed" && !waitingDetails ? "secondary" : "outline"}>{label}</Badge>;
       },
-    },
-    {
-      key: "handedByEmployeeName",
-      label: "سلّم (موظف)",
-      render: (v: string) => v || "—",
-    },
-    {
-      key: "receivedByEmployeeName",
-      label: "استلم (موظف)",
-      render: (v: string) => v || "—",
-    },
-    {
-      key: "transferOrderId",
-      label: "رقم أمر النقل",
-      render: (v: string) => v || "—",
     },
     {
       key: "actions",
       label: "إجراءات",
       render: (_: unknown, row: TransferRow & { from: string; to: string }) => (
         <div className="flex gap-1">
-          {(row.permitStatus === "draft" || row.permitStatus === "approved") && (
+          {(row.permitStatus === "draft" || row.permitStatus === "approved") &&
+            String(row.item || "").trim() &&
+            row.qty > 0 && (
             <Button
               variant="ghost"
               size="sm"
@@ -431,22 +394,22 @@ export default function TransferPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="نقل البضاعة"
-        subtitle="من مخزن إلى مخزن، ومن غرفة إلى غرفة، وباكية إلى باكية، ورف إلى رف — حسب هيكل المخازن في «إدارة المخازن»"
-        actionLabel="نقل جديد"
+        title="إذن نقل (صرف / استلام)"
+        subtitle="هنا بتحدد من وين وإلى وين والكود يتولد تلقائي. اسم المنتج والكمية ومين سلّم/استلم تتكتب في مهمة نقل مخازن."
+        actionLabel="إذن نقل جديد"
         onAction={openAdd}
-        onPrint={() => printTable({ title: "نقل البضاعة", columns, data: tableData })}
+        onPrint={() => printTable({ title: "إذن نقل (صرف / استلام)", columns, data: tableData })}
       />
 
       <Card className="border-border/80 bg-muted/20">
         <CardContent className="pt-4 text-sm text-muted-foreground space-y-2">
           <p>
-            اختر رفاً من <strong className="text-foreground">المخزون الحالي</strong> كمصدر (يُملأ موقعه تلقائياً)، ثم حدد{" "}
-            <strong className="text-foreground">الوجهة</strong> بالمخزن والغرفة والباكية والرف من القوائم.
+            حدّد <strong className="text-foreground">المصدر والوجهة</strong> (مخزن ← غرفة ← باكية ← رف). السيستم يولّد كود{" "}
+            <strong className="text-foreground">TO-###</strong>.
           </p>
           <p>
-            البضاعة المعروضة حسب الموقع تظهر أيضاً في صفحة <strong className="text-foreground">المخزون</strong> ضمن جدول
-            «البضاعة حسب المخزن والغرفة والباكية والرف» وشجرة المواقع.
+            الأصناف والكميات ومين سلّم ومين استلم تتكمل لما الأدمن يعمل مهمة تصنيفها{" "}
+            <strong className="text-foreground">نقل مخازن</strong> ويختار الكود.
           </p>
         </CardContent>
       </Card>
@@ -465,32 +428,9 @@ export default function TransferPage() {
       >
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editItem ? "تعديل عملية النقل" : "نقل بضاعة بين المواقع"}</DialogTitle>
+            <DialogTitle>{editItem ? "تعديل إذن النقل" : "إذن نقل صرف / استلام"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            {!editItem && (
-              <div>
-                <Label>اختيار صنف من المخزون (مصدر تلقائي)</Label>
-                <Select value={sourceInvId || "__manual__"} onValueChange={(v) => (v === "__manual__" ? setSourceInvId("") : onPickSource(v))}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="— اختياري —" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__manual__">إدخال يدوي للاسم والمصدر</SelectItem>
-                    {inventoryOptions.map((o) => (
-                      <SelectItem key={o.id} value={o.id}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            <div>
-              <Label>اسم الصنف</Label>
-              <Input value={itemName} onChange={(e) => setItemName(e.target.value)} />
-            </div>
-
             <p className="text-xs font-medium text-primary">من (المصدر)</p>
             <div className="grid grid-cols-2 gap-2">
               <div className="col-span-2">
@@ -713,120 +653,12 @@ export default function TransferPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>الكمية</Label>
-                <Input type="number" value={qty} onChange={(e) => setQty(e.target.value)} />
-              </div>
-              <div>
-                <Label>بواسطة</Label>
-                <Input value={by} onChange={(e) => setBy(e.target.value)} />
-              </div>
-            </div>
-            {!editItem && (
-              <div className="rounded-lg border border-border/70 bg-muted/15 p-3 space-y-2">
-                <p className="text-sm font-medium">بضائع إضافية من نفس المصدر والوجهة</p>
-                <p className="text-xs text-muted-foreground">
-                  لكل سطر صنف وكمية؛ يُحفظ كحركة منفصلة مع نفس رقم أمر النقل والمواقع (مناسب لدفعة واحدة بعدة أصناف).
-                </p>
-                {extraBatchLines.map((row) => (
-                  <div key={row.id} className="grid grid-cols-12 gap-2 items-end">
-                    <div className="col-span-12 sm:col-span-7">
-                      <Label className="text-xs">صنف</Label>
-                      <Input
-                        value={row.itemName}
-                        onChange={(e) =>
-                          setExtraBatchLines((prev) =>
-                            prev.map((x) =>
-                              x.id === row.id ? { ...x, itemName: e.target.value } : x
-                            )
-                          )
-                        }
-                        placeholder="اسم الصنف"
-                      />
-                    </div>
-                    <div className="col-span-8 sm:col-span-3">
-                      <Label className="text-xs">كمية</Label>
-                      <Input
-                        type="number"
-                        min={1}
-                        value={row.qty}
-                        onChange={(e) =>
-                          setExtraBatchLines((prev) =>
-                            prev.map((x) =>
-                              x.id === row.id ? { ...x, qty: e.target.value } : x
-                            )
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="col-span-4 sm:col-span-2 flex justify-end pb-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive"
-                        onClick={() =>
-                          setExtraBatchLines((prev) => prev.filter((x) => x.id !== row.id))
-                        }
-                      >
-                        حذف
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    setExtraBatchLines((prev) => [
-                      ...prev,
-                      { id: crypto.randomUUID(), itemName: "", qty: "" },
-                    ])
-                  }
-                >
-                  + سطر بضاعة آخر
-                </Button>
-              </div>
-            )}
             <div>
-              <Label>رقم أمر النقل (اختياري — لربط عدة أسطر)</Label>
-              <Input value={transferOrderId} onChange={(e) => setTransferOrderId(e.target.value)} placeholder="مثال: TO-2026-001" />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>سلّم الموظف</Label>
-                <Select value={handedByEmployeeId || "__none__"} onValueChange={(v) => setHandedByEmployeeId(v === "__none__" ? "" : v)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="—" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">— غير محدد —</SelectItem>
-                    {employees.map((e) => (
-                      <SelectItem key={e.id} value={e.id}>
-                        {e.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>استلم الموظف</Label>
-                <Select value={receivedByEmployeeId || "__none__"} onValueChange={(v) => setReceivedByEmployeeId(v === "__none__" ? "" : v)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="—" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">— غير محدد —</SelectItem>
-                    {employees.map((e) => (
-                      <SelectItem key={e.id} value={e.id}>
-                        {e.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <Label>كود عملية النقل (تلقائي من السيستم)</Label>
+              <Input dir="ltr" className="font-mono" value={transferOrderId} readOnly />
+              <p className="text-xs text-muted-foreground mt-1">
+                الكود يظهر في فورم المهام عند اختيار تصنيف نقل مخازن. هناك تكتب المنتج والكمية ومين سلّم/استلم.
+              </p>
             </div>
           </div>
           <DialogFooter>
@@ -842,7 +674,7 @@ export default function TransferPage() {
         description="هل أنت متأكد من حذف هذا العنصر؟"
         onConfirm={() => {
           if (deleteItem) {
-            setTransfers(transfers.filter((t) => t.id !== deleteItem.id));
+            persistTransfers(transfers.filter((t) => t.id !== deleteItem.id));
             toast.success("تم الحذف بنجاح");
             setDeleteItem(null);
           }

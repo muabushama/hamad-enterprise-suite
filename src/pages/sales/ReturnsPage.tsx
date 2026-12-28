@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Eye, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
@@ -19,13 +20,24 @@ import { loadSalesReturns, saveSalesReturns } from "@/lib/commercialStorage";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import {
   loadSalesInvoiceRows,
-  saveSalesInvoiceRows,
-  upsertSalesInvoiceDoc,
-  type SalesInvoiceRow,
 } from "@/lib/salesInvoicesStorage";
 import { applySalesReturnStock, reverseSalesReturnStock } from "@/lib/invoiceStockOps";
 import { catalogSkuForName } from "@/lib/inventorySync";
 import { loadInventory } from "@/lib/inventoryStorage";
+import { loadCatalog, catalogUnitCost, resolveSaleUnits, DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
+import { resolvePiecesPerUnit } from "@/lib/unitPricing";
+import { parseAmount as parseMoney } from "@/lib/invoiceFormUtils";
+
+type ReturnLine = {
+  sku?: string;
+  name: string;
+  qty: number;
+  unit?: string;
+  salePrice: number;
+  costPrice: number;
+  side?: "a" | "b" | "pair";
+  sideKind?: string;
+};
 
 type ReturnRow = {
   id: string;
@@ -40,6 +52,25 @@ type ReturnRow = {
   sku?: string;
   qty?: number;
   status: string;
+  /** good = يرجع للمخزون بسعر البيع، damaged = مرتجعات تالف بسعر الشراء */
+  kind?: "good" | "damaged";
+  lines?: ReturnLine[];
+};
+
+type DraftLine = {
+  key: string;
+  sku: string;
+  name: string;
+  unit: string;
+  soldQty: number;
+  already: number;
+  qty: string;
+  selected: boolean;
+  damaged: boolean;
+  salePrice: number;
+  costPrice: number;
+  side?: "a" | "b" | "pair";
+  sideKind?: string;
 };
 
 const KEY = "erp_sales_returns_rows_v1";
@@ -61,7 +92,37 @@ function loadRows(): ReturnRow[] {
 }
 
 function parseAmount(s: string): number {
-  return Number(String(s).replace(/[^\d.]/g, "")) || 0;
+  return parseMoney(s);
+}
+
+function unitPurchasePrice(sku: string | undefined, unit: string, storedCost?: number): number {
+  const catalog = loadCatalog(DEFAULT_CATALOG);
+  const cat = catalog.find(
+    (p) =>
+      (sku && (p.sku === sku || p.warehouseSku === sku || p.id === sku)) ||
+      p.supplierCodes?.includes(sku || "")
+  );
+  const perPiece = storedCost && storedCost > 0 ? storedCost : cat ? catalogUnitCost(cat) : 0;
+  const pieces = cat ? Math.max(1, resolvePiecesPerUnit(unit, resolveSaleUnits(cat))) : 1;
+  return Math.round(perPiece * pieces * 1000) / 1000;
+}
+
+function alreadyReturned(rows: ReturnRow[], invoiceId: string, sku: string, name: string): number {
+  return rows
+    .filter((row) => row.invoice === invoiceId)
+    .reduce((sum, row) => {
+      const lines = row.lines?.length
+        ? row.lines
+        : row.productName && row.productName !== "كل الأصناف"
+          ? [{ sku: row.sku, name: row.productName, qty: row.qty || 0, salePrice: 0, costPrice: 0 }]
+          : [];
+      return (
+        sum +
+        lines
+          .filter((line) => (sku && line.sku === sku) || line.name === name)
+          .reduce((s, line) => s + (Number(line.qty) || 0), 0)
+      );
+    }, 0);
 }
 
 function findInvLocation(sku: string) {
@@ -84,6 +145,8 @@ function findInvLocation(sku: string) {
 
 export default function ReturnsPage() {
   const [returns, setReturns] = useState<ReturnRow[]>(() => loadRows());
+  const [tab, setTab] = useState<"good" | "damaged">("good");
+  const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [open, setOpen] = useState(false);
   const [reviewItem, setReviewItem] = useState<ReturnRow | null>(null);
   const [form, setForm] = useState({
@@ -96,7 +159,6 @@ export default function ReturnsPage() {
     productName: "",
     sku: "",
     qty: "1",
-    returnAll: true,
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<ReturnRow | null>(null);
@@ -122,19 +184,46 @@ export default function ReturnsPage() {
   const onPickInvoice = (invId: string) => {
     const inv = invoices.find((x) => x.id === invId);
     if (!inv) return;
-    const firstItem = inv.invoiceItems?.[0];
+    const lines: DraftLine[] = (inv.invoiceItems || []).map((item, index) => {
+      const sku = item.sku || "";
+      const already = alreadyReturned(returns, inv.id, sku, item.name);
+      const left = Math.max(0, item.qty - already);
+      return {
+        key: `${sku || item.name}-${index}`,
+        sku,
+        name: item.name,
+        unit: item.unit || "قطعة",
+        soldQty: item.qty,
+        already,
+        qty: left > 0 ? String(left) : "0",
+        selected: left > 0,
+        damaged: false,
+        salePrice: parseMoney(item.price),
+        costPrice: unitPurchasePrice(sku, item.unit || "قطعة", item.costPrice),
+        side: item.side,
+        sideKind: item.sideKind,
+      };
+    });
+    setDraftLines(lines);
     setForm((f) => ({
       ...f,
       invoice: inv.id,
       customerId: inv.customerId || f.customerId,
       customer: inv.customer,
-      amount: String(inv.subtotal - inv.discount || parseAmount(inv.amount)),
-      productName: firstItem?.name || f.productName,
-      sku: firstItem?.sku || f.sku,
-      qty: firstItem ? String(firstItem.qty) : f.qty,
-      returnAll: true,
+      amount: "",
+      productName: "",
+      sku: "",
+      qty: "1",
     }));
   };
+
+  const selectedDraft = draftLines.filter((line) => line.selected && Number(line.qty) > 0);
+  const goodTotal = selectedDraft
+    .filter((line) => !line.damaged)
+    .reduce((sum, line) => sum + Number(line.qty) * line.salePrice, 0);
+  const damagedTotal = selectedDraft
+    .filter((line) => line.damaged)
+    .reduce((sum, line) => sum + Number(line.qty) * line.costPrice, 0);
 
   const columns = [
     { key: "id", label: "رقم المرتجع" },
@@ -149,7 +238,12 @@ export default function ReturnsPage() {
       ),
     },
     { key: "customer", label: "العميل" },
-    { key: "productName", label: "الصنف", render: (v: string) => v || "كل الأصناف" },
+    { key: "productName", label: "الصنف", render: (v: string) => v || "—" },
+    {
+      key: "kind",
+      label: "النوع",
+      render: (v: string) => (v === "damaged" ? "تالف · سعر الشراء" : "عادي · سعر البيع"),
+    },
     { key: "amount", label: "المبلغ" },
     { key: "reason", label: "السبب" },
     { key: "date", label: "التاريخ" },
@@ -187,27 +281,14 @@ export default function ReturnsPage() {
     },
   ];
 
-  const markInvoiceReturned = (inv: SalesInvoiceRow, returnId: string) => {
-    const rows = loadSalesInvoiceRows();
-    const next = rows.map((r) =>
-      r.id === inv.id
-        ? { ...r, isReturn: true, status: "returned", returnId }
-        : r
-    );
-    saveSalesInvoiceRows(next);
-    const updated = next.find((r) => r.id === inv.id);
-    if (updated) upsertSalesInvoiceDoc(updated);
-  };
-
   const handleSave = () => {
     const customer = customers.find((c) => c.id === form.customerId);
-    const amountNum = Number(form.amount);
-    if (!customer || !Number.isFinite(amountNum) || amountNum <= 0) {
-      toast.error("اختر العميل وأدخل مبلغاً صحيحاً");
+    if (!customer) {
+      toast.error("اختر العميل");
       return;
     }
     if (!form.invoice) {
-      toast.error("اختر الفاتورة المرتجعة");
+      toast.error("اختر فاتورة البيع");
       return;
     }
     const inv = loadSalesInvoiceRows().find((x) => x.id === form.invoice);
@@ -216,101 +297,151 @@ export default function ReturnsPage() {
       return;
     }
     if (inv.isReturn || inv.status === "returned") {
-      toast.error("هذه الفاتورة مرتجعة بالفعل");
+      toast.error("هذه الفاتورة مرتجعة بالكامل");
       return;
     }
-
-    const returnItems =
-      form.returnAll && inv.invoiceItems?.length
-        ? inv.invoiceItems
-        : form.productName.trim()
-          ? [
-              {
-                sku: form.sku.trim() || catalogSkuForName(form.productName.trim()),
-                name: form.productName.trim(),
-                qty: Math.max(1, Number(form.qty) || 1),
-                unit: "قطعة",
-                price: "0",
-                total: String(amountNum),
-              },
-            ]
-          : [];
-    // مرتجع لصنف مش موجود في الكتالوج كان بيتسجل مالياً والمخزون يفضل ناقص بدون تنبيه
-    const unresolved = returnItems.filter(
-      (it) => it.qty > 0 && !(it.sku || catalogSkuForName(it.name) || "").trim()
-    );
+    const picked = draftLines.filter((line) => line.selected);
+    if (!picked.length) {
+      toast.error("اختَر منتجاً واحداً على الأقل من الفاتورة");
+      return;
+    }
+    for (const line of picked) {
+      const qty = Number(line.qty);
+      const left = line.soldQty - line.already;
+      if (!Number.isFinite(qty) || qty <= 0 || qty > left + 0.001) {
+        toast.error(`كمية «${line.name}» أكبر من المتبقي للمرتجع (${left})`);
+        return;
+      }
+      if (line.damaged && line.costPrice <= 0) {
+        toast.error(`«${line.name}» ليس له سعر شراء — سجّله على المنتج قبل مرتجع التالف`);
+        return;
+      }
+    }
+    const unresolved = picked.filter((line) => !(line.sku || catalogSkuForName(line.name) || "").trim());
     if (unresolved.length) {
-      toast.error(
-        `لا يمكن ربط «${unresolved[0].name}» بصنف في الكتالوج — أضف الصنف أو اكتب كوده قبل تسجيل المرتجع`
-      );
+      toast.error(`لا يمكن ربط «${unresolved[0].name}» بصنف في الكتالوج`);
       return;
     }
 
-    const id = `RET-${String(returns.length + 1).padStart(3, "0")}-${Date.now().toString().slice(-4)}`;
+    const good = picked.filter((line) => !line.damaged);
+    const damaged = picked.filter((line) => line.damaged);
+    const goodAmount = good.reduce((sum, line) => sum + Number(line.qty) * line.salePrice, 0);
+    const damagedAmount = damaged.reduce((sum, line) => sum + Number(line.qty) * line.costPrice, 0);
+    if (goodAmount <= 0 && damagedAmount <= 0) {
+      toast.error("مبلغ المرتجع صفر");
+      return;
+    }
+
+    const stamp = Date.now().toString().slice(-4);
+    const date = new Date().toISOString().split("T")[0];
+    const created: ReturnRow[] = [];
     let stocked = 0;
 
+    const toReturnLine = (line: DraftLine): ReturnLine => ({
+      sku: (line.sku || catalogSkuForName(line.name) || "").trim(),
+      name: line.name,
+      qty: Number(line.qty),
+      unit: line.unit,
+      salePrice: line.salePrice,
+      costPrice: line.costPrice,
+      side: line.side,
+      sideKind: line.sideKind,
+    });
+
     try {
-      createSalesReturnJournal({
-        returnId: id,
-        customer: { id: customer.id, name: customer.name },
-        amount: amountNum,
-        statement: `مرتجع فاتورة ${form.invoice}`,
-      });
-
-      stocked = applySalesReturnStock({
-        returnId: id,
-        items: returnItems.map((it) => {
-          const sku = (it.sku || catalogSkuForName(it.name) || "").trim();
-          return {
-            sku,
-            name: it.name,
-            qty: it.qty,
-            side: it.side,
-            sideKind: it.sideKind,
-            ...findInvLocation(sku),
-          };
-        }),
-        note: `مرتجع فاتورة ${form.invoice} — ${customer.name}`,
-        date: new Date().toISOString().split("T")[0],
-      });
-
-      applySalesReturnToInvoice(inv.id, id, amountNum);
+      if (good.length) {
+        const id = `RET-${stamp}`;
+        createSalesReturnJournal({
+          returnId: id,
+          customer: { id: customer.id, name: customer.name },
+          amount: goodAmount,
+          statement: `مرتجع فاتورة ${form.invoice}`,
+        });
+        stocked = applySalesReturnStock({
+          returnId: id,
+          items: good.map((line) => {
+            const sku = (line.sku || catalogSkuForName(line.name) || "").trim();
+            return {
+              sku,
+              name: line.name,
+              qty: Number(line.qty),
+              side: line.side,
+              sideKind: line.sideKind,
+              ...findInvLocation(sku),
+            };
+          }),
+          note: `مرتجع فاتورة ${form.invoice} — ${customer.name}`,
+          date,
+        });
+        created.push({
+          id,
+          invoice: form.invoice,
+          customerId: customer.id,
+          customer: customer.name,
+          amount: `${Math.round(goodAmount).toLocaleString("ar-EG")} ج.م`,
+          date,
+          reason: form.reason,
+          description: form.description.trim(),
+          productName: good.map((line) => line.name).join("، "),
+          qty: good.reduce((sum, line) => sum + Number(line.qty), 0),
+          status: "completed",
+          kind: "good",
+          lines: good.map(toReturnLine),
+        });
+      }
+      if (damaged.length) {
+        const id = `RET-DMG-${stamp}`;
+        createSalesReturnJournal({
+          returnId: id,
+          customer: { id: customer.id, name: customer.name },
+          amount: damagedAmount,
+          statement: `مرتجع تالف بسعر الشراء — فاتورة ${form.invoice}`,
+          label: "مرتجع تالف بسعر الشراء",
+        });
+        created.push({
+          id,
+          invoice: form.invoice,
+          customerId: customer.id,
+          customer: customer.name,
+          amount: `${Math.round(damagedAmount).toLocaleString("ar-EG")} ج.م`,
+          date,
+          reason: "تالف",
+          description: form.description.trim(),
+          productName: damaged.map((line) => line.name).join("، "),
+          qty: damaged.reduce((sum, line) => sum + Number(line.qty), 0),
+          status: "completed",
+          kind: "damaged",
+          lines: damaged.map(toReturnLine),
+        });
+      }
+      applySalesReturnToInvoice(inv.id, created[0]?.id || "", goodAmount + damagedAmount);
     } catch (err) {
       toast.error((err as Error).message);
       return;
     }
 
-    const productLabel =
-      form.returnAll && inv.invoiceItems?.length
-        ? `كل الأصناف (${inv.invoiceItems.length})`
-        : form.productName.trim() || undefined;
-
-    const newRow: ReturnRow = {
-      id,
-      invoice: form.invoice,
-      customerId: customer.id,
-      customer: customer.name,
-      amount: `${amountNum.toLocaleString("ar-EG")} ج.م`,
-      date: new Date().toISOString().split("T")[0],
-      reason: form.reason,
-      description: form.description.trim(),
-      productName: productLabel,
-      sku: form.sku || undefined,
-      qty: form.returnAll ? inv.items : Math.max(1, Number(form.qty) || 1),
-      status: "completed",
-    };
-    setReturns([newRow, ...returns]);
+    setReturns([...created, ...returns]);
     const docs = loadSalesReturns();
     saveSalesReturns([
-      { id, invoiceId: form.invoice, amount: amountNum, taxIncluded: 0, date: newRow.date },
+      ...created.map((row) => ({
+        id: row.id,
+        invoiceId: form.invoice,
+        amount: parseAmount(row.amount),
+        taxIncluded: 0,
+        date: row.date,
+      })),
       ...docs,
     ]);
     toast.success(
-      stocked
-        ? `تم المرتجع وإرجاع ${stocked} صنف للمخزون — الفاتورة ${form.invoice} معلّمة كمرتجع`
-        : "تم تسجيل المرتجع المالي ووسم الفاتورة كمرتجع"
+      damaged.length
+        ? `تم تسجيل المرتجع. التالف ${Math.round(damagedAmount).toLocaleString("ar-EG")} ج.م بسعر الشراء ولن يرجع لمخزون البيع`
+        : stocked
+          ? `تم المرتجع وإرجاع ${stocked} صنف لمخزون البيع`
+          : "تم تسجيل المرتجع"
     );
+    if (damaged.length) setTab("damaged");
     setOpen(false);
+    setDraftLines([]);
     setForm({
       invoice: "",
       customerId: "",
@@ -321,11 +452,11 @@ export default function ReturnsPage() {
       productName: "",
       sku: "",
       qty: "1",
-      returnAll: true,
     });
   };
 
   const openAdd = () => {
+    setDraftLines([]);
     setForm({
       invoice: "",
       customerId: "",
@@ -336,21 +467,30 @@ export default function ReturnsPage() {
       productName: "",
       sku: "",
       qty: "1",
-      returnAll: true,
     });
     setOpen(true);
   };
+
+  const visibleReturns = returns.filter((row) => (tab === "damaged" ? row.kind === "damaged" : row.kind !== "damaged"));
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="المرتجعات"
-        subtitle="مرتجع الفاتورة يرجع المخزون ويظهر شارة «مرتجع» بجانب الفاتورة في قائمة الفواتير"
+        subtitle="اختَر فاتورة بيع ثم المنتجات. السليم يرجع للمخزون بسعر البيع، والتالف يذهب لقسم مرتجعات تالف ويُقيَّد بسعر الشراء"
         actionLabel="مرتجع جديد"
         onAction={openAdd}
-        onPrint={() => printTable({ title: "المرتجعات", columns, data: returns })}
+        onPrint={() => printTable({ title: tab === "damaged" ? "مرتجعات تالف" : "المرتجعات", columns, data: visibleReturns })}
       />
-      <DataTable columns={columns} data={returns} onRowClick={(row) => setReviewItem(row)} />
+      <div className="flex gap-2">
+        <Button type="button" variant={tab === "good" ? "default" : "outline"} onClick={() => setTab("good")}>
+          مرتجعات عادي
+        </Button>
+        <Button type="button" variant={tab === "damaged" ? "default" : "outline"} onClick={() => setTab("damaged")}>
+          مرتجعات تالف
+        </Button>
+      </div>
+      <DataTable columns={columns} data={visibleReturns} onRowClick={(row) => setReviewItem(row)} />
 
       <Dialog open={!!reviewItem} onOpenChange={() => setReviewItem(null)}>
         <DialogContent className="sm:max-w-md">
@@ -365,6 +505,7 @@ export default function ReturnsPage() {
                 { label: "العميل", value: reviewItem.customer },
                 { label: "الصنف", value: reviewItem.productName || "—" },
                 { label: "الكمية", value: reviewItem.qty ? String(reviewItem.qty) : "—" },
+                { label: "النوع", value: reviewItem.kind === "damaged" ? "مرتجع تالف بسعر الشراء" : "مرتجع عادي بسعر البيع" },
                 { label: "المبلغ", value: reviewItem.amount },
                 { label: "السبب", value: reviewItem.reason },
                 { label: "الوصف", value: reviewItem.description || "—" },
@@ -407,13 +548,75 @@ export default function ReturnsPage() {
                 placeholder="اختر العميل..."
               />
             </div>
-            <div>
-              <Label>مبلغ المرتجع</Label>
-              <Input
-                type="number"
-                value={form.amount}
-                onChange={(e) => setForm({ ...form, amount: e.target.value })}
-              />
+            <div className="rounded-md border p-3 space-y-2">
+              <Label>منتجات الفاتورة</Label>
+              {!form.invoice ? (
+                <p className="text-xs text-muted-foreground">اختَر فاتورة البيع أولاً.</p>
+              ) : draftLines.length === 0 ? (
+                <p className="text-xs text-muted-foreground">الفاتورة ليس بها أصناف محفوظة.</p>
+              ) : (
+                draftLines.map((line) => {
+                  const left = Math.max(0, line.soldQty - line.already);
+                  return (
+                    <div key={line.key} className="rounded-md border bg-muted/20 p-2 space-y-2">
+                      <label className="flex items-center gap-2 text-sm font-medium">
+                        <Checkbox
+                          checked={line.selected}
+                          disabled={left <= 0}
+                          onCheckedChange={(v) =>
+                            setDraftLines((rows) =>
+                              rows.map((row) => (row.key === line.key ? { ...row, selected: !!v } : row))
+                            )
+                          }
+                        />
+                        {line.name}
+                        <span className="text-xs text-muted-foreground">
+                          مباع {line.soldQty} {line.unit}
+                          {line.already ? ` · مرتجع سابقاً ${line.already}` : ""}
+                          {left <= 0 ? " · اكتمل" : ` · متبقي ${left}`}
+                        </span>
+                      </label>
+                      {line.selected && left > 0 ? (
+                        <div className="grid sm:grid-cols-3 gap-2">
+                          <div>
+                            <Label className="text-xs">الكمية المرتجعة</Label>
+                            <Input
+                              type="number"
+                              min={1}
+                              max={left}
+                              value={line.qty}
+                              onChange={(e) =>
+                                setDraftLines((rows) =>
+                                  rows.map((row) => (row.key === line.key ? { ...row, qty: e.target.value } : row))
+                                )
+                              }
+                            />
+                          </div>
+                          <div className="text-xs text-muted-foreground pt-5">
+                            بيع {line.salePrice.toLocaleString("ar-EG")} · شراء {line.costPrice.toLocaleString("ar-EG")}
+                          </div>
+                          <label className="flex items-center gap-2 text-sm pt-5">
+                            <Checkbox
+                              checked={line.damaged}
+                              onCheckedChange={(v) =>
+                                setDraftLines((rows) =>
+                                  rows.map((row) => (row.key === line.key ? { ...row, damaged: !!v } : row))
+                                )
+                              }
+                            />
+                            تالف
+                          </label>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+              <p className="text-xs text-muted-foreground">
+                عادي بسعر البيع: <strong>{Math.round(goodTotal).toLocaleString("ar-EG")} ج.م</strong>
+                {" · "}
+                تالف بسعر الشراء: <strong>{Math.round(damagedTotal).toLocaleString("ar-EG")} ج.م</strong>
+              </p>
             </div>
             <div>
               <Label>السبب</Label>
@@ -430,38 +633,6 @@ export default function ReturnsPage() {
                 </SelectContent>
               </Select>
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={form.returnAll}
-                onChange={(e) => setForm({ ...form, returnAll: e.target.checked })}
-              />
-              إرجاع كل أصناف الفاتورة للمخزن
-            </label>
-            {!form.returnAll && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="col-span-2">
-                  <Label>اسم الصنف</Label>
-                  <Input
-                    value={form.productName}
-                    onChange={(e) => setForm({ ...form, productName: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <Label>الكود</Label>
-                  <Input value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
-                </div>
-                <div>
-                  <Label>الكمية المرتجعة</Label>
-                  <Input
-                    type="number"
-                    min={1}
-                    value={form.qty}
-                    onChange={(e) => setForm({ ...form, qty: e.target.value })}
-                  />
-                </div>
-              </div>
-            )}
             <div>
               <Label>الوصف</Label>
               <Input
@@ -481,7 +652,7 @@ export default function ReturnsPage() {
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="تأكيد الحذف"
-        description="حذف سجل المرتجع يعكس الكميات اللي رجعت للمخزون، لكن لا يلغي القيد المحاسبي المرحّل."
+        description="حذف سجل المرتجع العادي يعكس الكميات اللي رجعت لمخزون البيع. مرتجع التالف لا يغيّر مخزون البيع. القيد المحاسبي المرحّل لا يُلغى من هنا."
         onConfirm={() => {
           if (deleteItem) {
             // الكمية كانت بتفضل في المخزون بعد حذف المرتجع فيبان رصيد أكبر من الحقيقي

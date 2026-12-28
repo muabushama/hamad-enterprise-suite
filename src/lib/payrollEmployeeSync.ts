@@ -246,7 +246,6 @@ export function syncMissingEmployeesToGooglePayroll(periodKey?: string): number 
     (emp) => !emp.isDemo && !isPayrollDemoId(emp.id) && !isIdTombstoned("erp_employees_v1", emp.id),
   );
   if (!employees.length) return 0;
-  // الفترة المربوطة بشيت: الصفوف بتيجي من الشيت بس، والموظف الجديد بيتضاف للشيت وقت حفظه
   if (loadGooglePayrollRun(key)?.spreadsheetId) return 0;
   ensureGooglePayrollRun(key);
   let added = 0;

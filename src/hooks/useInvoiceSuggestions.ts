@@ -8,7 +8,12 @@ import {
   normalizeNamedPrices,
   getDefaultNamedPrice,
   resolveSupplierLinks,
+  primarySupplierLink,
+  colorSaleAmount,
+  colorPurchaseAmount,
   type NamedPrice,
+  type ProductSaleUnit,
+  type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
 import { loadSerials } from "@/lib/serialsStorage";
@@ -24,6 +29,8 @@ import { priceForUnit, ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { loadCategoryTree, productMatchesCategory } from "@/lib/categoriesStorage";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
 import { STOCK_UPDATED_EVENT } from "@/lib/stockMovementsStorage";
+import { loadSuppliers } from "@/lib/suppliersStorage";
+import { salesGroupByName } from "@/lib/salesGroupsStorage";
 
 export type InvoiceLine = {
   id: string;
@@ -35,6 +42,7 @@ export type InvoiceLine = {
   qty: number;
   unit: string;
   availableUnits?: string[];
+  saleUnits?: ProductSaleUnit[];
   /** تكلفة القطعة الأساسية */
   costPerPiece?: number;
   costPrice?: number;
@@ -55,7 +63,10 @@ export type InvoiceLine = {
   selectedPurchasePriceId?: string;
   salePriceLabel?: string;
   purchasePriceLabel?: string;
-  costPrice?: number;
+  /** ألوان المنتج إن كان متعدد الألوان */
+  colorOptions?: { id: string; name: string }[];
+  colorId?: string;
+  colorName?: string;
   price: number;
   basePrice?: number;
   /** ملاحظة على هذا السطر */
@@ -73,11 +84,15 @@ export type InvoiceLine = {
   branch?: string;
   warehouse?: string;
   supplierCode?: string;
+  /** اسم المورد الذي وُرد منه المنتج */
+  supplierName?: string;
   /** كمية متاحة في فرع الفاتورة */
   branchQty?: number;
   /** جانب البيع: يمين/شمال أو أمامي/خلفي أو جوز */
   side?: "a" | "b" | "pair";
-  sideKind?: "left_right" | "front_back";
+  sideKind?: string;
+  /** الوحدة التي يظهر معها اختيار الجانب */
+  sideUnit?: string;
   sideStockA?: number;
   sideStockB?: number;
 };
@@ -169,6 +184,13 @@ export function useInvoiceSuggestions(
     if (q.length < 1 && !hasCategory && !browseAll) return [] as InvoiceSuggestion[];
 
     const tree = loadCategoryTree();
+    const supplierById = new Map(loadSuppliers().map((s) => [s.id, s.name]));
+    const supplierLabel = (p: CatalogProduct) => {
+      const names = resolveSupplierLinks(p)
+        .map((link) => link.supplierName?.trim() || supplierById.get(link.supplierId) || "")
+        .filter(Boolean);
+      return [...new Set(names)].join(" · ");
+    };
 
     // منتجات ظاهرة للمبيعات أو لها رصيد بعد التسكين
     const inventory = loadInventory(DEFAULT_INVENTORY);
@@ -272,10 +294,26 @@ export function useInvoiceSuggestions(
       const costPerPiece =
         catalogPurchaseForSaleType(p, saleType) || catalogUnitCost(p);
       const named = attachNamedPrices(p, saleType, pricePerPiece, costPerPiece);
-      const effectiveSalePerPiece =
+      const colors = p.multiColor ? (p.colorVariants || []).filter((c) => c.name?.trim()) : [];
+      const firstColor = colors[0];
+      const groupId = salesGroupByName(saleType)?.id;
+      let effectiveSalePerPiece =
         (named.selectedSalePriceId
           ? resolveSalePriceById(p, named.selectedSalePriceId)?.amount
           : undefined) || pricePerPiece;
+      let costPiece = named.costPrice ?? costPerPiece;
+      let saleOptions = named.salePriceOptions;
+      let selectedSaleId = named.selectedSalePriceId;
+      if (firstColor) {
+        effectiveSalePerPiece = colorSaleAmount(firstColor, saleType, groupId) || effectiveSalePerPiece;
+        costPiece = colorPurchaseAmount(firstColor, groupId) || costPiece;
+        if (firstColor.multiSalePrices && firstColor.salePrices?.length) {
+          saleOptions = normalizeNamedPrices(firstColor.salePrices);
+          selectedSaleId = saleOptions.find((r) => r.isDefault)?.id || saleOptions[0]?.id;
+          const hit = saleOptions.find((r) => r.id === selectedSaleId);
+          if (hit && hit.amount > 0) effectiveSalePerPiece = hit.amount;
+        }
+      }
       const price = priceForUnit(effectiveSalePerPiece, unit, saleUnits);
       const basePrice = priceForUnit(basePerPiece || effectiveSalePerPiece, unit, saleUnits);
       const tierMin = priceForUnit(effectiveSalePerPiece, unit, saleUnits);
@@ -297,7 +335,6 @@ export function useInvoiceSuggestions(
           qty: 1,
           unit,
           availableUnits: unitNames.length ? unitNames : ["قطعة", "دستة", "نص دستة", "أروسة"],
-          costPerPiece: named.costPrice ?? costPerPiece,
           tierPricePerPiece: effectiveSalePerPiece || undefined,
           tierMinPrice: tierMin > 0 ? tierMin : undefined,
           priceHints: {
@@ -307,12 +344,18 @@ export function useInvoiceSuggestions(
             retail: p.priceRetail || undefined,
           },
           ...named,
+          salePriceOptions: saleOptions,
+          selectedSalePriceId: selectedSaleId,
+          costPerPiece: costPiece,
           price,
           basePrice: basePrice || price,
           brand: p.brandPath || p.brand || "",
           originCountry: p.originCountry || "",
           preferredUnit: p.preferredUnit || unit,
-          imageUrl: p.imageUrl,
+          imageUrl: firstColor?.imageUrl || p.imageUrl,
+          colorOptions: colors.map((c) => ({ id: c.id, name: c.name })),
+          colorId: firstColor?.id,
+          colorName: firstColor?.name,
           imageUrl2: p.imageUrl2,
           warehouse: resolveProductWarehouseName({
             sku: p.warehouseSku || p.sku || p.id,
@@ -320,11 +363,13 @@ export function useInvoiceSuggestions(
           }),
           supplierCode: supplierId
             ? resolveSupplierLinks(p).find((l) => l.supplierId === supplierId)?.productCode || ""
-            : p.supplierCodes?.[0] || "",
+            : primarySupplierLink(p)?.productCode || p.supplierCodes?.[0] || "",
+          supplierName: supplierLabel(p),
           sideKind: p.sideKind,
+          sideUnit: p.sideUnit,
           sideStockA: p.sideStock?.a,
           sideStockB: p.sideStock?.b,
-          side: p.sideKind ? "a" : undefined,
+          side: p.sideKind && (!p.sideUnit || unit === p.sideUnit) ? "a" : undefined,
         },
       });
     });
@@ -393,6 +438,12 @@ export function useInvoiceSuggestions(
           preferredUnit: cat?.preferredUnit || unit,
           imageUrl: cat?.imageUrl,
           imageUrl2: cat?.imageUrl2,
+          supplierName: cat ? supplierLabel(cat) : "",
+          sideKind: cat?.sideKind,
+          sideUnit: cat?.sideUnit,
+          sideStockA: cat?.sideStock?.a,
+          sideStockB: cat?.sideStock?.b,
+          side: cat?.sideKind && (!cat.sideUnit || unit === cat.sideUnit) ? "a" : undefined,
           warehouse:
             i.warehouseName ||
             resolveProductWarehouseName({

@@ -26,6 +26,7 @@ import { installGooglePayrollLiveSync } from "@/lib/googlePayrollSync";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
 import { loadWarehouses } from "@/lib/warehouses";
+import { branchLabel } from "@/lib/activityBranchesStorage";
 import {
   Table,
   TableBody,
@@ -38,8 +39,9 @@ import {
 export default function EmployeeDetailPage() {
   const { employeeId } = useParams<{ employeeId: string }>();
   const navigate = useNavigate();
-  const { isAdmin, isHrStaff, isEmployeePortal } = useAuth();
+  const { isAdmin, isHrStaff, isEmployeePortal, employeeName, hrStaffName, displayEmail } = useAuth();
   const canEditPayroll = (isAdmin || isHrStaff) && !isEmployeePortal;
+  const actor = employeeName || hrStaffName || displayEmail || "مدير النظام";
 
   useEffect(() => {
     if (canEditPayroll) installGooglePayrollLiveSync();
@@ -109,6 +111,7 @@ export default function EmployeeDetailPage() {
     { label: "الاسم المختصر", value: emp.shortName || "—" },
     { label: "الاسم", value: emp.name },
     { label: "القسم", value: deptPath },
+    { label: "فرع النشاط", value: branchLabel(emp.activityBranchId) },
     { label: "الوظيفة", value: emp.position || "—" },
     { label: "الهاتف", value: emp.phone || "—" },
     { label: "كود الراتب", value: sheetCode || "—" },
@@ -249,7 +252,7 @@ export default function EmployeeDetailPage() {
         employeeName={emp.name}
         canRequest={isEmployeePortal}
         canReview={canEditPayroll}
-        actor={isAdmin ? "admin" : "hr"}
+        actor={actor}
       />
 
       {extra.length > 0 && (

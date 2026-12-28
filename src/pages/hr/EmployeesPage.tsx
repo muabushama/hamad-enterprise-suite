@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -25,6 +25,14 @@ import { dailySalaryOf } from "@/lib/employeeSalaryLedger";
 import { fmtMoney } from "@/lib/islamPayrollEngine";
 import { wipeHrOperationalData } from "@/lib/systemDataBackup";
 import { useAuth } from "@/hooks/useAuth";
+import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { DEFAULT_DEPARTMENTS, flattenForSelect, loadDepartments } from "@/lib/departmentsStorage";
+import { loadWarehouses } from "@/lib/warehouses";
+import { loadWorkLocations } from "@/lib/workLocationsStorage";
+import { employeesInOrgScope } from "@/lib/orgScope";
+import { ensureEmployeesFromGooglePayroll } from "@/lib/payrollEmployeeEnsure";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 function employeeListSalary(emp: StoredEmployee): string {
   const periods = [getGooglePayrollFocusPeriod(), currentPeriodKey()].filter(Boolean);
@@ -45,6 +53,7 @@ function employeeListSalary(emp: StoredEmployee): string {
 
 export default function EmployeesPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { isAdmin, isHrStaff, isEmployeePortal } = useAuth();
   const canSyncGoogle = (isAdmin || isHrStaff) && !isEmployeePortal;
 
@@ -81,7 +90,21 @@ export default function EmployeesPage() {
 
   const reload = useCallback(() => setEmployees(loadEmployees([])), []);
 
+  useEffect(() => {
+    try {
+      ensureEmployeesFromGooglePayroll();
+    } catch {
+      /* صف شيت تالف ما يوقعش صفحة الموظفين */
+    }
+    setEmployees(loadEmployees([]));
+  }, []);
+
   const afterServerRefresh = useCallback((ok: boolean) => {
+    try {
+      ensureEmployeesFromGooglePayroll();
+    } catch {
+      /* الشيت ما يوقفش قائمة الموظفين */
+    }
     reload();
     setLoading(false);
     if (!ok && loadEmployees([]).length === 0) {
@@ -123,7 +146,30 @@ export default function EmployeesPage() {
     };
   }, [reload]);
 
-  const listRows = employees.map((emp) => {
+  const departments = useMemo(() => loadDepartments(DEFAULT_DEPARTMENTS), []);
+  const deptOptions = useMemo(() => flattenForSelect(departments), [departments]);
+  const branches = useMemo(() => loadActivityBranches(), []);
+  const warehouses = useMemo(() => loadWarehouses(), []);
+  const locations = useMemo(() => loadWorkLocations(), []);
+  const scope = {
+    departmentId: searchParams.get("departmentId") || undefined,
+    activityBranchId: searchParams.get("branchId") || undefined,
+    warehouseId: searchParams.get("warehouseId") || undefined,
+    workLocationId: searchParams.get("locationId") || undefined,
+  };
+  const scopedEmployees = useMemo(
+    () => employeesInOrgScope(scope, employees, { locations, departments, warehouses, branches }),
+    [employees, locations, departments, warehouses, branches, searchParams],
+  );
+
+  const setScopeParam = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (!value || value === "all") next.delete(key);
+    else next.set(key, value);
+    setSearchParams(next, { replace: true });
+  };
+
+  const listRows = scopedEmployees.map((emp) => {
     const salary = employeeListSalary(emp);
     const daily = dailySalaryOf(salary);
     return { ...emp, salary, dailySalary: daily > 0 ? fmtMoney(daily) : "—" };
@@ -141,6 +187,11 @@ export default function EmployeesPage() {
       ),
     },
     { key: "department", label: "القسم" },
+    {
+      key: "activityBranchId",
+      label: "فرع النشاط",
+      render: (v: string) => branches.find((b) => b.id === v)?.name || "—",
+    },
     { key: "position", label: "الوظيفة" },
     { key: "phone", label: "الهاتف" },
     { key: "salary", label: "الراتب (ج.م)" },
@@ -228,6 +279,56 @@ export default function EmployeesPage() {
             {wipingHr ? "جارٍ التصفير…" : "تصفير بيانات الموارد البشرية"}
           </Button>
         ) : null}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div>
+          <Label className="text-xs">القسم</Label>
+          <Select value={scope.departmentId || "all"} onValueChange={(v) => setScopeParam("departmentId", v)}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل الأقسام</SelectItem>
+              {deptOptions.map((o) => (
+                <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">فرع النشاط</Label>
+          <Select value={scope.activityBranchId || "all"} onValueChange={(v) => setScopeParam("branchId", v)}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل الفروع</SelectItem>
+              {branches.map((b) => (
+                <SelectItem key={b.id} value={b.id}>{b.code} — {b.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">المخزن</Label>
+          <Select value={scope.warehouseId || "all"} onValueChange={(v) => setScopeParam("warehouseId", v)}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل المخازن</SelectItem>
+              {warehouses.map((w) => (
+                <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div>
+          <Label className="text-xs">مكان العمل</Label>
+          <Select value={scope.workLocationId || "all"} onValueChange={(v) => setScopeParam("locationId", v)}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل الأماكن</SelectItem>
+              {locations.map((l) => (
+                <SelectItem key={l.id} value={l.id}>{l.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       {loadError ? (
         <div className="flex flex-wrap items-center gap-2 text-sm text-destructive">

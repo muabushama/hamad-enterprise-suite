@@ -41,7 +41,7 @@ import { useInvoiceSuggestions, type InvoiceSuggestion } from "@/hooks/useInvoic
 import { convertPriceBetweenUnits, priceForUnit } from "@/lib/unitPricing";
 import {
   createSalesInvoiceJournal,
-  cogsFromInvoiceItems,
+  createCogsJournal,
   upsertCustomerReceiptJournal,
   createCustomerAdvanceJournal,
   repostSalesInvoiceJournal,
@@ -51,7 +51,12 @@ import {
 import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
 import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
 import { reverseStockByRef, getAvailableQty } from "@/lib/stockMovementsStorage";
-import { applySalesInvoiceStock, assertSalesStockAvailable, replaceSalesInvoiceStock } from "@/lib/invoiceStockOps";
+import {
+  applySalesInvoiceStock,
+  assertSalesStockAvailable,
+  replaceSalesInvoiceStock,
+  cogsAmountForLines,
+} from "@/lib/invoiceStockOps";
 import {
   loadCustomers,
   saveCustomers,
@@ -78,11 +83,12 @@ import {
   catalogBasePrice,
   inventorySalePrice,
 } from "@/lib/invoicePricing";
-import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
-import { loadCatalog, DEFAULT_CATALOG, catalogUnitCost, resolveSaleUnits } from "@/lib/productCatalogStorage";
+import { activeSalesGroupNames, salesGroupByName } from "@/lib/salesGroupsStorage";
+import { loadCatalog, DEFAULT_CATALOG, catalogUnitCost, resolveSaleUnits, colorSaleAmount, colorPurchaseAmount, normalizeNamedPrices } from "@/lib/productCatalogStorage";
 import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { loadWarehouses } from "@/lib/warehouses";
+import { filterBranchesByScope, filterWarehousesByScope } from "@/lib/accessScope";
 import { useAuth } from "@/hooks/useAuth";
 import { resolveCurrentUserDisplayName } from "@/lib/currentUserDisplay";
 import {
@@ -233,10 +239,18 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "", facebook: "", category: "جملة" });
   const saleTypes = activeSalesGroupNames();
   const branchOptions = useMemo(
-    () => loadActivityBranches().filter((b) => b.isActive !== false).map((b) => b.name),
-    []
+    () =>
+      filterBranchesByScope(
+        loadActivityBranches().filter((b) => b.isActive !== false),
+        auth.accessScope,
+        auth.isAdmin,
+      ).map((b) => b.name),
+    [auth.accessScope, auth.isAdmin],
   );
-  const warehouseOptions = useMemo(() => loadWarehouses().map((w) => w.name), []);
+  const warehouseOptions = useMemo(
+    () => filterWarehousesByScope(loadWarehouses(), auth.accessScope, auth.isAdmin).map((w) => w.name),
+    [auth.accessScope, auth.isAdmin],
+  );
 
   /** السطر الجاري إدخاله حالياً في فورم الفاتورة */
   const [draft, setDraft] = useState<InvoiceLine | null>(null);
@@ -561,6 +575,15 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       render: (v: string, row: SalesInvoiceRow) => (
         <div className="flex flex-wrap gap-1">
           <StatusBadge status={row.isReturn || v === "returned" ? "returned" : v || "unpaid"} />
+          {row.preparationStatus && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                row.preparationStatus === "prepared" ? "bg-success/15 text-success" : "bg-warning/15 text-warning"
+              }`}
+            >
+              {row.preparationStatus === "prepared" ? "تم التجهيز" : "قيد التجهيز"}
+            </span>
+          )}
         </div>
       ),
     },
@@ -645,13 +668,30 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     const items = row.invoiceItems || [];
     let dispensed = 0;
     try {
-      assertSalesStockAvailable(items);
-      dispensed = applySalesInvoiceStock({
+      createSalesInvoiceJournal({
         invoiceId: row.id,
-        items,
-        note: row.customer,
+        customer: { id: row.customerId, name: row.customer },
+        subtotal: row.subtotal,
+        discount: row.discount,
+        tax: 0,
         date: row.date,
-      }).deducted;
+        statement: row.statement || `فاتورة بيع ${row.id}`,
+      });
+      if (isPos) {
+        assertSalesStockAvailable(items);
+        dispensed = applySalesInvoiceStock({
+          invoiceId: row.id,
+          items,
+          note: row.customer,
+          date: row.date,
+        }).deducted;
+        createCogsJournal({
+          invoiceId: row.id,
+          amount: cogsAmountForLines(items),
+          date: row.date,
+          customer: { id: row.customerId, name: row.customer },
+        });
+      }
     } catch (err) {
       toast.error((err as Error).message);
       return;
@@ -668,9 +708,11 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       )
     );
     toast.success(
-      dispensed
-        ? `تم اعتماد الفاتورة وصرف ${dispensed} صنف من المخزون`
-        : "تم اعتماد الفاتورة (المخزون مُحدَّث مسبقاً أو لا أصناف)"
+      isPos
+        ? dispensed
+          ? `تم اعتماد فاتورة نقطة البيع وصرف ${dispensed} صنف من المخزون`
+          : "تم اعتماد فاتورة نقطة البيع"
+        : "تم اعتماد الفاتورة وتسميع القيود — الصرف من المخزن بعد إذن الصرف"
     );
   };
 
@@ -762,7 +804,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     };
 
     try {
-      if (fromLines) {
+      if (fromLines && isPos) {
         assertSalesStockAvailable(
           lines.map((l) => ({
             sku: l.sku,
@@ -821,6 +863,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           qty: it.qty,
           side: it.side,
           sideKind: it.sideKind,
+          costPrice: it.costPrice,
         }));
         const prevStockLines = (editItem.invoiceItems || []).map((it) => ({
           sku: it.sku,
@@ -829,27 +872,36 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           side: it.side,
           sideKind: it.sideKind,
         }));
-        const stocked = (editItem.confirmed
-          ? replaceSalesInvoiceStock({
-              invoiceId: editItem.id,
-              items: stockLines,
-              previousItems: prevStockLines,
-              note: customer.name,
-              date: updated.date,
-            })
-          : applySalesInvoiceStock({
-              invoiceId: editItem.id,
-              items: stockLines,
-              note: customer.name,
-              date: updated.date,
-            })).deducted;
+        let stocked = 0;
+        if (isPos) {
+          stocked = (editItem.confirmed
+            ? replaceSalesInvoiceStock({
+                invoiceId: editItem.id,
+                items: stockLines,
+                previousItems: prevStockLines,
+                note: customer.name,
+                date: updated.date,
+              })
+            : applySalesInvoiceStock({
+                invoiceId: editItem.id,
+                items: stockLines,
+                note: customer.name,
+                date: updated.date,
+              })).deducted;
+          createCogsJournal({
+            invoiceId: editItem.id,
+            amount: cogsAmountForLines(stockLines),
+            date: updated.date,
+            customer: { id: customer.id, name: customer.name },
+          });
+        }
         const withStock: SalesInvoiceRow = { ...updated, confirmed: true, channel: isPos ? "pos" : "sales" };
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? withStock : inv)));
         if (isPos) upsertPosInvoiceDoc(withStock);
         else upsertSalesInvoiceDoc(withStock);
         toast.success(
-          stocked
-            ? "تم تعديل الفاتورة وتسميعها وتحديث المخزون"
+          isPos && stocked
+            ? "تم تعديل فاتورة نقطة البيع وتسميعها وتحديث المخزون"
             : "تم تعديل الفاتورة وتسميعها في الحسابات"
         );
       } catch (err) {
@@ -887,34 +939,43 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           discount,
           tax,
           statement: form.statement || `فاتورة بيع ${newInv.id}`,
-          cogs: cogsFromInvoiceItems(invoiceItems),
         });
         postPaymentAndWallet(newInv.id, 0);
-        try {
-          applySalesInvoiceStock({
-            invoiceId: newInv.id,
-            items: (invoiceItems || []).map((it) => ({
-              sku: it.sku,
-              name: it.name,
-              qty: it.qty,
-              side: it.side,
-              sideKind: it.sideKind,
-            })),
-            note: customer.name,
-            date: newInv.date,
-          });
-        } catch (stockErr) {
-          voidInvoiceWithRelatedPayments(newInv.id, "sales");
-          if (overpay > 0) {
-            createCustomerAdvanceJournal({
-              customer: { id: customer.id, name: customer.name },
-              amount: overpay,
-              reverse: true,
-              statement: `تسوية فائض فاتورة ${newInv.id} بعد فشل الصرف`,
+        if (isPos) {
+          const stockLines = (invoiceItems || []).map((it) => ({
+            sku: it.sku,
+            name: it.name,
+            qty: it.qty,
+            side: it.side,
+            sideKind: it.sideKind,
+            costPrice: it.costPrice,
+          }));
+          try {
+            applySalesInvoiceStock({
+              invoiceId: newInv.id,
+              items: stockLines,
+              note: customer.name,
+              date: newInv.date,
             });
-            adjustCustomerWallet(customer.id, -overpay);
+            createCogsJournal({
+              invoiceId: newInv.id,
+              amount: cogsAmountForLines(stockLines),
+              date: newInv.date,
+              customer: { id: customer.id, name: customer.name },
+            });
+          } catch (stockErr) {
+            voidInvoiceWithRelatedPayments(newInv.id, "sales");
+            if (overpay > 0) {
+              createCustomerAdvanceJournal({
+                customer: { id: customer.id, name: customer.name },
+                amount: overpay,
+                reverse: true,
+                statement: `تسوية فائض فاتورة ${newInv.id} بعد فشل الصرف`,
+              });
+              adjustCustomerWallet(customer.id, -overpay);
+            }
+            throw stockErr;
           }
-          throw stockErr;
         }
       } catch (err) {
         toast.error((err as Error).message);
@@ -924,11 +985,11 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       if (isPos) upsertPosInvoiceDoc(newInv);
       else upsertSalesInvoiceDoc(newInv);
       toast.success(
-        status === "paid"
-          ? "تمت إضافة الفاتورة — مدفوعة، مسمّعة، ومسحوبة من المخزون"
-          : status === "partial"
-            ? "تمت إضافة الفاتورة — مدفوعة جزئياً، مسمّعة، ومسحوبة من المخزون"
-            : "تمت إضافة الفاتورة — مسمّعة في الحسابات ومسحوبة من المخزون"
+        isPos
+          ? status === "paid"
+            ? "تمت إضافة فاتورة نقطة البيع — مدفوعة ومسحوبة من المخزون"
+            : "تمت إضافة فاتورة نقطة البيع ومسحوبة من المخزون"
+          : "تمت إضافة الفاتورة ومسمّعة في الحسابات — الصرف بعد إذن الصرف"
       );
     }
     closeForm();
@@ -1113,7 +1174,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           category: cat.categoryPath || "",
           serial: "",
           qty: 1,
-          unit: cat.preferredUnit || "قطعة",
+          unit: cat.preferredUnit || cat.unitPiece || "قطعة",
           price: catalogPriceForSaleType(cat, form.type) || catalogBasePrice(cat),
           costPerPiece: catalogUnitCost(cat),
           brand: cat.brandPath || cat.brand || "",
@@ -1122,6 +1183,15 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           imageUrl: cat.imageUrl,
           imageUrl2: cat.imageUrl2,
           supplierCode: cat.supplierCodes?.[0] || "",
+          sideKind: cat.sideKind,
+          sideUnit: cat.sideUnit,
+          sideStockA: cat.sideStock?.a,
+          sideStockB: cat.sideStock?.b,
+          side:
+            cat.sideKind &&
+            (!cat.sideUnit || (cat.preferredUnit || cat.unitPiece || "قطعة") === cat.sideUnit)
+              ? "a"
+              : undefined,
           priceHints: {
             defaultSale: cat.defaultSalePrice || undefined,
             wholesale: cat.priceWholesale || undefined,
@@ -1149,7 +1219,14 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       tierPerPiece > 0
         ? priceForUnit(tierPerPiece, unit, saleUnits)
         : convertPriceBetweenUnits(Number(draft.tierMinPrice) || 0, draft.unit, unit, saleUnits);
-    setDraft({ ...draft, unit, price: converted, tierMinPrice: tierMin > 0 ? tierMin : draft.tierMinPrice });
+    const sideOn = !!draft.sideKind && (!draft.sideUnit || unit === draft.sideUnit);
+    setDraft({
+      ...draft,
+      unit,
+      price: converted,
+      tierMinPrice: tierMin > 0 ? tierMin : draft.tierMinPrice,
+      side: sideOn ? draft.side || "a" : undefined,
+    });
   };
 
   const applySalePrice = (sale: { price: number; unit?: string } | null | undefined, label: string) => {
@@ -1216,10 +1293,12 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       toast.error("هذا الرقم التسلسلي مضاف بالفعل في الفاتورة");
       return;
     }
+    const sideOn = !!draft.sideKind && (!draft.sideUnit || draft.unit === draft.sideUnit);
     const line = enrichLineMeta({
       ...draft,
       id: draft.id || lineId(),
       branch: draft.branch || form.branch,
+      side: sideOn ? draft.side || "a" : undefined,
     });
     try {
       reserveLineStock(line);
@@ -1341,6 +1420,38 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           onSupplierCodeChange={(v) => patchDraft({ supplierCode: v })}
           onDraftWarehouseChange={(v) => patchDraft({ warehouse: v })}
           onDraftSideChange={(side) => patchDraft({ side })}
+          onDraftColorChange={(colorId) => {
+            if (!draft) return;
+            const cat = draft.productId
+              ? loadCatalog(DEFAULT_CATALOG).find((x) => x.id === draft.productId)
+              : undefined;
+            const color = cat?.colorVariants?.find((row) => row.id === colorId);
+            if (!color) {
+              patchDraft({ colorId });
+              return;
+            }
+            const group = salesGroupByName(form.type);
+            const perPiece = colorSaleAmount(color, form.type, group?.id);
+            const cost = colorPurchaseAmount(color, group?.id);
+            const saleUnits = cat ? resolveSaleUnits(cat) : undefined;
+            const price = perPiece > 0 ? priceForUnit(perPiece, draft.unit, saleUnits) : draft.price;
+            const saleOptions =
+              color.multiSalePrices && color.salePrices?.length
+                ? normalizeNamedPrices(color.salePrices)
+                : undefined;
+            setDraft({
+              ...draft,
+              colorId,
+              colorName: color.name,
+              imageUrl: color.imageUrl || cat?.imageUrl || draft.imageUrl,
+              price,
+              costPerPiece: cost || draft.costPerPiece,
+              tierPricePerPiece: perPiece || draft.tierPricePerPiece,
+              tierMinPrice: price > 0 ? price : draft.tierMinPrice,
+              salePriceOptions: saleOptions ?? draft.salePriceOptions,
+              selectedSalePriceId: saleOptions?.find((r) => r.isDefault)?.id || saleOptions?.[0]?.id || draft.selectedSalePriceId,
+            });
+          }}
           onSelectSalePrice={(priceId) => {
             if (!draft?.salePriceOptions?.length) return;
             const hit = draft.salePriceOptions.find((x) => x.id === priceId);

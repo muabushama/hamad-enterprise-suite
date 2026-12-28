@@ -5,11 +5,17 @@ import {
   newAttendanceId,
   saveAttendance,
 } from "@/lib/attendanceStorage";
+import { HR_DIRECT_KEYS } from "@/lib/hrDirectKeys";
 import { nextAttendanceId } from "@/lib/attendanceSessions";
 import {
   applyTombstonesToValue,
+  attendanceValueHasRequired,
+  ensureRecordIdsInValue,
   ERP_SYNC_TOMBSTONE_KEY,
   mergeSyncValues,
+  normalizeAttendanceValue,
+  syncValueRecordIds,
+  unwrapSyncJson,
 } from "@/lib/cloudSyncMerge";
 import { HR_RESET_PUSH_KEY } from "@/lib/systemDataBackup";
 
@@ -104,4 +110,114 @@ describe("attendance sync", () => {
     expect(mergeSyncValues("[]", cloud, ATTENDANCE_KEY, {}, "left")).toBe("[]");
     localStorage.removeItem(HR_RESET_PUSH_KEY);
   });
+
+  it("does not collapse two punches for the same employee into one row", () => {
+    const merged = JSON.parse(
+      mergeSyncValues(
+        JSON.stringify([
+          {
+            id: "ATT-old",
+            employeeId: "EMP-AH",
+            name: "عبدالحميد تست",
+            checkIn: "13:00",
+            checkOut: "23:00",
+            date: "2026-10-18",
+          },
+        ]),
+        JSON.stringify([
+          {
+            id: "ATT-new",
+            employeeId: "EMP-AH",
+            name: "عبدالحميد تست",
+            checkIn: "02:10:05",
+            checkOut: "-",
+            date: "2026-10-19",
+          },
+        ]),
+        ATTENDANCE_KEY,
+        {},
+        "right",
+      ) || "[]",
+    ) as Array<{ id: string }>;
+    expect(merged.map((row) => row.id).sort()).toEqual(["ATT-new", "ATT-old"]);
+  });
+
+  it("pulls attendance with the other HR keys", () => {
+    expect(HR_DIRECT_KEYS).toContain("erp_attendance_v2");
+    expect(HR_DIRECT_KEYS).toContain("erp_attendance_presence_v1");
+  });
+
+  it("keeps a local checkout when the cloud copy is still open at the same stamp", () => {
+    const merged = JSON.parse(
+      mergeSyncValues(
+        JSON.stringify([
+          {
+            id: "ATT-open",
+            employeeId: "EMP-AH",
+            checkIn: "08:00",
+            checkOut: "17:05",
+            checkOutAt: "2026-10-24T17:05:00.000Z",
+            status: "active",
+            date: "2026-10-24",
+            updatedAtMs: 1000,
+          },
+        ]),
+        JSON.stringify([
+          {
+            id: "ATT-open",
+            employeeId: "EMP-AH",
+            checkIn: "08:00",
+            checkOut: "-",
+            status: "pending",
+            date: "2026-10-24",
+            updatedAtMs: 1000,
+          },
+        ]),
+        ATTENDANCE_KEY,
+        {},
+        "right",
+      ) || "[]",
+    ) as Array<{ checkOut: string; status: string }>;
+    expect(merged[0].checkOut).toBe("17:05");
+    expect(merged[0].status).toBe("active");
+  });
+
+  it("puts a dropped punch back into the merged payload", () => {
+    const punch = {
+      id: "ATT-live",
+      employeeId: "EMP-AH",
+      name: "عبدالحميد تست",
+      checkIn: "02:10:05",
+      checkOut: "-",
+      date: "2026-10-19",
+    };
+    const merged = ensureRecordIdsInValue(
+      JSON.stringify([{ id: "ATT-old", employeeId: "EMP-AH", checkIn: "13:00" }]),
+      JSON.stringify([punch]),
+      ["ATT-live"],
+    );
+    expect(syncValueRecordIds(merged)).toContain("ATT-live");
+    expect(syncValueRecordIds(merged)).toContain("ATT-old");
+  });
+
+  it("reads punch ids from a JSON column object, not String(object)", () => {
+    expect(syncValueRecordIds([{ id: "ATT-live" }, { id: "ATT-2" }])).toEqual(["ATT-live", "ATT-2"]);
+    expect(syncValueRecordIds(JSON.stringify([{ id: "ATT-live" }]))).toEqual(["ATT-live"]);
+    expect(syncValueRecordIds(String([{ id: "ATT-live" }]))).toEqual([]);
+  });
+
+  it("reads punches from wrapped, double-encoded, and jsonb-like values", () => {
+    const punch = { id: "ATT-live", employeeId: "EMP-AH", checkIn: "02:10:05", date: "2026-10-22" };
+    expect(unwrapSyncJson({ items: [punch] })).toEqual([punch]);
+    expect(syncValueRecordIds({ items: [punch] })).toEqual(expect.arrayContaining(["ATT-live", "EMP-AH"]));
+    expect(syncValueRecordIds(JSON.stringify(JSON.stringify([punch])))).toContain("ATT-live");
+    expect(syncValueRecordIds({ value: JSON.stringify([punch]) })).toContain("ATT-live");
+    expect(attendanceValueHasRequired({ rows: [punch] }, ["EMP-AH"])).toBe(true);
+    expect(normalizeAttendanceValue({ items: [punch] })).toBe(JSON.stringify([punch]));
+    const injected = ensureRecordIdsInValue({ items: [{ id: "ATT-old", employeeId: "EMP-1" }] }, JSON.stringify([punch]), [
+      "ATT-live",
+    ]);
+    expect(attendanceValueHasRequired(injected, ["ATT-live"])).toBe(true);
+  });
+
 });

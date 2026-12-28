@@ -23,7 +23,21 @@ type SearchableSelectProps = {
   /** يظهر زر "إضافة سريعة" أسفل القائمة عند الضغط عليه */
   onQuickAdd?: () => void;
   quickAddLabel?: string;
+  /** اختيار أكثر من قيمة — تُحفظ كسلسلة مفصولة بـ ، */
+  multiple?: boolean;
+  selectAllLabel?: string;
 };
+
+function parseMulti(value: string): string[] {
+  return String(value || "")
+    .split(/[,،|]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function joinMulti(values: string[]): string {
+  return [...new Set(values.map((v) => v.trim()).filter(Boolean))].join("، ");
+}
 
 /**
  * اختيار قابل للبحث: تكتب أول حرف فتظهر الخيارات المطابقة وتختار منها.
@@ -40,12 +54,20 @@ export function SearchableSelect({
   className,
   onQuickAdd,
   quickAddLabel = "إضافة جديد",
+  multiple = false,
+  selectAllLabel = "اختيار الكل",
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const selectedValues = useMemo(
+    () => (multiple ? parseMulti(value) : value ? [value] : []),
+    [multiple, value]
+  );
+  const selectedSet = useMemo(() => new Set(selectedValues), [selectedValues]);
   const selected = options.find((o) => o.value === value);
+  const selectedOptions = options.filter((o) => selectedSet.has(o.value));
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -61,6 +83,14 @@ export function SearchableSelect({
       .slice(0, 120);
   }, [options, query]);
 
+  const emit = (next: string) => (onChange || onValueChange)?.(next);
+
+  const allOptionValues = options.map((o) => o.value);
+  const allSelected =
+    multiple &&
+    allOptionValues.length > 0 &&
+    allOptionValues.every((v) => selectedSet.has(v));
+
   useEffect(() => {
     if (!open) return;
     const onDocClick = (e: MouseEvent) => {
@@ -74,10 +104,35 @@ export function SearchableSelect({
   }, [open]);
 
   const pick = (v: string) => {
-    (onChange || onValueChange)?.(v);
-    setOpen(false);
-    setQuery("");
+    if (!multiple) {
+      emit(v);
+      setOpen(false);
+      setQuery("");
+      return;
+    }
+    const next = selectedSet.has(v)
+      ? selectedValues.filter((x) => x !== v)
+      : [...selectedValues, v];
+    emit(joinMulti(next));
   };
+
+  const toggleAll = () => {
+    emit(allSelected ? "" : joinMulti(allOptionValues));
+  };
+
+  const removeOne = (v: string) => {
+    emit(joinMulti(selectedValues.filter((x) => x !== v)));
+  };
+
+  const triggerLabel = multiple
+    ? allSelected && selectedOptions.length
+      ? "كل الموظفين"
+      : selectedOptions.length === 0
+        ? ""
+        : selectedOptions.length === 1
+          ? selectedOptions[0].label
+          : `${selectedOptions.length} موظفين`
+    : selected?.label;
 
   return (
     <div ref={containerRef} className={cn("relative", className)}>
@@ -86,12 +141,12 @@ export function SearchableSelect({
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background",
+          "flex h-10 w-full items-center justify-between rounded-xl border border-input bg-white px-3 py-2 text-sm ring-offset-background dark:bg-background",
           "focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
         )}
       >
-        <span className={cn("truncate", !selected && "text-muted-foreground")}>
-          {selected ? selected.label : placeholder}
+        <span className={cn("truncate", !triggerLabel && "text-muted-foreground")}>
+          {triggerLabel || placeholder}
         </span>
         <ChevronsUpDown className="h-4 w-4 opacity-50 shrink-0" />
       </button>
@@ -118,18 +173,31 @@ export function SearchableSelect({
               </Button>
             )}
           </div>
+          {multiple && options.length > 0 ? (
+            <div className="border-b border-border/60 px-2 py-1">
+              <button
+                type="button"
+                onClick={toggleAll}
+                className="w-full rounded-md px-2 py-1.5 text-right text-sm font-medium text-primary hover:bg-muted"
+              >
+                {allSelected ? "إلغاء اختيار الكل" : selectAllLabel}
+              </button>
+            </div>
+          ) : null}
           <ul className="max-h-56 overflow-y-auto py-1 text-sm">
             {filtered.length === 0 ? (
               <li className="px-3 py-4 text-center text-muted-foreground">{emptyText}</li>
             ) : (
-              filtered.map((o) => (
+              filtered.map((o) => {
+                const isOn = selectedSet.has(o.value);
+                return (
                 <li key={o.value}>
                   <button
                     type="button"
                     onClick={() => pick(o.value)}
                     className={cn(
                       "flex w-full items-center justify-between gap-2 px-3 py-2 text-right hover:bg-muted",
-                      o.value === value && "bg-muted/60"
+                      isOn && "bg-muted/60"
                     )}
                   >
                     <span className="min-w-0">
@@ -138,10 +206,11 @@ export function SearchableSelect({
                         <span className="block truncate text-xs text-muted-foreground">{o.hint}</span>
                       )}
                     </span>
-                    {o.value === value && <Check className="h-4 w-4 text-primary shrink-0" />}
+                    {isOn && <Check className="h-4 w-4 text-primary shrink-0" />}
                   </button>
                 </li>
-              ))
+                );
+              })
             )}
           </ul>
           {onQuickAdd && (
@@ -163,6 +232,21 @@ export function SearchableSelect({
           )}
         </div>
       )}
+      {multiple && selectedOptions.length > 1 ? (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {selectedOptions.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              onClick={() => removeOne(o.value)}
+              className="inline-flex items-center gap-1 rounded-full border bg-muted/60 px-2 py-0.5 text-xs"
+            >
+              {o.label}
+              <X className="h-3 w-3 opacity-60" />
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

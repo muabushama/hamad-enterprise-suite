@@ -11,6 +11,8 @@ import {
   saveDepartments,
   type DepartmentNode,
 } from "@/lib/departmentsStorage";
+import { loadEmployees } from "@/lib/employeesStorage";
+import { employeesInOrgScope } from "@/lib/orgScope";
 import { MindMapTree, type MindMapNodeData } from "@/components/MindMapTree";
 
 function childrenOf(nodes: DepartmentNode[], parentId: string | null) {
@@ -22,6 +24,7 @@ function childrenOf(nodes: DepartmentNode[], parentId: string | null) {
 export default function DepartmentsPage() {
   const navigate = useNavigate();
   const [nodes, setNodes] = useState<DepartmentNode[]>(() => loadDepartments(DEFAULT_DEPARTMENTS));
+  const employees = useMemo(() => loadEmployees([]), [nodes]);
 
   useEffect(() => {
     saveDepartments(nodes);
@@ -45,16 +48,25 @@ export default function DepartmentsPage() {
     const build = (node: DepartmentNode, depth: number): MindMapNodeData => {
       const kids = childrenOf(nodes, node.id);
       const isRoot = depth === 0;
+      const staff = employeesInOrgScope({ departmentId: node.id }, employees, { departments: nodes });
+      const names = staff.slice(0, 3).map((e) => e.name).join(" · ");
       return {
         id: node.id,
         title: node.name,
-        subtitle: isRoot ? "قسم أساسي" : "قسم فرعي",
-        badge: kids.length || undefined,
+        subtitle: [
+          isRoot ? "قسم أساسي" : "قسم فرعي",
+          node.responsibilities ? node.responsibilities.slice(0, 48) : "",
+          staff.length ? `${staff.length} موظف${names ? ` — ${names}` : ""}` : "بدون عمالة",
+        ].filter(Boolean).join(" · "),
+        badge: staff.length || kids.length || undefined,
         tone: isRoot ? "department" : "subdepartment",
-        href: `/hr/employees/departments/${node.id}/edit`,
+        href: `/hr/employees?departmentId=${encodeURIComponent(node.id)}`,
         defaultExpanded: true,
         actions: (
           <div className="flex flex-wrap gap-1 justify-center">
+            <Button type="button" variant="outline" size="sm" asChild>
+              <Link to={`/hr/employees?departmentId=${encodeURIComponent(node.id)}`}>العمالة</Link>
+            </Button>
             <Button type="button" variant="outline" size="sm" asChild>
               <Link to={`/hr/employees/departments/${node.id}/edit`}>تعديل</Link>
             </Button>
@@ -83,13 +95,13 @@ export default function DepartmentsPage() {
     const roots = childrenOf(nodes, null);
     const orphans = nodes.filter((n) => n.parentId && !known.has(n.parentId));
     return [...roots, ...orphans].map((n) => build(n, n.parentId ? 1 : 0));
-  }, [nodes]);
+  }, [nodes, employees]);
 
   return (
     <div className="space-y-6 pb-10">
       <PageHeader
         title="هيكل الأقسام"
-        subtitle="شجرة من فوق لتحت: قسم أساسي ← أقسام فرعية — الإضافة والتعديل في صفحة كاملة."
+        subtitle="حدد الإدارات والأقسام ومسؤولياتها. عند فتح القسم تظهر العمالة التابعة له فقط."
         actionLabel="قسم أساسي جديد"
         onAction={() => navigate("/hr/employees/departments/new")}
         onPrint={() =>

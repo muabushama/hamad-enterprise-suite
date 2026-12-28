@@ -13,12 +13,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Edit, Trash2, CheckCircle2 } from "lucide-react";
+import { Edit, Trash2, CheckCircle2, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { OriginCountrySelect } from "@/components/OriginCountrySelect";
+import { useAuth } from "@/hooks/useAuth";
 import { useWarehouseStructure } from "@/hooks/useWarehouseStructure";
 import {
   Select,
@@ -30,13 +31,19 @@ import {
 import {
   loadReceipts,
   saveReceipts,
+  nextReceiptId,
   DEFAULT_RECEIPTS,
   type ReceiptRow,
 } from "@/lib/receiptsStorage";
-import { DEFAULT_COLUMN_NAME } from "@/lib/warehouses";
-import { loadPurchaseInvoiceRows, savePurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
-import { receiveStock, getMovementsByRef } from "@/lib/stockMovementsStorage";
-import { applyPurchaseInvoiceStock } from "@/lib/invoiceStockOps";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { type Warehouse } from "@/lib/warehouses";
+import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import {
+  loadPurchaseInvoiceRows,
+  savePurchaseInvoiceRows,
+  type PurchaseInvoiceRow,
+} from "@/lib/purchaseInvoicesStorage";
+import { receiveStock } from "@/lib/stockMovementsStorage";
 import { loadSuppliers } from "@/lib/suppliersStorage";
 import { findPostedJournal, repostPurchaseInvoiceJournal } from "@/lib/journalEntries";
 import { getExchangeRate, toEGP } from "@/lib/currencyRatesStorage";
@@ -48,6 +55,9 @@ import {
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { resolveProductSku } from "@/lib/inventorySync";
+import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { upsertInvoiceVoucherTasks } from "@/lib/invoiceVoucherTasks";
+import { ensureGoodsReceiptForVoucher } from "@/lib/goodsReceiptsStorage";
 
 function emptyForm() {
   return {
@@ -67,6 +77,65 @@ function emptyForm() {
     receivedBy: "",
     warehouseManager: "",
   };
+}
+
+/** بلد المنشأ الأكثر تكرارًا في أصناف الفاتورة (من السطر أو من كارت المنتج) */
+function originFromInvoiceProducts(po?: PurchaseInvoiceRow | null): string {
+  if (!po?.items?.length) return "";
+  const catalog = loadCatalog(DEFAULT_CATALOG);
+  const origins: string[] = [];
+  for (const it of po.items) {
+    let raw = String(it.originCountry || "").trim();
+    if (!raw) {
+      const product = catalog.find(
+        (p) =>
+          (it.productId && p.id === it.productId) ||
+          (it.sku && (p.warehouseSku === it.sku || p.sku === it.sku || p.id === it.sku)),
+      );
+      raw = String(product?.originCountry || "").trim();
+    }
+    if (raw) origins.push(raw);
+  }
+  if (!origins.length) return "";
+  const counts = new Map<string, number>();
+  for (const origin of origins) counts.set(origin, (counts.get(origin) || 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ar"))[0][0];
+}
+
+/** مخازن فرع النشاط المختار في فاتورة الشراء فقط */
+function warehousesForInvoiceBranch(
+  warehouses: Warehouse[],
+  invoice?: PurchaseInvoiceRow | null
+): Warehouse[] {
+  const branchId = String(invoice?.branchId || "").trim();
+  if (!branchId) return [];
+  const br = loadActivityBranches().find((b) => b.id === branchId);
+  return warehouses.filter(
+    (w) => br?.warehouseIds.includes(w.id) || w.branchId === branchId
+  );
+}
+
+function activeEmployees() {
+  return loadEmployees(DEFAULT_EMPLOYEES).filter((e) => e.status !== "inactive");
+}
+
+function pickWarehouseOnInvoice(
+  warehouses: Warehouse[],
+  invoice?: PurchaseInvoiceRow | null,
+  keepName?: string
+): Warehouse | undefined {
+  const list = warehousesForInvoiceBranch(warehouses, invoice);
+  if (keepName) {
+    const keep = list.find((w) => w.name === keepName);
+    if (keep) return keep;
+  }
+  const lineId = invoice?.items?.find((it) => it.warehouseId)?.warehouseId;
+  const lineName = invoice?.items?.find((it) => it.warehouseName)?.warehouseName;
+  return (
+    list.find((w) => w.id === lineId) ||
+    list.find((w) => w.name === lineName) ||
+    list[0]
+  );
 }
 
 function findPurchaseInvoiceForProduct(product: CatalogProduct): string {
@@ -103,11 +172,11 @@ function prefillFromProduct(
   const invoiceRef = findPurchaseInvoiceForProduct(product);
   const po = invoiceRef ? loadPurchaseInvoiceRows().find((p) => p.id === invoiceRef) : undefined;
   const qty = Math.max(1, Number(product.openingQty) || 1);
-  const w = warehouseStructure[0];
+  const w = pickWarehouseOnInvoice(warehouseStructure, po);
   const manager = w?.managerName ?? "";
   return {
     supplier: po?.supplier || supplier,
-    countryOfOrigin: product.originCountry || "",
+    countryOfOrigin: product.originCountry || originFromInvoiceProducts(po) || "",
     serialRef: product.sku || product.warehouseSku || product.barcodes?.[0] || "",
     purchaseInvoiceRef: invoiceRef,
     productId: product.id,
@@ -120,7 +189,7 @@ function prefillFromProduct(
     shelfName: "",
     items: "1",
     qty: String(qty),
-    receivedBy: manager || "استلام منتج",
+    receivedBy: "",
     warehouseManager: manager,
   };
 }
@@ -128,21 +197,72 @@ function prefillFromProduct(
 export default function ReceiptsPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { isAdmin, accessScope } = useAuth();
   const warehouseStructure = useWarehouseStructure();
   const fromInvoiceOpened = useRef(false);
   const fromProductOpened = useRef(false);
   const suppliers = useMemo(() => loadSuppliers(), []);
   const purchaseInvoices = useMemo(() => loadPurchaseInvoiceRows(), []);
+  const employees = useMemo(() => activeEmployees(), []);
   const [receipts, setReceipts] = useState<ReceiptRow[]>(() =>
     loadReceipts(DEFAULT_RECEIPTS)
   );
+  const receiptsHydrated = useRef(false);
+  const applyingCloudReceipts = useRef(false);
+  const persistReceipts = (updater: (prev: ReceiptRow[]) => ReceiptRow[]) => {
+    setReceipts((prev) => {
+      const next = updater(prev);
+      saveReceipts(next);
+      return next;
+    });
+  };
+  const visibleReceipts = useMemo(() => {
+    if (isAdmin || !Array.isArray(accessScope.warehouseIds)) return receipts;
+    const names = new Set(warehouseStructure.map((w) => w.name));
+    return receipts.filter((r) => names.has(r.warehouseName));
+  }, [receipts, warehouseStructure, isAdmin, accessScope]);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<ReceiptRow | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<ReceiptRow | null>(null);
+  const selectedInvoice = useMemo(
+    () => purchaseInvoices.find((p) => p.id === form.purchaseInvoiceRef),
+    [purchaseInvoices, form.purchaseInvoiceRef]
+  );
+  const invoiceBranch = useMemo(
+    () => loadActivityBranches().find((b) => b.id === selectedInvoice?.branchId),
+    [selectedInvoice?.branchId]
+  );
+  const warehousesInInvoiceBranch = useMemo(() => {
+    const list = warehousesForInvoiceBranch(warehouseStructure, selectedInvoice);
+    if (form.warehouseName && !list.some((w) => w.name === form.warehouseName) && editItem) {
+      const extra = warehouseStructure.find((w) => w.name === form.warehouseName);
+      if (extra) return [extra, ...list];
+    }
+    return list;
+  }, [warehouseStructure, selectedInvoice, form.warehouseName, editItem]);
 
   useEffect(() => {
+    const refresh = () => {
+      applyingCloudReceipts.current = true;
+      setReceipts(loadReceipts(DEFAULT_RECEIPTS));
+    };
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!receiptsHydrated.current) {
+      receiptsHydrated.current = true;
+      return;
+    }
+    if (applyingCloudReceipts.current) {
+      applyingCloudReceipts.current = false;
+      return;
+    }
     saveReceipts(receipts);
   }, [receipts]);
 
@@ -151,14 +271,14 @@ export default function ReceiptsPage() {
     if (!inv || !warehouseStructure.length || fromInvoiceOpened.current) return;
     fromInvoiceOpened.current = true;
     const po = loadPurchaseInvoiceRows().find((p) => p.id === inv);
-    const w = warehouseStructure[0];
+    const w = pickWarehouseOnInvoice(warehouseStructure, po);
     const manager = w?.managerName ?? "";
     const lineQty = (po?.items || []).reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
     setEditItem(null);
     setForm({
       ...emptyForm(),
       supplier: po?.supplier || "",
-      countryOfOrigin: "",
+      countryOfOrigin: originFromInvoiceProducts(po),
       serialRef: "",
       purchaseInvoiceRef: inv,
       warehouseName: w?.name ?? "",
@@ -168,7 +288,7 @@ export default function ReceiptsPage() {
       shelfName: "",
       items: String(po?.items?.length || ""),
       qty: String(lineQty || ""),
-      receivedBy: manager || "",
+      receivedBy: "",
       warehouseManager: manager,
     });
     setOpen(true);
@@ -183,14 +303,8 @@ export default function ReceiptsPage() {
     setEditItem(null);
     setForm(prefillFromProduct(product, warehouseStructure));
     setOpen(true);
-    toast.success(`تم تعبئة إذن الاستلام من بيانات «${product.nameAr}»`);
+    toast.success(`تم تعبئة إذن الفاتورة من بيانات «${product.nameAr}»`);
   }, [searchParams, warehouseStructure]);
-
-  const wh = warehouseStructure.find((w) => w.name === form.warehouseName);
-  const room = wh?.rooms.find((r) => r.name === form.roomName);
-  const bay = room?.bays.find((b) => b.name === form.bayName);
-  const columnObj =
-    bay?.columns.find((c) => c.name === form.columnName) ?? bay?.columns[0];
 
   const openEdit = (row: ReceiptRow) => {
     setEditItem(row);
@@ -204,7 +318,7 @@ export default function ReceiptsPage() {
       warehouseName: row.warehouseName,
       roomName: row.roomName,
       bayName: row.bayName,
-      columnName: row.columnName || DEFAULT_COLUMN_NAME,
+      columnName: row.columnName,
       shelfName: row.shelfName,
       items: String(row.items),
       qty: String(row.qty ?? row.items ?? ""),
@@ -216,7 +330,7 @@ export default function ReceiptsPage() {
 
   const confirmReceipt = (row: ReceiptRow) => {
     if (row.status === "completed") {
-      toast.info("إذن الاستلام معتمد بالفعل");
+      toast.info("إذن الفاتورة معتمد بالفعل");
       return;
     }
     let stocked = 0;
@@ -226,24 +340,7 @@ export default function ReceiptsPage() {
         toast.error(`فاتورة الشراء ${row.purchaseInvoiceRef} غير موجودة`);
         return;
       }
-      const alreadyStocked = getMovementsByRef(po.id, "purchase_invoice").length > 0 || po.confirmed;
-      if (!alreadyStocked) {
-        try {
-          stocked = applyPurchaseInvoiceStock({
-            invoiceId: po.id,
-            items: (po.items || []).map((it) => ({
-              ...it,
-              warehouseName: row.warehouseName || it.warehouseName,
-              bayName: row.bayName || it.bayName,
-              shelfName: row.shelfName || it.shelfName,
-            })),
-            note: `استلام ${row.id}`,
-            date: row.date,
-          });
-        } catch (err) {
-          toast.error((err as Error).message);
-          return;
-        }
+      if (!po.confirmed) {
         const allPo = loadPurchaseInvoiceRows();
         savePurchaseInvoiceRows(
           allPo.map((p) => (p.id === po.id ? { ...p, confirmed: true } : p))
@@ -265,12 +362,14 @@ export default function ReceiptsPage() {
           currency: po.currency,
           exchangeRate: po.exchangeRate,
           amountForeign: Number(String(po.amountForeign || "").replace(/,/g, "")) || undefined,
+          invoiceKind: po.invoiceKind || (po.shippingType ? "import" : "local"),
         });
       }
     }
-    setReceipts((prev) =>
-      prev.map((r) => (r.id === row.id ? { ...r, status: "completed" } : r))
-    );
+    const completed: ReceiptRow = { ...row, status: "completed" };
+    persistReceipts((prev) => prev.map((r) => (r.id === row.id ? completed : r)));
+    ensureGoodsReceiptForVoucher(completed);
+    upsertInvoiceVoucherTasks(completed);
     // منتج كتالوج جديد
     if (!stocked && row.productId) {
       const product = loadCatalog(DEFAULT_CATALOG).find((p) => p.id === row.productId);
@@ -330,11 +429,13 @@ export default function ReceiptsPage() {
       }
     }
     toast.success(
-      stocked
-        ? `تم اعتماد الاستلام وإضافة ${stocked} صنف للمخزون — التالي: التسكين`
-        : "تم اعتماد إذن الاستلام (بدون حركة مخزون إضافية)"
+      row.purchaseInvoiceRef?.trim()
+        ? "تم اعتماد إذن الفاتورة — التالي إذن الاستلام لإضافة المخزون"
+        : stocked
+          ? `تم اعتماد الإذن وإضافة ${stocked} صنف للمخزون — التالي: التسكين`
+          : "تم اعتماد إذن الفاتورة"
     );
-    if (row.productId || stocked) {
+    if (!row.purchaseInvoiceRef?.trim() && (row.productId || stocked)) {
       navigate("/warehouse/placement");
     }
   };
@@ -349,7 +450,6 @@ export default function ReceiptsPage() {
     },
     { key: "supplier", label: "المورد" },
     { key: "countryOfOrigin", label: "بلد المنشأ" },
-    { key: "serialRef", label: "الرقم التسلسلي" },
     {
       key: "purchaseInvoiceRef",
       label: "فاتورة شراء",
@@ -375,12 +475,28 @@ export default function ReceiptsPage() {
       label: "إجراءات",
       render: (_: unknown, row: ReceiptRow) => (
         <div className="flex gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:text-primary"
+            title="إذن استلام"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (row.status !== "completed") {
+                toast.error("اعتمد إذن الفاتورة أولاً عشان يظهر في إذن الاستلام");
+                return;
+              }
+              navigate(`/warehouse/goods-receipts?fromVoucher=${encodeURIComponent(row.id)}`);
+            }}
+          >
+            <ClipboardCheck className="h-4 w-4" />
+          </Button>
           {row.status !== "completed" && (
             <Button
               variant="ghost"
               size="icon"
               className="h-8 w-8 text-muted-foreground hover:text-success"
-              title="اعتماد الاستلام"
+              title="اعتماد إذن الفاتورة"
               onClick={(e) => {
                 e.stopPropagation();
                 confirmReceipt(row);
@@ -430,27 +546,61 @@ export default function ReceiptsPage() {
   const pickPurchaseInvoice = (invoiceId: string) => {
     const po = purchaseInvoices.find((p) => p.id === invoiceId);
     if (!po) {
-      setForm((f) => ({ ...f, purchaseInvoiceRef: invoiceId }));
+      setForm((f) => ({
+        ...f,
+        purchaseInvoiceRef: invoiceId,
+        warehouseName: "",
+        roomName: "",
+        bayName: "",
+        columnName: "",
+        shelfName: "",
+      }));
       return;
     }
     const lineQty = (po.items || []).reduce((sum, it) => sum + (Number(it.qty) || 0), 0);
-    setForm((f) => ({
-      ...f,
-      purchaseInvoiceRef: po.id,
-      supplier: po.supplier || f.supplier,
-      items: String(po.items?.length || f.items || "0"),
-      qty: String(lineQty || f.qty || ""),
-    }));
+    const origin = originFromInvoiceProducts(po);
+    setForm((f) => {
+      const w = pickWarehouseOnInvoice(warehouseStructure, po, f.warehouseName);
+      return {
+        ...f,
+        purchaseInvoiceRef: po.id,
+        supplier: po.supplier || f.supplier,
+        countryOfOrigin: origin || f.countryOfOrigin,
+        items: String(po.items?.length || f.items || "0"),
+        qty: String(lineQty || f.qty || ""),
+        warehouseName: w?.name ?? "",
+        roomName: "",
+        bayName: "",
+        columnName: "",
+        shelfName: "",
+        warehouseManager: w?.managerName ?? "",
+      };
+    });
   };
 
   const handleSave = () => {
     if (!form.supplier || !form.receivedBy) {
-      toast.error("اختر المورد وأدخل مستلم البضاعة");
+      toast.error("اختر المورد ومستلم البضاعة من الموظفين");
       return;
+    }
+    if (form.warehouseName) {
+      const selectedWh = warehouseStructure.find((w) => w.name === form.warehouseName);
+      if (selectedWh && !String(selectedWh.managerName || "").trim()) {
+        toast.error("عيّن مسؤول المخزن من إدارة المخازن أولاً");
+        return;
+      }
     }
     if (!form.purchaseInvoiceRef && !form.productId) {
       toast.error("اختر فاتورة الشراء أو افتح الإذن من منتج جديد");
       return;
+    }
+    const po = purchaseInvoices.find((p) => p.id === form.purchaseInvoiceRef);
+    const branchWarehouses = warehousesForInvoiceBranch(warehouseStructure, po);
+    if (po?.branchId && branchWarehouses.length && form.warehouseName) {
+      if (!branchWarehouses.some((w) => w.name === form.warehouseName)) {
+        toast.error("اختار مخزن تابع لفرع النشاط في فاتورة الشراء");
+        return;
+      }
     }
     const payload = {
       supplier: form.supplier,
@@ -462,7 +612,7 @@ export default function ReceiptsPage() {
       warehouseName: form.warehouseName,
       roomName: form.roomName,
       bayName: form.bayName,
-      columnName: form.columnName.trim() || DEFAULT_COLUMN_NAME,
+      columnName: form.columnName,
       shelfName: form.shelfName,
       items: Number(form.items) || (form.productId ? 1 : 0),
       qty: Number(form.qty) || Number(form.items) || 0,
@@ -470,21 +620,28 @@ export default function ReceiptsPage() {
       warehouseManager: form.warehouseManager,
     };
     if (editItem) {
-      setReceipts(
-        receipts.map((r) => (r.id === editItem.id ? { ...r, ...payload } : r))
+      const saved: ReceiptRow = { ...editItem, ...payload };
+      persistReceipts((prev) => prev.map((r) => (r.id === editItem.id ? saved : r)));
+      const tasked = upsertInvoiceVoucherTasks(saved);
+      toast.success(
+        tasked
+          ? "تم تعديل إذن الفاتورة — المهمة ظاهرة عند الموظفين المستلمين"
+          : "تم تعديل إذن الفاتورة"
       );
-      toast.success("تم تعديل إذن الاستلام");
     } else {
-      setReceipts([
-        {
-          id: `REC-${String(receipts.length + 1).padStart(3, "0")}`,
-          date: new Date().toISOString().split("T")[0],
-          ...payload,
-          status: "pending",
-        },
-        ...receipts,
-      ]);
-      toast.success("تم إضافة إذن الاستلام");
+      const saved: ReceiptRow = {
+        id: nextReceiptId(receipts),
+        date: new Date().toISOString().split("T")[0],
+        ...payload,
+        status: "pending",
+      };
+      persistReceipts((prev) => [saved, ...prev]);
+      const tasked = upsertInvoiceVoucherTasks(saved);
+      toast.success(
+        tasked
+          ? "تم إضافة إذن الفاتورة — المهمة ظاهرة عند الموظفين المستلمين"
+          : "تم إضافة إذن الفاتورة"
+      );
     }
     setOpen(false);
     setEditItem(null);
@@ -493,31 +650,22 @@ export default function ReceiptsPage() {
 
   const openAdd = () => {
     setEditItem(null);
-    const w = warehouseStructure[0];
-    setForm({
-      ...emptyForm(),
-      warehouseName: w?.name ?? "",
-      roomName: "",
-      bayName: "",
-      columnName: "",
-      shelfName: "",
-      warehouseManager: w?.managerName ?? "",
-    });
+    setForm(emptyForm());
     setOpen(true);
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="أذون الاستلام"
-        subtitle="من منتج جديد تتعبأ البيانات تلقائياً — ثم اعتمد الاستلام قبل التسكين"
-        actionLabel="إذن استلام جديد"
+        title="إذن فاتورة"
+        subtitle="اختر فاتورة الشراء ثم اعتمد الاستلام قبل التسكين"
+        actionLabel="إذن فاتورة جديد"
         onAction={openAdd}
         onPrint={() =>
-          printTable({ title: "أذون الاستلام", columns, data: receipts })
+          printTable({ title: "إذن فاتورة", columns, data: visibleReceipts })
         }
       />
-      <DataTable columns={columns} data={receipts} />
+      <DataTable columns={columns} data={visibleReceipts} />
       <Dialog
         open={open}
         onOpenChange={(v) => {
@@ -527,10 +675,10 @@ export default function ReceiptsPage() {
           }
         }}
       >
-        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {editItem ? "تعديل إذن الاستلام" : "إذن استلام جديد"}
+              {editItem ? "تعديل إذن فاتورة" : "إذن فاتورة جديد"}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 py-4">
@@ -578,6 +726,42 @@ export default function ReceiptsPage() {
                 </p>
               ) : null}
             </div>
+            {form.purchaseInvoiceRef ? (
+              <div className="rounded-lg border bg-muted/30">
+                <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                  <p className="text-sm font-semibold">منتجات فاتورة {form.purchaseInvoiceRef}</p>
+                  <span className="text-xs text-muted-foreground">
+                    {(selectedInvoice?.items || []).length} صنف
+                  </span>
+                </div>
+                {(selectedInvoice?.items || []).length ? (
+                  <div className="max-h-48 divide-y overflow-y-auto">
+                    {(selectedInvoice?.items || []).map((it, i) => (
+                      <div
+                        key={`${it.productId || it.sku || it.name}-${i}`}
+                        className="flex items-start justify-between gap-3 px-3 py-2 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium leading-snug">{it.name || "—"}</div>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            {[it.sku, it.originCountry].filter(Boolean).join(" · ") || "بدون كود"}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-end text-xs">
+                          <div className="font-semibold tabular-nums">
+                            {it.qty} {it.unit || "قطعة"}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="px-3 py-3 text-xs text-muted-foreground">
+                    الفاتورة المختارة مفيهاش أصناف محفوظة
+                  </p>
+                )}
+              </div>
+            ) : null}
             <div>
               <Label>بلد المنشأ</Label>
               <OriginCountrySelect
@@ -587,21 +771,23 @@ export default function ReceiptsPage() {
                 }
                 placeholder="ابحث عن بلد المنشأ…"
               />
-            </div>
-            <div>
-              <Label>الرقم التسلسلي / كود المنتج</Label>
-              <Input
-                value={form.serialRef}
-                onChange={(e) =>
-                  setForm({ ...form, serialRef: e.target.value })
-                }
-              />
+              {form.purchaseInvoiceRef && form.countryOfOrigin ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  اتعبّت تلقائيًا من بلد المنشأ لمنتجات فاتورة {form.purchaseInvoiceRef}
+                </p>
+              ) : form.purchaseInvoiceRef && !form.countryOfOrigin ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  أصناف الفاتورة مفيهاش بلد منشأ محفوظ — اختار البلد يدويًا
+                </p>
+              ) : null}
             </div>
             <div>
               <Label>اسم المخزن</Label>
               <Select
-                value={form.warehouseName}
-                onValueChange={(v) =>
+                value={form.warehouseName || undefined}
+                disabled={!form.purchaseInvoiceRef}
+                onValueChange={(v) => {
+                  const w = warehousesInInvoiceBranch.find((x) => x.name === v);
                   setForm({
                     ...form,
                     warehouseName: v,
@@ -609,121 +795,40 @@ export default function ReceiptsPage() {
                     bayName: "",
                     columnName: "",
                     shelfName: "",
-                  })
-                }
+                    warehouseManager: w?.managerName || "",
+                  });
+                }}
               >
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue
+                    placeholder={
+                      !form.purchaseInvoiceRef
+                        ? "اختار فاتورة الشراء أولاً"
+                        : !selectedInvoice?.branchId
+                          ? "فاتورة الشراء مفيهاش فرع نشاط"
+                          : warehousesInInvoiceBranch.length
+                            ? "اختار المخزن"
+                            : "مفيش مخازن مربوطة بالفرع"
+                    }
+                  />
                 </SelectTrigger>
                 <SelectContent>
-                  {warehouseStructure.map((w) => (
+                  {warehousesInInvoiceBranch.map((w) => (
                     <SelectItem key={w.id} value={w.name}>
                       {w.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>غرفة</Label>
-                <Select
-                  value={form.roomName}
-                  onValueChange={(v) =>
-                    setForm({
-                      ...form,
-                      roomName: v,
-                      bayName: "",
-                      columnName: "",
-                      shelfName: "",
-                    })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="—" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {wh?.rooms.map((r) => (
-                      <SelectItem key={r.id} value={r.name}>
-                        {r.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>باكية</Label>
-                <Select
-                  value={form.bayName}
-                  onValueChange={(v) => {
-                    const nb = room?.bays.find((b) => b.name === v);
-                    const c0 = nb?.columns?.[0];
-                    const s0 = c0?.slots[0];
-                    setForm({
-                      ...form,
-                      bayName: v,
-                      columnName: c0?.name ?? DEFAULT_COLUMN_NAME,
-                      shelfName: s0?.name ?? "",
-                    });
-                  }}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="—" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {room?.bays.map((b) => (
-                      <SelectItem key={b.id} value={b.name}>
-                        {b.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div>
-              <Label>عمود</Label>
-              <Select
-                value={form.columnName}
-                onValueChange={(v) => {
-                  const c = bay?.columns.find((x) => x.name === v);
-                  const s0 = c?.slots[0];
-                  setForm({
-                    ...form,
-                    columnName: v,
-                    shelfName: s0?.name ?? "",
-                  });
-                }}
-                disabled={!bay?.columns?.length}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="—" />
-                </SelectTrigger>
-                <SelectContent>
-                  {(bay?.columns ?? []).map((c) => (
-                    <SelectItem key={c.id} value={c.name}>
-                      {c.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label>رف</Label>
-              <Select
-                value={form.shelfName}
-                onValueChange={(v) => setForm({ ...form, shelfName: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="—" />
-                </SelectTrigger>
-                <SelectContent>
-                  {(columnObj?.slots ?? []).map((s) => (
-                    <SelectItem key={s.id} value={s.name}>
-                      {s.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {form.purchaseInvoiceRef && invoiceBranch ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  مخازن فرع النشاط «{invoiceBranch.name}» فقط
+                </p>
+              ) : form.purchaseInvoiceRef && !selectedInvoice?.branchId ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  حدد فرع النشاط في فاتورة الشراء عشان تظهر المخازن المرتبطة بيه
+                </p>
+              ) : null}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
@@ -747,21 +852,49 @@ export default function ReceiptsPage() {
             </div>
             <div>
               <Label>مستلم البضاعة</Label>
-              <Input
+              <SearchableSelect
+                multiple
+                selectAllLabel="اختيار الكل"
+                options={[
+                  ...form.receivedBy
+                    .split(/[,،|]/)
+                    .map((n) => n.trim())
+                    .filter(Boolean)
+                    .filter((n) => !employees.some((e) => e.name === n))
+                    .map((n) => ({ value: n, label: n, hint: "محفوظ سابقاً" })),
+                  ...employees.map((e) => ({
+                    value: e.name,
+                    label: e.name,
+                    hint: [e.position, e.department].filter(Boolean).join(" · "),
+                  })),
+                ]}
                 value={form.receivedBy}
-                onChange={(e) =>
-                  setForm({ ...form, receivedBy: e.target.value })
-                }
+                onChange={(receivedBy) => setForm({ ...form, receivedBy })}
+                placeholder="اختر موظف أو أكثر..."
+                emptyText="لا يوجد موظفين"
               />
             </div>
             <div>
               <Label>مسؤول المخزن</Label>
               <Input
                 value={form.warehouseManager}
-                onChange={(e) =>
-                  setForm({ ...form, warehouseManager: e.target.value })
+                readOnly
+                disabled
+                placeholder={
+                  form.warehouseName
+                    ? "لم يُعيَّن مسؤول لهذا المخزن"
+                    : "يظهر تلقائي بعد اختيار المخزن"
                 }
               />
+              {form.warehouseName && form.warehouseManager ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  معيّن على المخزن — للتغيير عدّل بيانات المخزن من إدارة المخازن
+                </p>
+              ) : form.warehouseName ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  عيّن المسؤول من إدارة المخازن (إضافة أو تعديل المخزن)
+                </p>
+              ) : null}
             </div>
           </div>
           <DialogFooter>
@@ -776,10 +909,10 @@ export default function ReceiptsPage() {
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title="تأكيد الحذف"
-        description="هل أنت متأكد من حذف إذن الاستلام؟"
+        description="هل أنت متأكد من حذف إذن الفاتورة؟"
         onConfirm={() => {
           if (deleteItem) {
-            setReceipts(receipts.filter((item) => item.id !== deleteItem.id));
+            persistReceipts((prev) => prev.filter((item) => item.id !== deleteItem.id));
             toast.success("تم الحذف بنجاح");
             setDeleteItem(null);
           }

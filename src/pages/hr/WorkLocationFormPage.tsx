@@ -18,6 +18,10 @@ import {
   type WorkLocation,
   type WorkLocationKind,
 } from "@/lib/workLocationsStorage";
+import { loadActivityBranches, activeActivityBranches } from "@/lib/activityBranchesStorage";
+import { warehousesForActivityBranch } from "@/lib/orgScope";
+import { DEFAULT_DEPARTMENTS, flattenForSelect, loadDepartments } from "@/lib/departmentsStorage";
+import { loadWarehouses } from "@/lib/warehouses";
 
 function newId() {
   return `LOC-${Date.now().toString(36)}`;
@@ -32,25 +36,43 @@ export default function WorkLocationFormPage() {
   const [ready, setReady] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<WorkLocationKind>("other");
+  const [activityBranchId, setActivityBranchId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [warehouseId, setWarehouseId] = useState("");
   const [warehouseRef, setWarehouseRef] = useState("");
   const [address, setAddress] = useState("");
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
-  const [radiusMeters, setRadiusMeters] = useState("100");
+  const [radiusMeters, setRadiusMeters] = useState("200");
   const [singlePunch, setSinglePunch] = useState(false);
   const [notes, setNotes] = useState("");
 
   const all = useMemo(() => loadWorkLocations(DEFAULT_WORK_LOCATIONS), []);
+  const allBranches = useMemo(() => loadActivityBranches(), []);
+  const branches = useMemo(() => {
+    const active = activeActivityBranches(allBranches);
+    const current = allBranches.find((b) => b.id === activityBranchId);
+    if (current && !active.some((b) => b.id === current.id)) return [...active, current];
+    return active;
+  }, [allBranches, activityBranchId]);
+  const deptOptions = useMemo(() => flattenForSelect(loadDepartments(DEFAULT_DEPARTMENTS)), []);
+  const warehouses = useMemo(
+    () => warehousesForActivityBranch(activityBranchId || undefined, allBranches, loadWarehouses()),
+    [activityBranchId, allBranches],
+  );
 
   useEffect(() => {
     if (isNew) {
       setName("");
       setKind("other");
+      setActivityBranchId("");
+      setDepartmentId("");
+      setWarehouseId("");
       setWarehouseRef("");
       setAddress("");
       setLat("");
       setLng("");
-      setRadiusMeters("100");
+      setRadiusMeters("200");
       setSinglePunch(false);
       setNotes("");
       setReady(true);
@@ -64,11 +86,14 @@ export default function WorkLocationFormPage() {
     }
     setName(row.name);
     setKind(row.kind);
+    setActivityBranchId(row.activityBranchId || "");
+    setDepartmentId(row.departmentId || "");
+    setWarehouseId(row.warehouseId || "");
     setWarehouseRef(row.warehouseRef || "");
     setAddress(row.address || "");
     setLat(row.lat || "");
     setLng(row.lng || "");
-    setRadiusMeters(String(row.radiusMeters ?? 100));
+    setRadiusMeters(String(row.radiusMeters ?? 200));
     setSinglePunch(!!row.singlePunch);
     setNotes(row.notes || "");
     setReady(true);
@@ -79,13 +104,21 @@ export default function WorkLocationFormPage() {
       toast.error("اسم الموقع مطلوب");
       return;
     }
-    const radius = Math.min(100, Math.max(50, Number(radiusMeters) || 100));
+    if (!activityBranchId) {
+      toast.error("حدد فرع النشاط ليسكن مكان العمل تحته");
+      return;
+    }
+    const radius = Math.min(400, Math.max(200, Number(radiusMeters) || 200));
     const rows = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
+    const pickedWh = warehouses.find((w) => w.id === warehouseId);
     const payload: WorkLocation = {
       id: isNew ? newId() : (locationId as string),
       name: name.trim(),
       kind,
-      warehouseRef: warehouseRef.trim() || undefined,
+      activityBranchId,
+      departmentId: departmentId || undefined,
+      warehouseId: warehouseId || undefined,
+      warehouseRef: warehouseRef.trim() || pickedWh?.code || undefined,
       address: address.trim() || undefined,
       lat: lat.trim() || undefined,
       lng: lng.trim() || undefined,
@@ -136,6 +169,52 @@ export default function WorkLocationFormPage() {
             </Select>
           </div>
           <div>
+            <Label>فرع النشاط *</Label>
+            <Select value={activityBranchId || "none"} onValueChange={(v) => {
+              const next = v === "none" ? "" : v;
+              setActivityBranchId(next);
+              setWarehouseId("");
+            }}>
+              <SelectTrigger><SelectValue placeholder="اختر الفرع" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">— اختر فرع النشاط —</SelectItem>
+                {branches.map((b) => (
+                  <SelectItem key={b.id} value={b.id}>{b.code} — {b.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground mt-1">
+              يسكن المكتب أو المخزن تحت فرع النشاط. أضف الفروع من{" "}
+              <Link className="text-primary underline" to="/warehouse/branches">فروع النشاط</Link>
+              ، والمخازن من{" "}
+              <Link className="text-primary underline" to="/warehouse/management">إدارة المخازن</Link>.
+            </p>
+          </div>
+          <div>
+            <Label>القسم المسؤول</Label>
+            <Select value={departmentId || "none"} onValueChange={(v) => setDepartmentId(v === "none" ? "" : v)}>
+              <SelectTrigger><SelectValue placeholder="اختياري" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">—</SelectItem>
+                {deptOptions.map((o) => (
+                  <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label>المخزن التابع (من شاشة المخازن)</Label>
+            <Select value={warehouseId || "none"} onValueChange={(v) => setWarehouseId(v === "none" ? "" : v)}>
+              <SelectTrigger><SelectValue placeholder="لمخزن / استلام" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">— بدون مخزن (مكتب/محل) —</SelectItem>
+                {warehouses.map((w) => (
+                  <SelectItem key={w.id} value={w.id}>{w.code} — {w.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
             <Label>مرجع المخزن (اختياري)</Label>
             <Input
               placeholder="مثال: MK126"
@@ -172,9 +251,9 @@ export default function WorkLocationFormPage() {
             </div>
           </div>
           <div>
-            <Label>نطاق البصم والمغادرة التلقائية بالمتر (من 50 إلى 100)</Label>
-            <Input type="number" min={50} max={100} value={radiusMeters} onChange={(e) => setRadiusMeters(e.target.value)} />
-            <p className="text-xs text-muted-foreground mt-1">عند الخروج من هذا النطاق يُنهى الشيفت تلقائياً. الافتراضي 100م.</p>
+            <Label>نطاق البصم والمغادرة التلقائية بالمتر (من 200 إلى 400)</Label>
+            <Input type="number" min={200} max={400} value={radiusMeters} onChange={(e) => setRadiusMeters(e.target.value)} />
+            <p className="text-xs text-muted-foreground mt-1">GPS الموبايل بيتأخر؛ الافتراضي 200م عشان البصمة تتم من موقع العمل.</p>
           </div>
           <div className="flex items-center justify-between rounded-lg border p-3">
             <div>

@@ -1,11 +1,19 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  advancesCollected,
+  advancesUnderCollection,
+  archiveAdvance,
   createAdvanceRequest,
   decideAdvanceRequest,
+  deleteAdvanceRequest,
+  employeeDebtSummary,
+  groupedAdvanceArchive,
   loadAdvanceRequests,
+  recordAdvanceCashPayment,
   suggestMonthlyInstallment,
   updateAdvancePlan,
 } from "@/lib/payrollAdvances";
+import { loadOpsAudit } from "@/lib/opsAudit";
 import { debtInstallmentForPeriod, loadEmployeeDebts, settleDebtPeriod } from "@/lib/payrollIslamStorage";
 import { n } from "@/lib/islamPayrollEngine";
 import { DEFAULT_EMPLOYEES, saveEmployees } from "@/lib/employeesStorage";
@@ -13,6 +21,7 @@ import { DEFAULT_EMPLOYEES, saveEmployees } from "@/lib/employeesStorage";
 describe("payroll advances installment plan", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("suggests monthly installment from amount and months", () => {
@@ -117,7 +126,7 @@ describe("payroll advances installment plan", () => {
     expect(n(debt?.total)).toBe(9000);
   });
 
-  it("updates an approved employee plan without changing other debts", () => {
+  it("locks the plan after approval and archives under collection until cash is settled", () => {
     createAdvanceRequest({ employeeId: "EMP-D", employeeName: "موظف د", amount: "12000" });
     const pending = loadAdvanceRequests()[0];
     decideAdvanceRequest(pending.id, "approved", "admin", {
@@ -125,16 +134,66 @@ describe("payroll advances installment plan", () => {
       monthlyInstallment: "1000",
       startDate: "2026-01-01",
     });
-    updateAdvancePlan(pending.id, "admin", {
+    const locked = updateAdvancePlan(pending.id, "admin", {
       months: 4,
       monthlyInstallment: "3000",
       startDate: "2026-06-01",
     });
-    const updated = loadAdvanceRequests()[0];
-    expect(updated.months).toBe(4);
-    expect(n(updated.monthlyInstallment)).toBe(3000);
-    expect(updated.startDate).toBe("2026-06-01");
-    expect(debtInstallmentForPeriod("EMP-D", "2026-01")).toBe(0);
-    expect(debtInstallmentForPeriod("EMP-D", "2026-06")).toBe(3000);
+    expect(locked?.months).toBe(12);
+    expect(n(locked?.monthlyInstallment)).toBe(1000);
+    expect(advancesUnderCollection().some((r) => r.employeeId === "EMP-D")).toBe(true);
+    expect(employeeDebtSummary("EMP-D").remaining).toBe(12000);
+    recordAdvanceCashPayment(pending.id, 12000, "admin");
+    expect(employeeDebtSummary("EMP-D").remaining).toBe(0);
+    expect(employeeDebtSummary("EMP-D").deducted).toBe(12000);
+    expect(advancesCollected().some((r) => r.employeeId === "EMP-D")).toBe(true);
+    expect(groupedAdvanceArchive("collected").some((g) => g.employeeId === "EMP-D")).toBe(true);
+  });
+
+  it("writes every advance action to the audit log with the user name", () => {
+    const created = createAdvanceRequest({
+      employeeId: "EMP-AUD",
+      employeeName: "موظف تدقيق",
+      amount: "4000",
+      reason: "علاج",
+      by: "أحمد الموظف",
+    });
+    decideAdvanceRequest(created.id, "approved", "خالد HR", {
+      months: 4,
+      monthlyInstallment: "1000",
+      startDate: "2026-01-01",
+    });
+    updateAdvancePlan(created.id, "خالد HR", { months: 2, monthlyInstallment: "2000", startDate: "2026-03-01" });
+    recordAdvanceCashPayment(created.id, 1000, "خالد HR");
+
+    const rows = loadOpsAudit();
+    expect(rows.some((r) => r.action === "إضافة" && r.by === "أحمد الموظف" && r.recordId === created.id)).toBe(true);
+    expect(rows.some((r) => r.action === "اعتماد" && r.by === "خالد HR")).toBe(true);
+    expect(rows.some((r) => r.summary.includes("الطلب مقفول") && r.by === "خالد HR")).toBe(true);
+    expect(rows.some((r) => r.action === "تحصيل" && r.by === "خالد HR")).toBe(true);
+  });
+
+  it("lets admin edit, archive, and delete an approved advance", () => {
+    const created = createAdvanceRequest({
+      employeeId: "EMP-E",
+      employeeName: "موظف هـ",
+      amount: "6000",
+    });
+    decideAdvanceRequest(created.id, "approved", "admin", {
+      months: 6,
+      monthlyInstallment: "1000",
+      startDate: "2026-01-01",
+    });
+    const edited = updateAdvancePlan(created.id, "مدير النظام", {
+      months: 3,
+      monthlyInstallment: "2000",
+      startDate: "2026-02-01",
+    }, { allowApproved: true });
+    expect(edited?.months).toBe(3);
+    expect(n(edited?.monthlyInstallment)).toBe(2000);
+    archiveAdvance(created.id, "مدير النظام", "collected");
+    expect(advancesCollected().some((r) => r.id === created.id)).toBe(true);
+    expect(deleteAdvanceRequest(created.id, "مدير النظام")).toBe(true);
+    expect(loadAdvanceRequests().some((r) => r.id === created.id)).toBe(false);
   });
 });

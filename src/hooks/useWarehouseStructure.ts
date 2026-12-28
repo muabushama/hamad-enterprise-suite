@@ -1,9 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { filterWarehousesByScope } from "@/lib/accessScope";
 import { loadWarehouses, type Warehouse } from "@/lib/warehouses";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { useAuth } from "@/hooks/useAuth";
 
 /** يقرأ هيكل المخازن من التخزين ويتزامن عند التعديل من «إدارة المخازن» أو المزامنة السحابية. */
-export function useWarehouseStructure(): Warehouse[] {
+export function useWarehouseStructure(opts?: { scoped?: boolean }): Warehouse[] {
+  const { isAdmin, accessScope } = useAuth();
+  const scoped = opts?.scoped !== false;
   const [list, setList] = useState<Warehouse[]>(() => loadWarehouses());
 
   useEffect(() => {
@@ -18,5 +22,8 @@ export function useWarehouseStructure(): Warehouse[] {
     };
   }, []);
 
-  return list;
+  return useMemo(
+    () => (scoped ? filterWarehousesByScope(list, accessScope, isAdmin) : list),
+    [list, scoped, accessScope, isAdmin],
+  );
 }

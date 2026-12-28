@@ -1,12 +1,43 @@
-/** دقائق من بداية اليوم لقيمة HH:mm */
+/** دقائق من بداية اليوم لقيمة HH:mm أو HH:mm:ss */
 export function parseTimeToMinutes(t: string): number | null {
   if (!t || t === "-") return null;
-  const m = t.match(/^(\d{1,2}):(\d{2})$/);
+  const m = String(t).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
-  if (Number.isNaN(h) || Number.isNaN(min)) return null;
+  if (Number.isNaN(h) || Number.isNaN(min) || h > 23 || min > 59) return null;
   return h * 60 + min;
+}
+
+export function parseClockParts(t: string): { hours: number; minutes: number; seconds: number } | null {
+  if (!t || t === "-") return null;
+  const m = String(t).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const hours = Number(m[1]);
+  const minutes = Number(m[2]);
+  const seconds = m[3] != null ? Number(m[3]) : 0;
+  if ([hours, minutes, seconds].some((n) => Number.isNaN(n)) || hours > 23 || minutes > 59 || seconds > 59) return null;
+  return { hours, minutes, seconds };
+}
+
+export function localIsoDate(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function nowClockWithSeconds(d = new Date()): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+export function clockOnDay(hm: string, day = new Date(), isoAt?: string): Date | null {
+  if (isoAt) {
+    const stamped = new Date(isoAt);
+    if (!Number.isNaN(stamped.getTime())) return stamped;
+  }
+  const parts = parseClockParts(hm);
+  if (!parts) return null;
+  const d = new Date(day);
+  d.setHours(parts.hours, parts.minutes, parts.seconds, 0);
+  return d;
 }
 
 const GRACE_MIN = 5;

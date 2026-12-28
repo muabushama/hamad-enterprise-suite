@@ -1,6 +1,13 @@
-import { flushCloudSyncNow, pinLocalSyncKey } from "@/lib/cloudSync";
+import { flushCloudSyncNow, forceLocalStorageSet, pinLocalSyncKey, pushAttendanceNow } from "@/lib/cloudSync";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
-import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { parseSyncObjectArray, syncValueRecordIds, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import {
+  compactAttendanceValue,
+  recallAttendanceFull,
+  rememberAttendanceFull,
+} from "@/lib/localStorageQuota";
+import { ownerEmployeeId } from "@/lib/attendanceMatch";
+import type { StoredEmployee } from "@/lib/employeesStorage";
 
 const KEY = "erp_attendance_v2";
 export const ATTENDANCE_KEY = KEY;
@@ -21,6 +28,9 @@ export type StoredAttendanceRow = {
   department: string;
   checkIn: string;
   checkOut: string;
+  /** وقت البصمة الفعلي — التايمر يعتمد عليه عشان ما يبدأش من ثواني الدقيقة */
+  checkInAt?: string;
+  checkOutAt?: string;
   checkInLocation?: string;
   checkOutLocation?: string;
   /** فترات الراحة المدفوعة (بدون خصم) */
@@ -60,29 +70,47 @@ export function attendanceIdEq(left: unknown, right: unknown) {
 }
 
 /** التخزين الفاضي = قائمة فاضية. DEFAULT_ATTENDANCE للاختبارات فقط */
+export function stampAttendanceRows(rows: StoredAttendanceRow[]): StoredAttendanceRow[] {
+  return rows.map((row) => ({
+    ...row,
+    id: row.id || newAttendanceId(),
+    updatedAtMs: row.updatedAtMs || Date.now(),
+  }));
+}
+
+function mapAttendanceRows(raw: string): StoredAttendanceRow[] {
+  return parseSyncObjectArray(raw).map((r) => ({
+    ...(r as StoredAttendanceRow),
+    id: (r as StoredAttendanceRow).id,
+    employeeId: String(r.employeeId || ""),
+    name: String((r as StoredAttendanceRow).name || ""),
+    department: String((r as StoredAttendanceRow).department || ""),
+    checkIn: String((r as StoredAttendanceRow).checkIn || ""),
+    checkOut: String((r as StoredAttendanceRow).checkOut || ""),
+    status: String((r as StoredAttendanceRow).status || ""),
+    date: String((r as StoredAttendanceRow).date || ""),
+    checkInAt: typeof r.checkInAt === "string" ? r.checkInAt : undefined,
+    checkOutAt: typeof r.checkOutAt === "string" ? r.checkOutAt : undefined,
+    breaks: Array.isArray(r.breaks) ? (r.breaks as StoredAttendanceRow["breaks"]) : undefined,
+  }));
+}
+
 export function loadAttendance(_fallback: StoredAttendanceRow[] = []): StoredAttendanceRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const local = localStorage.getItem(KEY);
+    const memory = recallAttendanceFull();
+    if (memory) rememberAttendanceFull(memory);
+    if (local) rememberAttendanceFull(local);
+    const raw = recallAttendanceFull() || local;
     if (!raw) return [];
-    const p = JSON.parse(raw) as StoredAttendanceRow[];
-    if (!Array.isArray(p)) return [];
-    return p.map((r) => ({
-      ...r,
-      employeeId: r.employeeId || "",
-      breaks: Array.isArray(r.breaks) ? r.breaks : undefined,
-    }));
+    return mapAttendanceRows(raw);
   } catch {
     return [];
   }
 }
 
 export function saveAttendance(rows: StoredAttendanceRow[]) {
-  const ts = Date.now();
-  const stamped = rows.map((row) => ({
-    ...row,
-    id: row.id || newAttendanceId(),
-    updatedAtMs: ts,
-  }));
+  const stamped = stampAttendanceRows(rows);
   if (stamped.length > 0) markSystemDataActive();
   unmarkTombstoneIds(KEY, [
     ...stamped.map((row) => String(row.id)),
@@ -94,7 +122,21 @@ export function saveAttendance(rows: StoredAttendanceRow[]) {
     "6",
     "7",
   ]);
-  localStorage.setItem(KEY, JSON.stringify(stamped));
+  const payload = JSON.stringify(stamped);
+  rememberAttendanceFull(payload);
+  const windowPayload = compactAttendanceValue(payload);
+  const windowIds = syncValueRecordIds(windowPayload);
+  try {
+    localStorage.setItem(KEY, payload);
+  } catch {
+    /* quota — force compact window below */
+  }
+  if (windowIds.some((id) => !syncValueRecordIds(localStorage.getItem(KEY)).includes(id))) {
+    forceLocalStorageSet(KEY, windowPayload);
+  }
+  if (windowIds.some((id) => !syncValueRecordIds(localStorage.getItem(KEY)).includes(id))) {
+    throw new Error("ما قدرناش نحفظ البصمة على الجهاز — مساحة التخزين ممتلئة. الأرشيف الأقدم موجود على السحابة.");
+  }
   try {
     window.setTimeout(() => {
       try {
@@ -106,10 +148,39 @@ export function saveAttendance(rows: StoredAttendanceRow[]) {
   } catch {
     /* ignore */
   }
+  return stamped;
 }
 
 export function persistAttendance(rows: StoredAttendanceRow[]) {
+  pinLocalSyncKey(ATTENDANCE_KEY, 20_000);
   saveAttendance(rows);
-  pinLocalSyncKey(ATTENDANCE_KEY);
   void flushCloudSyncNow().catch(() => {});
+}
+
+export async function persistAttendanceAndPush(rows: StoredAttendanceRow[], requiredIds: AttendanceId[] = []) {
+  pinLocalSyncKey(ATTENDANCE_KEY, 20_000);
+  const stamped = saveAttendance(rows);
+  const payload = JSON.stringify(stamped);
+  await pushAttendanceNow(
+    requiredIds.length ? requiredIds : stamped.slice(0, 1).map((row) => row.id),
+    payload,
+  );
+}
+
+/** اربط بصمات التطبيق اللي اتحفظت بإيميل/اسم بالموظف الصحيح */
+export function relinkAttendanceToEmployees(employees: StoredEmployee[]): boolean {
+  const rows = loadAttendance();
+  let changed = false;
+  const next = rows.map((row) => {
+    const owner = ownerEmployeeId(row, employees);
+    if (!owner || owner === row.employeeId) return row;
+    changed = true;
+    return {
+      ...row,
+      employeeId: owner,
+      name: employees.find((e) => e.id === owner)?.name || row.name,
+    };
+  });
+  if (changed) saveAttendance(next);
+  return changed;
 }

@@ -12,6 +12,8 @@ export type CompanyHolidayPeriod = {
   endDate: string;
   /** إذا وُجد عمل في يوم ضمن الفترة يُحسب كـ (يوم عادي × هذا الرقم)، مثلاً 2 = يوم بيومين */
   salaryMultiplierIfWorked: number;
+  /** لو false = راحة مدفوعة مثل الجمعة ولا تُخصم غياباً */
+  isWorkDay?: boolean;
   /** عطلة مسبّبة: أسماء/أكواد عاملين مرتبطين بالعطلة */
   employeeIds?: string[];
   employeeNames?: string[];
@@ -22,6 +24,8 @@ export type HrPolicy = {
   holidaySalaryMultiplier: number;
   leaveRequiresHrApproval: boolean;
   maxPendingLeaveRequests: number;
+  /** سقف ساعات الأذون في الأسبوع (سبت→جمعة) */
+  weeklyPermissionHours: number;
   companyHolidays: CompanyHolidayPeriod[];
 };
 
@@ -33,6 +37,7 @@ const DEFAULT_HOLIDAYS: CompanyHolidayPeriod[] = [
     startDate: "2026-03-30",
     endDate: "2026-04-02",
     salaryMultiplierIfWorked: 2,
+    isWorkDay: false,
   },
   {
     id: "h-eid-adha",
@@ -41,6 +46,7 @@ const DEFAULT_HOLIDAYS: CompanyHolidayPeriod[] = [
     startDate: "2026-06-05",
     endDate: "2026-06-09",
     salaryMultiplierIfWorked: 2,
+    isWorkDay: false,
   },
   {
     id: "h-seasonal",
@@ -49,6 +55,7 @@ const DEFAULT_HOLIDAYS: CompanyHolidayPeriod[] = [
     startDate: "2026-08-01",
     endDate: "2026-08-07",
     salaryMultiplierIfWorked: 2,
+    isWorkDay: false,
   },
 ];
 
@@ -56,6 +63,7 @@ const DEFAULT_POLICY: HrPolicy = {
   holidaySalaryMultiplier: 2,
   leaveRequiresHrApproval: true,
   maxPendingLeaveRequests: 50,
+  weeklyPermissionHours: 6,
   companyHolidays: DEFAULT_HOLIDAYS,
 };
 
@@ -70,6 +78,7 @@ function clampHoliday(h: Partial<CompanyHolidayPeriod>): CompanyHolidayPeriod {
     startDate: String(h.startDate || "").slice(0, 10),
     endDate: String(h.endDate || "").slice(0, 10),
     salaryMultiplierIfWorked: mult,
+    isWorkDay: h.isWorkDay === true,
     employeeIds: Array.isArray(h.employeeIds) ? h.employeeIds : undefined,
     employeeNames: Array.isArray(h.employeeNames) ? h.employeeNames : undefined,
   };
@@ -95,6 +104,7 @@ export function normalizeHrPolicy(raw: Partial<HrPolicy>): HrPolicy {
     holidaySalaryMultiplier: syncMultiplierFromHolidays(holidays, baseMult),
     leaveRequiresHrApproval: raw.leaveRequiresHrApproval !== false,
     maxPendingLeaveRequests: Math.max(1, Number(raw.maxPendingLeaveRequests) || 50),
+    weeklyPermissionHours: Math.max(0, Number(raw.weeklyPermissionHours) || 6),
     companyHolidays: holidays,
   };
 }

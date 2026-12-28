@@ -8,10 +8,81 @@ const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
+let erpAccessToken: string | null = null;
+
+export function setErpAccessToken(token: string | null) {
+  erpAccessToken = token;
+}
+
+export function getErpAccessToken(): string | null {
+  return erpAccessToken;
+}
+
+function erpAccessAppRole(token: string | null): string {
+  if (!token) return "";
+  try {
+    const part = token.split(".")[1];
+    if (!part) return "";
+    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))) as { app_role?: string };
+    return String(json.app_role || "");
+  } catch {
+    return "";
+  }
+}
+
+function isErpSyncKvRequest(input: RequestInfo | URL): boolean {
+  try {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    return url.includes("/rest/v1/erp_sync_kv") || url.includes("/realtime/v1/");
+  } catch {
+    return false;
+  }
+}
+
+function withKvAnonHeaders(headers: Headers) {
+  const key = String(SUPABASE_PUBLISHABLE_KEY || "");
+  if (!key) return headers;
+  headers.set("apikey", key);
+  headers.set("Authorization", `Bearer ${key}`);
+  return headers;
+}
+
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
     storage: localStorage,
     persistSession: true,
     autoRefreshToken: true,
-  }
+  },
+  global: {
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (isErpSyncKvRequest(input)) {
+        withKvAnonHeaders(headers);
+      } else {
+        const role = erpAccessAppRole(erpAccessToken);
+        // Employee JWT is limited by RLS to attendance keys; attaching it would
+        // block catalog/invoices/etc. Admin/HR JWT keeps full workspace access.
+        if (erpAccessToken && (role === "admin" || role === "hr")) {
+          headers.set("Authorization", `Bearer ${erpAccessToken}`);
+        }
+      }
+      return fetch(input, { ...init, cache: "no-store", headers });
+    },
+  },
+});
+
+/** KV + realtime always as anon — not the signed-in Google/Supabase user. */
+export const supabaseKv = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+  auth: {
+    persistSession: false,
+    autoRefreshToken: false,
+    detectSessionInUrl: false,
+    storageKey: "erp-kv-anon",
+  },
+  global: {
+    fetch: (input, init) => {
+      const headers = withKvAnonHeaders(new Headers(init?.headers));
+      return fetch(input, { ...init, cache: "no-store", headers });
+    },
+  },
 });

@@ -1,3 +1,5 @@
+import { isRememberSession } from "@/lib/loginRemember";
+
 export const DEMO_SESSION_KEY = "erp_demo_session";
 
 export type DemoSession = {
@@ -115,7 +117,7 @@ export const DEMO_ADMIN_EMAIL = OWNER_ADMIN_EMAIL;
 
 export function readDemoSession(): DemoSession | null {
   try {
-    const raw = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const raw = sessionStorage.getItem(DEMO_SESSION_KEY) || localStorage.getItem(DEMO_SESSION_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as DemoSession;
   } catch {
@@ -124,8 +126,24 @@ export function readDemoSession(): DemoSession | null {
 }
 
 export function writeDemoSession(s: DemoSession | null) {
-  if (!s) sessionStorage.removeItem(DEMO_SESSION_KEY);
-  else sessionStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(s));
+  if (!s) {
+    sessionStorage.removeItem(DEMO_SESSION_KEY);
+    try {
+      localStorage.removeItem(DEMO_SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  const payload = JSON.stringify(s);
+  sessionStorage.setItem(DEMO_SESSION_KEY, payload);
+  try {
+    const persist = isRememberSession();
+    if (persist) localStorage.setItem(DEMO_SESSION_KEY, payload);
+    else localStorage.removeItem(DEMO_SESSION_KEY);
+  } catch {
+    /* ignore */
+  }
 }
 
 export interface EmployeeLoginRow {

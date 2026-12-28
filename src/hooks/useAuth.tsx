@@ -13,13 +13,18 @@ import {
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
 import { hasLocalEmployeeIdentity, tryPortalEmployeeLogin } from "@/lib/portalLogins";
 import { employeeMatchesPayrollCode } from "@/lib/payrollRowMatch";
-import { loadHrStaff, staffPermissionsOf } from "@/lib/hrStaffStorage";
+import { loadHrStaff, staffAccessScopeOf, staffPermissionsOf } from "@/lib/hrStaffStorage";
 import {
   allPermissionsGranted,
+  emptyAccessScope,
   emptyPermissions,
+  type AccessScope,
   type PermissionKey,
   type PermissionMap,
 } from "@/lib/permissions";
+import { hydrateErpAccessToken, isErpAuthServerUnavailable, logoutErpAccess, persistErpAccess, serverAdminOrHrLogin, serverEmployeeLogin } from "@/lib/erpAccessClient";
+import { isDeviceBindEnforced } from "@/lib/deviceBindSettings";
+import { writeSessionIdentity } from "@/lib/sessionIdentity";
 
 interface AuthContextType {
   user: User | null;
@@ -40,6 +45,8 @@ interface AuthContextType {
   isManager: boolean;
   /** صلاحيات الوحدات — المدير يملك الكل */
   permissions: PermissionMap;
+  /** تقييد الشاشات والمخازن/الفروع داخل القسم */
+  accessScope: AccessScope;
   hasPermission: (key: PermissionKey) => boolean;
   employeeId: string | undefined;
   employeeName: string | undefined;
@@ -74,6 +81,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    hydrateErpAccessToken();
+    const existing = readDemoSession();
+    writeSessionIdentity(existing?.mode === "employee" ? existing.employeeId : null);
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       async (_event, sess) => {
         setSession(sess);
@@ -105,6 +115,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = async (email: string, password: string) => {
+    persistErpAccess(null);
+    writeDemoSession(null);
+    writeSessionIdentity(null);
+    setDemoSession(null);
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
     const hrList = loadHrStaff();
     const localDemo =
@@ -113,15 +127,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (await tryPortalEmployeeLogin(email, password)) ??
       (await tryDemoEmployeeLogin(email, password, employees));
     if (localDemo) {
+      try {
+        if (localDemo.mode === "employee") {
+          await serverEmployeeLogin(email, password);
+        } else {
+          await serverAdminOrHrLogin(email, password);
+        }
+      } catch (caught) {
+        const serverDown = isErpAuthServerUnavailable(caught);
+        if (localDemo.mode === "employee" && isDeviceBindEnforced() && !serverDown) {
+          writeDemoSession(null);
+          setDemoSession(null);
+          persistErpAccess(null);
+          return { error: caught instanceof Error ? caught : new Error("فشل التحقق من الخادم") };
+        }
+      }
       writeDemoSession(localDemo);
+      writeSessionIdentity(localDemo.mode === "employee" ? localDemo.employeeId : null);
       setDemoSession(localDemo);
+      void import("@/lib/cloudSync")
+        .then((mod) => mod.resumeCloudSyncAfterLogin())
+        .catch(() => undefined);
       return { error: null };
     }
 
-    if (hasLocalEmployeeIdentity(email, employees)) {
-      return {
-        error: new Error("كلمة المرور غير صحيحة لحساب الموظف. استخدم نفس البريد أو كود الموظف المحفوظ مع كلمة المرور."),
-      };
+    try {
+      const staff = await serverAdminOrHrLogin(email, password);
+      const demo: DemoSession =
+        staff.role === "admin"
+          ? { email, mode: "admin" }
+          : { email, mode: "hr", hrStaffId: staff.employeeId };
+      writeDemoSession(demo);
+      writeSessionIdentity(null);
+      setDemoSession(demo);
+      return { error: null };
+    } catch {
+      /* not staff */
+    }
+
+    try {
+      const emp = await serverEmployeeLogin(email, password);
+      const demo: DemoSession = { email, mode: "employee", employeeId: emp.employeeId };
+      writeDemoSession(demo);
+      writeSessionIdentity(emp.employeeId);
+      setDemoSession(demo);
+      return { error: null };
+    } catch (caught) {
+      if (hasLocalEmployeeIdentity(email, employees)) {
+        return {
+          error: caught instanceof Error ? caught : new Error("كلمة المرور غير صحيحة لحساب الموظف."),
+        };
+      }
+      const code = (caught as Error & { code?: string }).code;
+      if (code === "NO_DEVICE_BRIDGE" || code === "device_bound") {
+        return { error: caught instanceof Error ? caught : new Error("تعذر ربط الجهاز") };
+      }
     }
 
     let data: { session?: unknown } | null = null;
@@ -145,9 +205,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           employeeName: emp.name,
         };
         writeDemoSession(demo);
+        writeSessionIdentity(emp.id);
         setDemoSession(demo);
       } else {
         writeDemoSession(null);
+        writeSessionIdentity(null);
         setDemoSession(null);
       }
       return { error: null };
@@ -158,7 +220,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = async () => {
     writeDemoSession(null);
+    writeSessionIdentity(null);
     setDemoSession(null);
+    try {
+      await logoutErpAccess();
+    } catch {
+      /* ignore */
+    }
     try {
       await supabase.auth.signOut();
     } catch {
@@ -218,6 +286,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     : isHrStaff
       ? staffPermissionsOf(staffRow)
       : emptyPermissions(false);
+  const accessScope: AccessScope = isAdmin ? emptyAccessScope() : staffAccessScopeOf(staffRow);
 
   const hasPermission = (key: PermissionKey) => isAdmin || permissions[key] === true;
 
@@ -240,6 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isHrPortal,
         isManager,
         permissions,
+        accessScope,
         hasPermission,
         employeeId,
         employeeName,

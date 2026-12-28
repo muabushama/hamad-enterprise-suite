@@ -2,3 +2,6 @@ project_id = "zqaujjvipypanhushgjw"
 
 [functions.google-payroll]
 verify_jwt = false
+
+[functions.erp-access]
+verify_jwt = false

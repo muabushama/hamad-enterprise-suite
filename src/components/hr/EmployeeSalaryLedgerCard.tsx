@@ -42,8 +42,6 @@ export function EmployeeSalaryLedgerCard({ employeeId, periodKey }: { employeeId
   const ledger = useMemo(() => buildSalaryLedger(employeeId, key), [employeeId, key, tick]);
   const lines: { line: SalaryLedgerLine; plus: boolean }[] = [
     ...ledger.advanceDeductions.map((line) => ({ line, plus: false })),
-    ...ledger.kpiDeductions.map((line) => ({ line, plus: false })),
-    ...ledger.taskBonuses.map((line) => ({ line, plus: true })),
   ];
   const days = [...ledger.days].reverse();
 
@@ -80,7 +78,7 @@ export function EmployeeSalaryLedgerCard({ employeeId, periodKey }: { employeeId
           <Tile
             label="الصافي النهائي"
             value={egp(ledger.finalMonthly)}
-            hint="بعد السلف وخصومات وإضافات الـ KPI"
+            hint="بعد السلف فقط — خصم الـ KPI يدوي من الأدمن على الشيت"
             tone="ok"
           />
         </div>
@@ -114,8 +112,6 @@ export function EmployeeSalaryLedgerCard({ employeeId, periodKey }: { employeeId
           <div className="overflow-hidden rounded-xl border text-sm">
             <SummaryRow label="المرتب الشهري من الشيت" value={ledger.sheetMonthly} />
             <SummaryRow label="السلف" value={ledger.totalAdvances} sign="−" />
-            <SummaryRow label="خصومات KPI" value={ledger.totalKpiDeductions} sign="−" />
-            <SummaryRow label="مكافآت" value={ledger.totalBonuses} sign="+" />
             <SummaryRow label="الصافي النهائي" value={ledger.finalMonthly} total />
           </div>
         </div>

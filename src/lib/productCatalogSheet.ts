@@ -17,6 +17,7 @@ import {
 } from "@/lib/productCatalogStorage";
 import { loadSuppliers } from "@/lib/suppliersStorage";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { loadSideKinds, sideLabels } from "@/lib/sideKindsStorage";
 import {
   activeSalesGroups,
   getProductTierPrice,
@@ -152,10 +153,13 @@ const SIDE_KIND_IN: Record<string, ProductSideKind> = {
   "امامي خلفي": "front_back",
 };
 
-const SIDE_KIND_OUT: Record<ProductSideKind, string> = {
-  left_right: "يمين/شمال",
-  front_back: "أمامي/خلفي",
-};
+function sideKindExportLabel(kind?: string): string {
+  if (!kind) return "";
+  if (kind === "left_right") return "يمين/شمال";
+  if (kind === "front_back") return "أمامي/خلفي";
+  const hit = loadSideKinds().find((row) => row.id === kind);
+  return hit ? `${hit.labelA}/${hit.labelB}` : kind;
+}
 
 const SKIP_ROW_LABELS = new Set(["الاجمالي", "اجمالي", "الاجماليات", "المجموع", "total"]);
 
@@ -403,8 +407,9 @@ function formatSaleUnits(p: CatalogProduct): string {
 
 function formatSideStock(p: CatalogProduct): string {
   if (!p.sideStock) return "";
-  const aLabel = p.sideKind === "front_back" ? "أمامي" : "يمين";
-  const bLabel = p.sideKind === "front_back" ? "خلفي" : "شمال";
+  const labels = sideLabels(p.sideKind);
+  const aLabel = labels.a;
+  const bLabel = labels.b;
   return `${aLabel}=${p.sideStock.a || 0} | ${bLabel}=${p.sideStock.b || 0}`;
 }
 
@@ -464,7 +469,7 @@ export function formatProductCells(p: CatalogProduct, groups?: SalesGroup[]): Re
   cells.unitPiece = p.unitPiece || "";
   cells.preferredUnit = p.preferredUnit || "";
   cells.piecesPerUnit = p.piecesPerUnit != null ? String(p.piecesPerUnit) : "";
-  cells.sideKind = p.sideKind ? SIDE_KIND_OUT[p.sideKind] : "";
+  cells.sideKind = sideKindExportLabel(p.sideKind);
   cells.sideStock = formatSideStock(p);
   cells.brandPath = p.brandPath || p.brand || "";
   cells.categoryPath = p.categoryPath || "";
@@ -641,6 +646,16 @@ function parseSideKind(raw: string, errors: string[]): ProductSideKind | "" | un
   if (!f) return "";
   const hit = SIDE_KIND_IN[raw.trim()] || SIDE_KIND_IN[f];
   if (hit) return hit;
+  const kinds = loadSideKinds();
+  const byId = kinds.find((row) => row.id === raw.trim());
+  if (byId) return byId.id;
+  const byName = kinds.find((row) => {
+    const pair = foldCatalogHeader(`${row.labelA}/${row.labelB}`);
+    const pairAnd = foldCatalogHeader(`${row.labelA} و ${row.labelB}`);
+    const pairSpace = foldCatalogHeader(`${row.labelA} ${row.labelB}`);
+    return f === pair || f === pairAnd || f === pairSpace;
+  });
+  if (byName) return byName.id;
   errors.push(`جوانب: القيمة «${raw}» غير معروفة`);
   return undefined;
 }

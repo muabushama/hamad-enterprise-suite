@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronDown, LayoutGrid } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { getNavMenuGroups, type NavMenuGroup } from "@/components/AppSidebar";
+import { employeePortalMenuGroups, getNavMenuGroups, type NavMenuGroup } from "@/components/AppSidebar";
+import { isTemnaMobileApp } from "@/lib/mobileAppShell";
 import { PageHeader } from "@/components/PageHeader";
 
 const SECTION_TONES = [
@@ -31,13 +32,16 @@ function sectionGroups(groups: NavMenuGroup[]): NavMenuGroup[] {
 
 export default function HomeScreenPage() {
   const navigate = useNavigate();
-  const { isEmployeePortal, isHrPortal, isAdmin, permissions } = useAuth();
-  const groups = useMemo(
-    () => sectionGroups(getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions })),
-    [isEmployeePortal, isHrPortal, isAdmin, permissions]
-  );
+  const { isEmployeePortal, isHrPortal, isAdmin, permissions, accessScope } = useAuth();
+  const groups = useMemo(() => {
+    try {
+      return sectionGroups(getNavMenuGroups({ isEmployeePortal, isHrPortal, isAdmin, permissions, accessScope }));
+    } catch {
+      return isEmployeePortal ? employeePortalMenuGroups : [];
+    }
+  }, [isEmployeePortal, isHrPortal, isAdmin, permissions, accessScope]);
   const [openLabels, setOpenLabels] = useState<string[]>(() =>
-    isEmployeePortal ? groups.map((group) => group.label) : ["رفع شيت المرتبات"],
+    isTemnaMobileApp() ? [] : isEmployeePortal ? groups.map((group) => group.label) : ["رفع شيت المرتبات"],
   );
   const singleSection = groups.length <= 1;
 
@@ -89,7 +93,7 @@ export default function HomeScreenPage() {
               {open ? (
                 <div className={`grid flex-1 gap-2 p-3 ${singleSection ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}>
                   {group.items.map((item) => {
-                    const ItemIcon = item.icon;
+                    const ItemIcon = item.icon || LayoutGrid;
                     return (
                       <button
                         key={item.url}

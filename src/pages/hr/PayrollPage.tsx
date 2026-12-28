@@ -403,6 +403,7 @@ export default function PayrollPage() {
                   employeeId={employeeId}
                   employeeName={employeeName || ""}
                   canRequest
+                  actor={actor}
                 />
               ) : null}
             </>

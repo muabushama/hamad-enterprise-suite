@@ -31,6 +31,11 @@ type Props = {
   compact?: boolean;
   /** نص تفعيل التعدد */
   enabledLabel?: string;
+  /** إخفاء تشيك بوكس التفعيل (لما المالتي مفروض من نوع المنتج) */
+  hideEnabledToggle?: boolean;
+  /** لون/وصف ثابت من كارت اللون فوق */
+  presetColor?: string;
+  presetDescription?: string;
 };
 
 export function NamedPricesEditor({
@@ -44,14 +49,23 @@ export function NamedPricesEditor({
   onSingleChange,
   compact,
   enabledLabel = "سعر شراء و بيع أو مالتي",
+  hideEnabledToggle,
+  presetColor,
+  presetDescription,
 }: Props) {
   const rows = ensureSingleDefaultNamedPrices(prices);
   const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
 
+  const withPresets = (row: NamedPrice): NamedPrice => ({
+    ...row,
+    color: presetColor !== undefined ? presetColor || undefined : row.color,
+    description: presetDescription !== undefined ? presetDescription || undefined : row.description,
+  });
+
   const updateRow = (id: string, patch: Partial<NamedPrice>) => {
     onChange(
       ensureSingleDefaultNamedPrices(
-        rows.map((r) => (r.id === id ? { ...r, ...patch } : r))
+        rows.map((r) => withPresets(r.id === id ? { ...r, ...patch } : r))
       )
     );
   };
@@ -60,10 +74,12 @@ export function NamedPricesEditor({
     <div className={`rounded-lg border p-3 space-y-2 ${compact ? "bg-background" : "bg-card"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Label className="text-sm font-semibold">{title}</Label>
-        <label className="flex items-center gap-2 text-xs cursor-pointer">
-          <Checkbox checked={enabled} onCheckedChange={(v) => onEnabledChange(!!v)} />
-          {enabledLabel}
-        </label>
+        {hideEnabledToggle ? null : (
+          <label className="flex items-center gap-2 text-xs cursor-pointer">
+            <Checkbox checked={enabled} onCheckedChange={(v) => onEnabledChange(!!v)} />
+            {enabledLabel}
+          </label>
+        )}
       </div>
 
       {!enabled ? (
@@ -82,9 +98,6 @@ export function NamedPricesEditor({
         ) : null
       ) : (
         <div className="space-y-2">
-          <p className="text-[11px] text-muted-foreground">
-            لكل نوع ولكل لون — أضف وصف إن لزم. عيّن الافتراضي بنجمة.
-          </p>
           {rows.map((r) => (
             <div key={r.id} className="rounded-md border bg-muted/20 p-2 space-y-1.5">
               <div className="grid grid-cols-12 gap-1.5 items-end">
@@ -109,9 +122,9 @@ export function NamedPricesEditor({
                 <div className="col-span-4 sm:col-span-2">
                   <Label className="text-[10px] text-muted-foreground">اللون</Label>
                   <Input
-                    className="h-9"
-                    value={r.color || ""}
-                    placeholder="أحمر…"
+                    className={`h-9 ${presetColor !== undefined ? "bg-muted" : ""}`}
+                    value={presetColor !== undefined ? presetColor : (r.color || "")}
+                    readOnly={presetColor !== undefined}
                     onChange={(e) => updateRow(r.id, { color: e.target.value })}
                   />
                 </div>
@@ -165,9 +178,9 @@ export function NamedPricesEditor({
               <div>
                 <Label className="text-[10px] text-muted-foreground">الوصف</Label>
                 <Input
-                  className="h-9"
-                  value={r.description || ""}
-                  placeholder="وصف لهذا السعر / النوع / اللون"
+                  className={`h-9 ${presetDescription !== undefined ? "bg-muted" : ""}`}
+                  value={presetDescription !== undefined ? presetDescription : (r.description || "")}
+                  readOnly={presetDescription !== undefined}
                   onChange={(e) => updateRow(r.id, { description: e.target.value })}
                 />
               </div>
@@ -182,12 +195,12 @@ export function NamedPricesEditor({
               onChange(
                 ensureSingleDefaultNamedPrices([
                   ...rows,
-                  {
+                  withPresets({
                     id: newNamedPriceId(),
                     label: "",
                     amount: 0,
                     isDefault: rows.length === 0,
-                  },
+                  }),
                 ])
               )
             }

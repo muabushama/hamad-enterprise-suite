@@ -47,7 +47,8 @@ export function defaultLocationForBranch(
  */
 export function applyProductBranchStocks(
   product: CatalogProduct,
-  previous: ProductBranchStock[] = []
+  previous: ProductBranchStock[] = [],
+  opts?: { placeImmediately?: boolean }
 ): CatalogProduct {
   const sku = resolveProductSku(product);
   const next = (product.branchStocks || []).filter((s) => s.branchId && (s.qty || 0) >= 0);
@@ -64,9 +65,13 @@ export function applyProductBranchStocks(
     if (!loc) {
       throw new Error(`الفرع ${branchId} ليس له مخازن مربوطة — اربط مخزناً من فروع النشاط أولاً`);
     }
+    const placeNow = !!opts?.placeImmediately;
+    const roomName = placeNow ? loc.roomName : "غير محدد";
+    const bayName = placeNow ? loc.bayName : "غير محدد";
+    const columnName = placeNow ? loc.columnName : DEFAULT_COLUMN_NAME;
+    const shelfName = placeNow ? loc.shelfName : "غير محدد";
     const refId = `BRSTOCK-${product.id}-${branchId}-${Date.now().toString(36)}`;
     if (delta > 0) {
-      // الكمية تُضاف للمخزن في موقع مؤقت «غير محدد» حتى يتم التسكين يدوياً
       receiveStock({
         sku,
         productName: product.nameAr,
@@ -75,14 +80,16 @@ export function applyProductBranchStocks(
         refId,
         warehouseId: loc.warehouseCode || loc.warehouseId,
         warehouseName: loc.warehouseName,
-        roomName: "غير محدد",
-        bayName: "غير محدد",
-        columnName: DEFAULT_COLUMN_NAME,
-        shelfName: "غير محدد",
+        roomName,
+        bayName,
+        columnName,
+        shelfName,
         salePrice,
         category,
         unit,
-        note: `توزيع على فرع النشاط من بطاقة المنتج — بانتظار التسكين`,
+        note: placeNow
+          ? "كمية فعلية بدون فاتورة شراء"
+          : `توزيع على فرع النشاط من بطاقة المنتج — بانتظار التسكين`,
       });
     } else {
       dispenseStock({
@@ -93,10 +100,10 @@ export function applyProductBranchStocks(
         refId,
         warehouseId: loc.warehouseCode || loc.warehouseId,
         warehouseName: loc.warehouseName,
-        roomName: "غير محدد",
-        bayName: "غير محدد",
-        columnName: DEFAULT_COLUMN_NAME,
-        shelfName: "غير محدد",
+        roomName,
+        bayName,
+        columnName,
+        shelfName,
         note: `تعديل كمية فرع من بطاقة المنتج`,
       });
     }
@@ -104,7 +111,7 @@ export function applyProductBranchStocks(
     stockByWarehouse[loc.warehouseName] = {
       qty: Math.max(0, prevQty + delta),
       salePrice: salePrice ?? stockByWarehouse[loc.warehouseName]?.salePrice,
-      bayName: "غير محدد",
+      bayName,
     };
   };
 
@@ -130,7 +137,7 @@ export function applyProductBranchStocks(
     openingQty,
     stockByWarehouse,
     // أي كمية جديدة على الفرع تبقى بانتظار التسكين
-    pendingPlacement: openingQty > 0 ? true : product.pendingPlacement,
+    pendingPlacement: opts?.placeImmediately ? false : openingQty > 0 ? true : product.pendingPlacement,
   };
 }
 
@@ -211,6 +218,7 @@ export function transferStockBetweenLocations(p: {
   if (systemQty < p.qty) {
     throw new Error(`الكمية المتاحة (${systemQty}) أقل من المطلوب نقله (${p.qty})`);
   }
+  const available = findInventoryBySkuOrName(p.sku, p.productName);
   dispenseStock({
     sku: p.sku,
     productName: p.productName,

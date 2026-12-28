@@ -5,7 +5,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -21,15 +20,15 @@ import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { ERP_PAYROLL_CHANGED_EVENT, subscribePayrollLive } from "@/lib/payrollStorage";
 import { loadHrStaff, saveHrStaff, type HrStaffRecord } from "@/lib/hrStaffStorage";
 import {
-  PERMISSION_GROUPS,
-  PERMISSION_LABELS,
   countGranted,
   defaultHrPermissions,
-  emptyPermissions,
+  emptyAccessScope,
+  normalizeAccessScope,
   normalizePermissions,
-  type PermissionKey,
+  type AccessScope,
   type PermissionMap,
 } from "@/lib/permissions";
+import { StaffPermissionPicker } from "@/components/StaffPermissionPicker";
 
 function emailUsed(
   email: string,
@@ -47,60 +46,6 @@ function emailUsed(
   );
   if (staff) return "staff";
   return null;
-}
-
-function PermissionPicker({
-  value,
-  onChange,
-}: {
-  value: PermissionMap;
-  onChange: (next: PermissionMap) => void;
-}) {
-  const toggle = (key: PermissionKey, checked: boolean) => {
-    onChange({ ...value, [key]: checked });
-  };
-  const setGroup = (keys: PermissionKey[], checked: boolean) => {
-    const next = { ...value };
-    for (const key of keys) next[key] = checked;
-    onChange(next);
-  };
-
-  return (
-    <div className="space-y-4 max-h-[55vh] overflow-y-auto pe-1">
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => onChange(emptyPermissions(true))}>
-          تحديد الكل
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => onChange(emptyPermissions(false))}>
-          إلغاء الكل
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => onChange(defaultHrPermissions())}>
-          صلاحيات HR الافتراضية
-        </Button>
-      </div>
-      {PERMISSION_GROUPS.map((group) => {
-        const allOn = group.keys.every((k) => value[k]);
-        return (
-          <div key={group.title} className="rounded-lg border p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold">{group.title}</p>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setGroup(group.keys, !allOn)}>
-                {allOn ? "إلغاء المجموعة" : "تحديد المجموعة"}
-              </Button>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {group.keys.map((key) => (
-                <label key={key} className="flex items-center gap-2 text-sm cursor-pointer">
-                  <Checkbox checked={value[key] === true} onCheckedChange={(c) => toggle(key, c === true)} />
-                  <span>{PERMISSION_LABELS[key]}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
 }
 
 export default function AccountsPage() {
@@ -130,6 +75,7 @@ export default function AccountsPage() {
   const [staffEdit, setStaffEdit] = useState<HrStaffRecord | null>(null);
   const [staffForm, setStaffForm] = useState({ name: "", loginEmail: "", loginPassword: "" });
   const [staffPerms, setStaffPerms] = useState<PermissionMap>(defaultHrPermissions());
+  const [staffScope, setStaffScope] = useState<AccessScope>(emptyAccessScope());
   const [staffDelete, setStaffDelete] = useState<HrStaffRecord | null>(null);
 
   const persistEmployees = (next: StoredEmployee[]) => {
@@ -225,6 +171,7 @@ export default function AccountsPage() {
     setStaffEdit(null);
     setStaffForm({ name: "", loginEmail: "", loginPassword: "" });
     setStaffPerms(defaultHrPermissions());
+    setStaffScope(emptyAccessScope());
     setStaffDialog(true);
   };
 
@@ -232,6 +179,7 @@ export default function AccountsPage() {
     setStaffEdit(row);
     setStaffForm({ name: row.name, loginEmail: row.loginEmail, loginPassword: "" });
     setStaffPerms(normalizePermissions(row.permissions));
+    setStaffScope(normalizeAccessScope(row.accessScope));
     setStaffDialog(true);
   };
 
@@ -271,6 +219,7 @@ export default function AccountsPage() {
                 loginPassword: newHash ? "" : x.loginPassword,
                 loginPasswordHash: newHash ?? x.loginPasswordHash,
                 permissions: staffPerms,
+                accessScope: normalizeAccessScope(staffScope),
               }
             : x
         )
@@ -285,6 +234,7 @@ export default function AccountsPage() {
           loginPassword: "",
           loginPasswordHash: newHash,
           permissions: staffPerms,
+          accessScope: normalizeAccessScope(staffScope),
         },
         ...staff,
       ]);
@@ -315,7 +265,7 @@ export default function AccountsPage() {
                 موظف إداري (مبيعات / مخزن / HR / مالية…)
               </CardTitle>
               <CardDescription>
-                أنشئ بريداً وكلمة مرور ثم حدّد الوحدات المسموحة. عند الدخول يرى فقط الشاشات المفعّلة.
+                أنشئ بريداً وكلمة مرور ثم حدّد الوحدات والشاشات المسموحة، ومخازن أو فروع معيّنة داخل القسم.
                 إعدادات النظام وسجل التدقيق تبقى للمدير العام فقط.
               </CardDescription>
             </CardHeader>
@@ -532,7 +482,7 @@ export default function AccountsPage() {
       </Dialog>
 
       <Dialog open={staffDialog} onOpenChange={setStaffDialog}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{staffEdit ? "تعديل حساب إداري" : "حساب إداري جديد"}</DialogTitle>
             <DialogDescription>
@@ -570,7 +520,14 @@ export default function AccountsPage() {
             </div>
             <div>
               <Label className="mb-2 block">الصلاحيات</Label>
-              <PermissionPicker value={staffPerms} onChange={setStaffPerms} />
+              <StaffPermissionPicker
+                value={staffPerms}
+                scope={staffScope}
+                onChange={(nextPerms, nextScope) => {
+                  setStaffPerms(nextPerms);
+                  setStaffScope(nextScope);
+                }}
+              />
             </div>
           </div>
           <DialogFooter className="gap-2">

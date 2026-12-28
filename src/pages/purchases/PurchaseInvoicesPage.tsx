@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { InvoiceFormOverview, DEFERRED_WAREHOUSE_LABEL } from "@/components/InvoiceFormOverview";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
 import { useInvoiceSuggestions, type InvoiceLine, type InvoiceSuggestion } from "@/hooks/useInvoiceSuggestions";
@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowRight, Eye, Edit, Trash2, CheckCircle2, Wallet, Plus, X, RotateCcw, ChevronDown, ChevronUp, Printer } from "lucide-react";
+import { ArrowRight, Eye, Edit, Trash2, CheckCircle2, Wallet, Plus, X, RotateCcw, ChevronDown, ChevronUp, Printer, MapPin, Warehouse } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -22,7 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { createPurchaseInvoiceJournal, createPurchaseReturnJournal, upsertSupplierPaymentJournal, createSupplierAdvanceJournal, repostPurchaseInvoiceJournal, voidInvoiceWithRelatedPayments, JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
 import { supplierInvoiceAccountDisplay } from "@/lib/partyBalanceDisplay";
 import { dispenseStock, reverseStockByRef } from "@/lib/stockMovementsStorage";
-import { applyPurchaseInvoiceStock, replacePurchaseInvoiceStock } from "@/lib/invoiceStockOps";
+import { lineAmountFromPiecePrice } from "@/lib/unitPricing";
 import { downloadExcelTable } from "@/lib/excelExport";
 import {
   loadCatalog,
@@ -30,6 +30,7 @@ import {
   DEFAULT_CATALOG,
   nextCatalogId,
   resolveSupplierLinks,
+  primarySupplierLink,
   withSupplierLinks,
   resolveSaleUnits,
   BARCODE_TYPE_OPTIONS,
@@ -54,7 +55,6 @@ import {
 import { listPurchaseParties, findPurchaseParty, purchasePartyOpening } from "@/lib/partyOptions";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { MapLocationPicker } from "@/components/MapLocationPicker";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
 import {
   loadWarehouses,
@@ -62,6 +62,8 @@ import {
   sideLocationFields,
   bayKindLabel,
 } from "@/lib/warehouses";
+import { filterWarehousesByScope } from "@/lib/accessScope";
+import { useAuth } from "@/hooks/useAuth";
 import { MultiBrandCascadeSelect, resolveBrandLinks, withBrandLinks } from "@/components/BrandCascadeSelect";
 import { CategoryCascadeSelect } from "@/components/CategoryCascadeSelect";
 import { OriginCountrySelect } from "@/components/OriginCountrySelect";
@@ -219,6 +221,38 @@ const emptyForm = {
   mapsUrl: "",
 };
 
+export type PurchaseInvoiceKind = "local" | "import";
+
+export function purchaseKindFromPath(pathname: string): PurchaseInvoiceKind {
+  if (pathname.includes("/purchases/invoices/import")) return "import";
+  return "local";
+}
+
+export function purchaseInvoicesListPath(kind: PurchaseInvoiceKind) {
+  return `/purchases/invoices/${kind}`;
+}
+
+export function purchaseInvoiceNewPath(kind: PurchaseInvoiceKind) {
+  return `/purchases/invoices/${kind}/new`;
+}
+
+export function purchaseInvoiceEditPath(kind: PurchaseInvoiceKind, id: string) {
+  return `/purchases/invoices/${kind}/${encodeURIComponent(id)}/edit`;
+}
+
+export function purchaseKindLabel(kind: PurchaseInvoiceKind) {
+  return kind === "local" ? "فاتورة شراء مصرية" : "فاتورة شراء استيرادية";
+}
+
+/** روابط قديمة بدون نوع → النوع المحفوظ في الفاتورة */
+export function PurchaseInvoiceKindRedirect() {
+  const { invoiceId } = useParams<{ invoiceId?: string }>();
+  const row = loadPurchaseInvoiceRows().find((r) => r.id === invoiceId);
+  const kind: PurchaseInvoiceKind = row?.invoiceKind || (row?.shippingType ? "import" : "local");
+  if (!invoiceId) return <Navigate to={purchaseInvoicesListPath("local")} replace />;
+  return <Navigate to={purchaseInvoiceEditPath(kind, invoiceId)} replace />;
+}
+
 function deferredPlacement(): Pick<
   StoredPurchaseItem,
   "warehouseName" | "bayName" | "shelfName" | "roomName" | "columnName"
@@ -272,7 +306,19 @@ function hasPriceValue(value: unknown): boolean {
   return Number.isFinite(Number(value));
 }
 
+function purchaseUnitsOf(l: { saleUnits?: ProductSaleUnit[]; productId?: string }) {
+  if (l.saleUnits?.length) return l.saleUnits;
+  if (!l.productId) return undefined;
+  const cat = loadCatalog(DEFAULT_CATALOG).find((p) => p.id === l.productId);
+  return cat ? resolveSaleUnits(cat) : undefined;
+}
+
+function purchaseLineAmount(l: { qty: number; unitPrice: number; unit?: string; saleUnits?: ProductSaleUnit[]; productId?: string }) {
+  return lineAmountFromPiecePrice(l.qty, l.unitPrice, l.unit || "قطعة", purchaseUnitsOf(l));
+}
+
 function itemToInvoiceLine(l: ItemLine): InvoiceLine {
+  const saleUnits = purchaseUnitsOf(l);
   return {
     id: l.id,
     sku: l.sku,
@@ -282,6 +328,8 @@ function itemToInvoiceLine(l: ItemLine): InvoiceLine {
     serial: "",
     qty: l.qty,
     unit: l.unit || "قطعة",
+    saleUnits,
+    availableUnits: saleUnits?.length ? saleUnits.map((u) => u.unitName) : undefined,
     price: l.unitPrice,
     costPerPiece: l.defaultPurchasePrice || l.unitPrice,
     note: l.supplierNotes || "",
@@ -494,7 +542,7 @@ function fillLineFromProduct(
     brandId: p.brandId || (p.brand ? findBrandByName(p.brand)?.id : undefined),
     brandNodeIds: p.brandNodeIds || [],
     brandLinks: resolveBrandLinks(p),
-    unit: p.unitPiece || p.preferredUnit || "قطعة",
+    unit: p.preferredUnit || p.unitPiece || saleUnits[0]?.unitName || "قطعة",
     originCountry: link?.originCountry || p.originCountry,
     cartonDetails: p.cartonDetails,
     cbm: p.cbm,
@@ -535,16 +583,17 @@ function fillLineFromProduct(
 }
 
 export default function PurchaseInvoicesPage() {
+  const { isAdmin, accessScope } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { invoiceId: routeInvoiceId } = useParams<{ invoiceId?: string }>();
-  const isNewRoute = location.pathname.endsWith("/purchases/invoices/new");
+  const sectionKind = purchaseKindFromPath(location.pathname);
+  const isNewRoute = /\/purchases\/invoices\/(?:local|import)\/new$/.test(location.pathname);
   const isFormRoute = isNewRoute || Boolean(routeInvoiceId);
 
   const [invoices, setInvoices] = useState<PurchaseInvoiceRow[]>(() => loadPurchaseInvoiceRows());
   const invoicesHydrated = useRef(false);
   const applyingCloudInvoices = useRef(false);
-  const [kindTab, setKindTab] = useState<"all" | "local" | "import">("all");
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<PurchaseInvoiceRow | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
@@ -581,7 +630,10 @@ export default function PurchaseInvoicesPage() {
   }, []);
 
   const suppliers = useMemo(() => listPurchaseParties(), []);
-  const warehouses = useMemo(() => loadWarehouses(), []);
+  const warehouses = useMemo(
+    () => filterWarehousesByScope(loadWarehouses(), accessScope, isAdmin),
+    [accessScope, isAdmin],
+  );
   const brands = useMemo(() => loadBrands(), []);
   const unitOptions = useMemo(() => loadUnits(), []);
   const salesGroups = useMemo(() => {
@@ -694,7 +746,7 @@ export default function PurchaseInvoicesPage() {
     return suppliers.filter((s) => ids.includes(s.id));
   }, [form.supplierIds, form.supplierId, suppliers]);
 
-  const linesSubtotalForeign = useMemo(() => lines.reduce((s, l) => s + l.qty * l.unitPrice, 0), [lines]);
+  const linesSubtotalForeign = useMemo(() => lines.reduce((s, l) => s + purchaseLineAmount(l), 0), [lines]);
   const exchangeRate = getExchangeRate(form.currency, "central");
   const linesSubtotalEGP = toEGP(linesSubtotalForeign, form.currency, "central");
   const discountForeign = Math.max(0, parseAmount(form.discount));
@@ -703,9 +755,40 @@ export default function PurchaseInvoicesPage() {
   const linesNetEGP = Math.max(0, linesSubtotalEGP - discountEGP);
   const currencyOptions = useMemo(() => currencySelectOptions(true), [open]);
 
+  const applyInvoiceSupplier = (sid: string, name: string) => {
+    setPickerSupplierId(sid);
+    setForm((f) => {
+      const ids = f.supplierIds.length ? f.supplierIds : f.supplierId ? [f.supplierId] : [];
+      const nextIds = ids.includes(sid) ? ids : [...ids, sid];
+      return {
+        ...f,
+        supplierId: sid,
+        supplier: name || f.supplier,
+        supplierIds: nextIds.length ? nextIds : [sid],
+      };
+    });
+  };
+
+  const supplierFromCatalogProduct = (productId?: string, sku?: string) => {
+    const cat = loadCatalog(DEFAULT_CATALOG).find(
+      (p) => p.id === productId || p.sku === sku || p.warehouseSku === sku,
+    );
+    if (!cat) return null;
+    const link = primarySupplierLink(cat);
+    if (!link?.supplierId) return null;
+    const name = suppliers.find((s) => s.id === link.supplierId)?.name || link.supplierName || "";
+    return { id: link.supplierId, name, productCode: link.productCode || "" };
+  };
+
   const addSuggestionToLines = (i: (typeof suggestions)[number]) => {
-    const sid = pickerSupplierId || form.supplierId || invoiceSuppliers[0]?.id || "";
-    const supplierName = suppliers.find((s) => s.id === sid)?.name || "";
+    const fromProduct = i.product ? supplierFromCatalogProduct(i.product.id, i.sku) : null;
+    if (fromProduct) applyInvoiceSupplier(fromProduct.id, fromProduct.name);
+    const sid = fromProduct?.id || pickerSupplierId || form.supplierId || invoiceSuppliers[0]?.id || "";
+    if (!sid) {
+      toast.error("المنتج غير مربوط بمورد — اربط مورداً على المنتج أو اختر المورد أولاً");
+      return;
+    }
+    const supplierName = suppliers.find((s) => s.id === sid)?.name || fromProduct?.name || "";
     const fromCat = i.product
       ? fillLineFromProduct(i.product, sid, suppliers)
       : {
@@ -792,7 +875,6 @@ export default function PurchaseInvoicesPage() {
 
   const confirmInvoice = (row: PurchaseInvoiceRow) => {
     if (row.confirmed) { toast.info("الفاتورة معتمدة بالفعل"); return; }
-    let added = 0;
     try {
       createPurchaseInvoiceJournal({
         invoiceId: row.id,
@@ -805,19 +887,14 @@ export default function PurchaseInvoicesPage() {
         currency: row.currency,
         exchangeRate: row.exchangeRate,
         amountForeign: Number(String(row.amountForeign).replace(/,/g, "")) || undefined,
-      });
-      added = applyPurchaseInvoiceStock({
-        invoiceId: row.id,
-        items: row.items || [],
-        note: row.supplier,
-        date: row.date,
+        invoiceKind: row.invoiceKind || (row.shippingType ? "import" : "local"),
       });
     } catch (err) {
       toast.error((err as Error).message);
       return;
     }
     setInvoices((prev) => prev.map((inv) => (inv.id === row.id ? { ...inv, confirmed: true } : inv)));
-    toast.success(added ? `تم اعتماد الفاتورة وإضافة ${added} صنف للمخزون — راجع تسكين المنتجات` : "تم اعتماد الفاتورة (المخزون مُحدَّث مسبقاً أو لا أصناف)");
+    toast.success("تم اعتماد الفاتورة وتسميع القيود — المخزون بعد اعتماد إذن الاستلام");
   };
 
   const openReturn = (row: PurchaseInvoiceRow) => {
@@ -851,19 +928,19 @@ export default function PurchaseInvoicesPage() {
       key: "actions", label: "إجراءات", render: (_: unknown, row: PurchaseInvoiceRow) => (
         <div className="flex gap-1 flex-wrap">
           {!row.confirmed && (
-            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-success" title="اعتماد وإضافة للمخزون" onClick={(e) => { e.stopPropagation(); confirmInvoice(row); }}><CheckCircle2 className="h-4 w-4" /></Button>
+            <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-success" title="اعتماد وتسميع القيود" onClick={(e) => { e.stopPropagation(); confirmInvoice(row); }}><CheckCircle2 className="h-4 w-4" /></Button>
           )}
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-warning" title="سداد للمورد" onClick={(e) => { e.stopPropagation(); setPayRow(row); setPayForm({ amount: "", payFrom: "bank" }); }}><Wallet className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" title="مرتجع للمورد" onClick={(e) => { e.stopPropagation(); openReturn(row); }}><RotateCcw className="h-4 w-4" /></Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-            <Link to={`/warehouse/placement`} onClick={(e) => e.stopPropagation()}>تسكين</Link>
+          <Button variant="ghost" size="icon" className="h-8 w-8" title="تسكين" asChild>
+            <Link to={`/warehouse/placement`} onClick={(e) => e.stopPropagation()}><MapPin className="h-4 w-4" /></Link>
           </Button>
-          <Button variant="outline" size="sm" className="h-8 text-xs" asChild>
-            <Link to={`/warehouse/receipts?fromInvoice=${encodeURIComponent(row.id)}`} onClick={(e) => e.stopPropagation()}>للمخزن</Link>
+          <Button variant="ghost" size="icon" className="h-8 w-8" title="للمخزن" asChild>
+            <Link to={`/warehouse/receipts?fromInvoice=${encodeURIComponent(row.id)}`} onClick={(e) => e.stopPropagation()}><Warehouse className="h-4 w-4" /></Link>
           </Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" title="مراجعة" onClick={(e) => { e.stopPropagation(); setReviewInv(row); }}><Eye className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary" title="طباعة" onClick={(e) => { e.stopPropagation(); setReviewInv(row); }}><Printer className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" title="تعديل" onClick={(e) => { e.stopPropagation(); navigate(`/purchases/invoices/${row.id}/edit`); }}><Edit className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-info" title="تعديل" onClick={(e) => { e.stopPropagation(); navigate(purchaseInvoiceEditPath(row.invoiceKind || (row.shippingType ? "import" : "local"), row.id)); }}><Edit className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive" title="حذف" onClick={(e) => { e.stopPropagation(); setDeleteItem(row); setDeleteOpen(true); }}><Trash2 className="h-4 w-4" /></Button>
         </div>
       )
@@ -961,12 +1038,7 @@ export default function PurchaseInvoicesPage() {
             date: editItem.date,
             statement: form.statement || `فاتورة شراء ${editItem.id}`,
             ...journalFx,
-          });
-          replacePurchaseInvoiceStock({
-            invoiceId: editItem.id,
-            items: syncedItems,
-            note: supplier.name,
-            date: editItem.date,
+            invoiceKind: form.invoiceKind,
           });
         }
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? updated : inv)));
@@ -975,7 +1047,7 @@ export default function PurchaseInvoicesPage() {
         toast.error((err as Error).message);
         return;
       }
-      toast.success(editItem.confirmed ? "تم تعديل الفاتورة المعتمدة وتحديث القيود والمخزون" : "تم حفظ مسودة فاتورة الشراء — الاعتماد من القائمة");
+      toast.success(editItem.confirmed ? "تم تعديل الفاتورة المعتمدة وتحديث القيود" : "تم حفظ مسودة فاتورة الشراء — الاعتماد من القائمة");
     } else {
       const newId = `PO-${String(invoices.length + 1).padStart(3, "0")}-${Date.now().toString().slice(-4)}`;
       const newInv: PurchaseInvoiceRow = {
@@ -1000,7 +1072,7 @@ export default function PurchaseInvoicesPage() {
       };
       setInvoices([newInv, ...invoices]);
       upsertPurchaseInvoiceDoc(newInv);
-      toast.success("تم حفظ فاتورة الشراء كمسودة — اضغط اعتماد في القائمة لتسميع القيود والمخزون");
+      toast.success("تم حفظ فاتورة الشراء كمسودة — اضغط اعتماد في القائمة لتسميع القيود");
     }
     setOpen(false);
     setEditItem(null);
@@ -1012,7 +1084,7 @@ export default function PurchaseInvoicesPage() {
     setPickerCategoryId(undefined);
     setPickerCategoryPath(undefined);
     setPickerProductKey("");
-    if (isFormRoute) navigate("/purchases/invoices");
+    if (isFormRoute) navigate(purchaseInvoicesListPath(sectionKind));
   };
 
   const payMath = (row: PurchaseInvoiceRow, amount: number) => {
@@ -1136,17 +1208,23 @@ export default function PurchaseInvoicesPage() {
     setDraft(null);
     setPicker("");
     setForm({ ...emptyForm });
-    if (isFormRoute) navigate("/purchases/invoices");
+    if (isFormRoute) navigate(purchaseInvoicesListPath(sectionKind));
   };
 
   const openAdd = () => {
-    navigate("/purchases/invoices/new");
+    navigate(purchaseInvoiceNewPath(sectionKind));
   };
 
   useEffect(() => {
     if (isNewRoute) {
       setEditItem(null);
-      setForm({ ...emptyForm, date: new Date().toISOString().split("T")[0] });
+      setForm({
+        ...emptyForm,
+        date: new Date().toISOString().split("T")[0],
+        invoiceKind: sectionKind,
+        shippingType: sectionKind === "local" ? "" : "FOB",
+        currency: sectionKind === "local" ? "EGP" : emptyForm.currency,
+      });
       setLines([]);
       setDraft(null);
       setPicker("");
@@ -1161,7 +1239,7 @@ export default function PurchaseInvoicesPage() {
       const row = invoices.find((r) => r.id === routeInvoiceId);
       if (!row) {
         toast.error("الفاتورة غير موجودة");
-        navigate("/purchases/invoices");
+        navigate(purchaseInvoicesListPath(sectionKind));
         return;
       }
       openEdit(row);
@@ -1200,8 +1278,8 @@ export default function PurchaseInvoicesPage() {
     }
   }, [form.supplierId, form.supplierIds, form.date, journalTick]);
 
-  const ensureLinkForLine = (line: InvoiceLine): string | null => {
-    const sid = pickerSupplierId || form.supplierId || form.supplierIds[0] || "";
+  const ensureLinkForLine = (line: InvoiceLine, sidOverride?: string): string | null => {
+    const sid = sidOverride || pickerSupplierId || form.supplierId || form.supplierIds[0] || "";
     const supplierName = suppliers.find((s) => s.id === sid)?.name || "";
     if (!sid || !line.productId) return line.supplierCode || "";
     const cat = loadCatalog(DEFAULT_CATALOG).find((p) => p.id === line.productId);
@@ -1224,12 +1302,14 @@ export default function PurchaseInvoicesPage() {
   };
 
   const addPosLine = (line: InvoiceLine) => {
-    const sid = pickerSupplierId || form.supplierId || form.supplierIds[0] || "";
+    const fromProduct = supplierFromCatalogProduct(line.productId, line.sku);
+    if (fromProduct) applyInvoiceSupplier(fromProduct.id, fromProduct.name);
+    const sid = fromProduct?.id || pickerSupplierId || form.supplierId || form.supplierIds[0] || "";
     if (!sid) {
-      toast.error("اختر المورد أولاً");
+      toast.error("المنتج غير مربوط بمورد — اربط مورداً على المنتج أو اختر المورد أولاً");
       return;
     }
-    const code = ensureLinkForLine(line);
+    const code = ensureLinkForLine(line, sid);
     if (code == null) return;
     const cat = line.productId
       ? loadCatalog(DEFAULT_CATALOG).find((p) => p.id === line.productId)
@@ -1268,11 +1348,42 @@ export default function PurchaseInvoicesPage() {
   };
 
   const pickPosProduct = (s: InvoiceSuggestion) => {
-    addPosLine({
-      ...s.line,
-      id: s.line.id || lid(),
-      note: s.line.note || "",
-    });
+    const fromProduct = supplierFromCatalogProduct(s.line.productId, s.line.sku);
+    if (fromProduct) applyInvoiceSupplier(fromProduct.id, fromProduct.name);
+    const sid = fromProduct?.id || pickerSupplierId || form.supplierId || form.supplierIds[0] || "";
+    const catalog = loadCatalog(DEFAULT_CATALOG);
+    const cat = catalog.find(
+      (p) =>
+        p.id === s.line.productId ||
+        p.sku === s.line.sku ||
+        p.warehouseSku === s.line.sku,
+    );
+    const filled = cat && sid ? fillLineFromProduct(cat, sid, suppliers) : {};
+    const tempItem: ItemLine = {
+      ...filled,
+      id: lid(),
+      name: s.line.name || filled.name || "",
+      qty: s.line.qty || 1,
+      unitPrice: hasPriceValue(s.line.price) ? Number(s.line.price) : filled.unitPrice ?? 0,
+      sku: s.line.sku || filled.sku,
+      productId: s.line.productId || filled.productId,
+      unit: s.line.unit || filled.unit,
+      supplierProductCode:
+        filled.supplierProductCode || fromProduct?.productCode || s.line.supplierCode || "",
+      supplierNotes: s.line.note || filled.supplierNotes,
+      lineSupplierId: sid,
+      lineSupplierName: suppliers.find((x) => x.id === sid)?.name || fromProduct?.name,
+      selectedPurchasePriceId: s.line.selectedPurchasePriceId || filled.selectedPurchasePriceId,
+      purchasePrices: s.line.purchasePriceOptions || filled.purchasePrices,
+      ...deferredPlacement(),
+      warehouseName:
+        resolveProductWarehouseName({
+          sku: s.line.sku || filled.sku,
+          productId: s.line.productId || filled.productId,
+        }) || "",
+    };
+    setDraft(itemToInvoiceLine(tempItem));
+    setPicker("");
   };
 
   const addDraftPurchaseLine = () => {
@@ -1303,9 +1414,11 @@ export default function PurchaseInvoicesPage() {
             </Button>
             <div>
               <h1 className="text-xl font-bold">
-                {editItem ? "تعديل فاتورة الشراء" : "فاتورة شراء جديدة"}
+                {editItem ? `تعديل ${purchaseKindLabel(form.invoiceKind)}` : `${purchaseKindLabel(sectionKind)} جديدة`}
               </h1>
-              <p className="text-xs text-muted-foreground">فاتورة شراء — المورد والعملة والشحن وأسعار الشراء</p>
+              <p className="text-xs text-muted-foreground">
+                {purchaseKindLabel(form.invoiceKind)} — المورد والعملة{form.invoiceKind === "import" ? " والشحن" : ""} وأسعار الشراء
+              </p>
             </div>
           </div>
           <Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
@@ -1313,22 +1426,10 @@ export default function PurchaseInvoicesPage() {
         <div className="grid sm:grid-cols-3 gap-3 rounded-lg border p-3">
           <div>
             <Label>نوع الفاتورة</Label>
-            <Select
-              value={form.invoiceKind}
-              onValueChange={(v) =>
-                setForm({
-                  ...form,
-                  invoiceKind: v as "local" | "import",
-                  shippingType: v === "local" ? "" : form.shippingType || "FOB",
-                })
-              }
-            >
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="local">فاتورة شراء مصرية</SelectItem>
-                <SelectItem value="import">فاتورة شراء استيرادية</SelectItem>
-              </SelectContent>
-            </Select>
+            <p className="flex h-10 items-center text-sm font-medium">
+              {purchaseKindLabel(form.invoiceKind)}
+            </p>
+            <p className="text-[11px] text-muted-foreground">يُختار من قسم المشتريات والاستيراد</p>
           </div>
           <div>
             <Label>فرع النشاط</Label>
@@ -1415,13 +1516,34 @@ export default function PurchaseInvoicesPage() {
           }}
           onQtyChange={(v) => setDraft((d) => (d ? { ...d, qty: v } : d))}
           onPriceChange={(v) => setDraft((d) => (d ? { ...d, price: v } : d))}
-          onUnitChange={(v) => setDraft((d) => (d ? { ...d, unit: v } : d))}
+          onUnitChange={(v) =>
+            setDraft((d) =>
+              d
+                ? {
+                    ...d,
+                    unit: v,
+                    saleUnits: d.saleUnits?.length ? d.saleUnits : purchaseUnitsOf(d),
+                  }
+                : d,
+            )
+          }
           onNoteChange={(v) => setDraft((d) => (d ? { ...d, note: v } : d))}
           onLineDiscountChange={(v) => setDraft((d) => (d ? { ...d, discount: v } : d))}
           onLineDiscountPctChange={(v) => setDraft((d) => (d ? { ...d, discountPct: v } : d))}
           onSupplierCodeChange={(v) => setDraft((d) => (d ? { ...d, supplierCode: v } : d))}
           onDraftWarehouseChange={() => undefined}
-          unitChoices={["قطعة", "دستة", "نص دستة", "أروسة", "جوز", "كرتونة"]}
+          unitChoices={Array.from(
+            new Set([
+              ...(draft?.availableUnits || []),
+              ...(draft?.saleUnits?.map((u) => u.unitName) || []),
+              "قطعة",
+              "دستة",
+              "نص دستة",
+              "أروسة",
+              "جوز",
+              "كرتونة",
+            ]),
+          )}
           onAddLine={addDraftPurchaseLine}
           invoiceDiscount={parseAmount(form.discount)}
           onInvoiceDiscountChange={(v) => setForm({ ...form, discount: String(v || "") })}
@@ -1490,14 +1612,25 @@ export default function PurchaseInvoicesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="فواتير الشراء"
-        subtitle="احفظ كمسودة ثم اعتمد من القائمة لتسميع القيود وإضافة المخزون"
-        actionLabel="فاتورة شراء جديدة"
+        title={sectionKind === "local" ? "فواتير شراء مصرية" : "فواتير شراء استيرادية"}
+        subtitle="احفظ كمسودة ثم اعتمد من القائمة لتسميع القيود — المخزون بعد إذن الاستلام"
+        actionLabel={sectionKind === "local" ? "فاتورة شراء مصرية جديدة" : "فاتورة شراء استيرادية جديدة"}
         onAction={() => {
-          setForm({ ...emptyForm, invoiceKind: kindTab === "local" ? "local" : "import", shippingType: kindTab === "local" ? "" : "FOB" });
+          setForm({
+            ...emptyForm,
+            invoiceKind: sectionKind,
+            shippingType: sectionKind === "local" ? "" : "FOB",
+            currency: sectionKind === "local" ? "EGP" : emptyForm.currency,
+          });
           openAdd();
         }}
-        onPrint={() => printTable({ title: "فواتير الشراء", columns, data: invoices })}
+        onPrint={() =>
+          printTable({
+            title: sectionKind === "local" ? "فواتير شراء مصرية" : "فواتير شراء استيرادية",
+            columns,
+            data: invoices.filter((i) => (i.invoiceKind || "import") === sectionKind),
+          })
+        }
       />
       <div className="flex justify-end -mt-4 mb-2">
         <Button
@@ -1506,7 +1639,7 @@ export default function PurchaseInvoicesPage() {
           onClick={() => {
             const catalog = loadCatalog(DEFAULT_CATALOG);
             const rows: (string | number)[][] = [];
-            for (const inv of invoices) {
+            for (const inv of invoices.filter((i) => (i.invoiceKind || "import") === sectionKind)) {
               for (const it of inv.items || []) {
                 const prod = catalog.find(
                   (p) => p.sku === it.sku || p.warehouseSku === it.sku || p.id === it.sku
@@ -1552,23 +1685,14 @@ export default function PurchaseInvoicesPage() {
           تصدير Excel
         </Button>
       </div>
-      <Tabs value={kindTab} onValueChange={(v) => setKindTab(v as typeof kindTab)} dir="rtl">
-        <TabsList>
-          <TabsTrigger value="all">الكل ({invoices.length})</TabsTrigger>
-          <TabsTrigger value="local">فواتير شراء مصرية ({invoices.filter((i) => (i.invoiceKind || "import") === "local").length})</TabsTrigger>
-          <TabsTrigger value="import">فواتير شراء استيرادية ({invoices.filter((i) => (i.invoiceKind || "import") === "import").length})</TabsTrigger>
-        </TabsList>
-        <TabsContent value={kindTab}>
-          <DataTable
-            columns={columns}
-            data={kindTab === "all" ? invoices : invoices.filter((i) => (i.invoiceKind || "import") === kindTab)}
-            onRowClick={(row) => setReviewInv(row)}
-          />
-        </TabsContent>
-      </Tabs>
+      <DataTable
+        columns={columns}
+        data={invoices.filter((i) => (i.invoiceKind || "import") === sectionKind)}
+        onRowClick={(row) => setReviewInv(row)}
+      />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); setLines([]); } }}>
         <DialogContent className="sm:max-w-4xl max-h-[92vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>{editItem ? "تعديل فاتورة الشراء" : "فاتورة شراء جديدة"}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editItem ? `تعديل ${purchaseKindLabel(form.invoiceKind)}` : `${purchaseKindLabel(sectionKind)} جديدة`}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-4">
             <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-2">
               <Label className="text-base font-semibold">الموردون في الفاتورة (تعدد)</Label>

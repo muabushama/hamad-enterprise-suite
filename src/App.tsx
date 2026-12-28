@@ -8,106 +8,113 @@ import { AppLayout } from "@/components/AppLayout";
 import { ThemeProvider } from "@/hooks/useTheme";
 import { NotificationsProvider } from "@/hooks/useNotifications";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
-import NotFound from "./pages/NotFound.tsx";
 import LoginPage from "./pages/LoginPage";
-
-import DashboardPage from "./pages/DashboardPage";
 import HomeScreenPage from "./pages/HomeScreenPage";
-import SalesInvoicesPage from "./pages/sales/SalesInvoicesPage";
-import CustomersPage from "./pages/sales/CustomersPage";
-import PromissoryNotesPage from "./pages/sales/PromissoryNotesPage";
-import QuotesPage from "./pages/sales/QuotesPage";
-import ReturnsPage from "./pages/sales/ReturnsPage";
-import InstallmentsPage from "./pages/sales/InstallmentsPage";
-import ChecksPage from "./pages/sales/ChecksPage";
-import PurchaseInvoicesPage from "./pages/purchases/PurchaseInvoicesPage";
-import SuppliersPage from "./pages/purchases/SuppliersPage";
-import ShipmentsPage from "./pages/purchases/ShipmentsPage";
-import CustomsPage from "./pages/purchases/CustomsPage";
-import LCsPage from "./pages/purchases/LCsPage";
-import LandedCostPage from "./pages/purchases/LandedCostPage";
-import CurrencyPage from "./pages/purchases/CurrencyPage";
-import InventoryPage from "./pages/warehouse/InventoryPage";
-import ReceiptsPage from "./pages/warehouse/ReceiptsPage";
-import DispatchPage from "./pages/warehouse/DispatchPage";
-import TransferPage from "./pages/warehouse/TransferPage";
-import WarehouseManagementPage from "./pages/warehouse/WarehouseManagementPage";
-import SerialNumbersPage from "./pages/warehouse/SerialNumbersPage";
-import ItemCardPage from "./pages/warehouse/ItemCardPage";
-import PendingSalesPage from "./pages/sales/PendingSalesPage";
-import CustomerLedgerPage from "./pages/sales/CustomerLedgerPage";
-import SupplierLedgerPage from "./pages/purchases/SupplierLedgerPage";
-import ProductFormPage from "./pages/warehouse/ProductFormPage";
-import AllProductsPage from "./pages/products/AllProductsPage";
-import ProductOriginsPage from "./pages/products/ProductOriginsPage";
-import ProductCategoriesPage from "./pages/products/ProductCategoriesPage";
-import ProductBrandsPage from "./pages/products/ProductBrandsPage";
-import SalesGroupsPage from "./pages/products/SalesGroupsPage";
-import ProductPlacementPage from "./pages/warehouse/ProductPlacementPage";
-import ActivityBranchesPage from "./pages/warehouse/ActivityBranchesPage";
-import ProductTreePage from "./pages/warehouse/ProductTreePage";
-import ProductDetailCardPage from "./pages/products/ProductDetailCardPage";
-import ProductCardSelectPage from "./pages/products/ProductCardSelectPage";
-import StocktakePage from "./pages/warehouse/StocktakePage";
-import TreasuryPage from "./pages/finance/TreasuryPage";
-import FinanceAccountsPage from "./pages/finance/AccountsPage";
-import ExpensesPage from "./pages/finance/ExpensesPage";
-import FinancialReportsPage from "./pages/finance/FinancialReportsPage";
-import JournalEntriesPage from "./pages/finance/JournalEntriesPage";
-import AccountsTreeMapPage from "./pages/finance/AccountsTreeMapPage";
-import EmployeesPage from "./pages/hr/EmployeesPage";
-import EmployeeFormPage from "./pages/hr/EmployeeFormPage";
-import EmployeeDetailPage from "./pages/hr/EmployeeDetailPage";
-import DepartmentsPage from "./pages/hr/DepartmentsPage";
-import AttendancePage from "./pages/hr/AttendancePage";
-import AttendanceTodayPage from "./pages/hr/AttendanceTodayPage";
-import PayrollPage from "./pages/hr/PayrollPage";
-import PayrollGooglePage from "./pages/hr/PayrollGooglePage";
-import PayrollCommissionPage from "./pages/hr/PayrollCommissionPage";
-import PayrollAnnualPage from "./pages/hr/PayrollAnnualPage";
-import PayrollReportsPage from "./pages/hr/PayrollReportsPage";
-import PayrollDebtsPage from "./pages/hr/PayrollDebtsPage";
-import LeavesPage from "./pages/hr/LeavesPage";
-import TasksPage from "./pages/hr/TasksPage";
-import AttendanceFormPage from "./pages/hr/AttendanceFormPage";
-import ShiftsPage from "./pages/hr/ShiftsPage";
-import ShiftFormPage from "./pages/hr/ShiftFormPage";
-import WorkLocationsPage from "./pages/hr/WorkLocationsPage";
-import WorkLocationFormPage from "./pages/hr/WorkLocationFormPage";
-import LeavePolicyPage from "./pages/hr/LeavePolicyPage";
-import LeaveFormPage from "./pages/hr/LeaveFormPage";
-import HolidaysPolicyPage from "./pages/hr/HolidaysPolicyPage";
-import HolidayPeriodFormPage from "./pages/hr/HolidayPeriodFormPage";
-import DepartmentFormPage from "./pages/hr/DepartmentFormPage";
-import TaskFormPage from "./pages/hr/TaskFormPage";
-import KpisPage from "./pages/hr/KpisPage";
-import KpiEmployeeDetailPage from "./pages/hr/KpiEmployeeDetailPage";
-import SupportTicketsPage from "./pages/support/SupportTicketsPage";
-import SuggestionsPage from "./pages/support/SuggestionsPage";
-import ContractsPage from "./pages/legal/ContractsPage";
-import CommercialReportsPage from "./pages/finance/CommercialReportsPage";
-import VoiceSearchPage from "./pages/tools/VoiceSearchPage";
-import RealEstatePage from "./pages/RealEstatePage";
-import AssetsPage from "./pages/AssetsPage";
-import MaintenancePage from "./pages/MaintenancePage";
-import MessagesPage from "./pages/MessagesPage";
-import JobCardsPage from "./pages/maintenance/JobCardsPage";
-import LegalCasesPage from "./pages/legal/LegalCasesPage";
-import AuditTrailPage from "./pages/admin/AuditTrailPage";
-import SettingsPage from "./pages/admin/SettingsPage";
-import AdminAccountsPage from "./pages/admin/AccountsPage";
 import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
-import ProductUnitsPage from "./pages/products/ProductUnitsPage";
-import SupplierGroupsPage from "./pages/parties/SupplierGroupsPage";
-import CustomerSuppliersPage from "./pages/parties/CustomerSuppliersPage";
-import CustomerSupplierLedgerPage from "./pages/parties/CustomerSupplierLedgerPage";
-import PosCustomersPage from "./pages/parties/PosCustomersPage";
-import OpeningStockPage from "./pages/parties/OpeningStockPage";
-import PosPage from "./pages/pos/PosPage";
-import PaymentPlansPage from "./pages/finance/PaymentPlansPage";
-import WarehouseSetupPage from "./pages/warehouse/slotting/WarehouseSetupPage";
+import { isMobileShellPath, isTemnaMobileApp } from "./lib/mobileAppShell";
 
-/* تحسين تحميل الحاويات + الذكاء الاصطناعي — تحميل متأخر لعدم إثقال الحزمة الرئيسية بمكتبات 3D */
+const NotFound = lazy(() => import("./pages/NotFound.tsx"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const SalesInvoicesPage = lazy(() => import("./pages/sales/SalesInvoicesPage"));
+const CustomersPage = lazy(() => import("./pages/sales/CustomersPage"));
+const PromissoryNotesPage = lazy(() => import("./pages/sales/PromissoryNotesPage"));
+const QuotesPage = lazy(() => import("./pages/sales/QuotesPage"));
+const ReturnsPage = lazy(() => import("./pages/sales/ReturnsPage"));
+const InstallmentsPage = lazy(() => import("./pages/sales/InstallmentsPage"));
+const ChecksPage = lazy(() => import("./pages/sales/ChecksPage"));
+const PurchaseInvoicesPage = lazy(() => import("./pages/purchases/PurchaseInvoicesPage"));
+const PurchaseInvoiceKindRedirect = lazy(() =>
+  import("./pages/purchases/PurchaseInvoicesPage").then((m) => ({ default: m.PurchaseInvoiceKindRedirect })),
+);
+const SuppliersPage = lazy(() => import("./pages/purchases/SuppliersPage"));
+const ShipmentsPage = lazy(() => import("./pages/purchases/ShipmentsPage"));
+const CustomsPage = lazy(() => import("./pages/purchases/CustomsPage"));
+const LCsPage = lazy(() => import("./pages/purchases/LCsPage"));
+const LandedCostPage = lazy(() => import("./pages/purchases/LandedCostPage"));
+const CurrencyPage = lazy(() => import("./pages/purchases/CurrencyPage"));
+const InventoryPage = lazy(() => import("./pages/warehouse/InventoryPage"));
+const ReceiptsPage = lazy(() => import("./pages/warehouse/ReceiptsPage"));
+const GoodsReceiptsPage = lazy(() => import("./pages/warehouse/GoodsReceiptsPage"));
+const DispatchPage = lazy(() => import("./pages/warehouse/DispatchPage"));
+const TransferPage = lazy(() => import("./pages/warehouse/TransferPage"));
+const WarehouseManagementPage = lazy(() => import("./pages/warehouse/WarehouseManagementPage"));
+const SerialNumbersPage = lazy(() => import("./pages/warehouse/SerialNumbersPage"));
+const ItemCardPage = lazy(() => import("./pages/warehouse/ItemCardPage"));
+const PendingSalesPage = lazy(() => import("./pages/sales/PendingSalesPage"));
+const PosDiscountRequestsPage = lazy(() => import("./pages/sales/PosDiscountRequestsPage"));
+const CustomerLedgerPage = lazy(() => import("./pages/sales/CustomerLedgerPage"));
+const SupplierLedgerPage = lazy(() => import("./pages/purchases/SupplierLedgerPage"));
+const ProductFormPage = lazy(() => import("./pages/warehouse/ProductFormPage"));
+const AllProductsPage = lazy(() => import("./pages/products/AllProductsPage"));
+const ProductOriginsPage = lazy(() => import("./pages/products/ProductOriginsPage"));
+const ProductCategoriesPage = lazy(() => import("./pages/products/ProductCategoriesPage"));
+const ProductBrandsPage = lazy(() => import("./pages/products/ProductBrandsPage"));
+const SalesGroupsPage = lazy(() => import("./pages/products/SalesGroupsPage"));
+const ProductPlacementPage = lazy(() => import("./pages/warehouse/ProductPlacementPage"));
+const ActivityBranchesPage = lazy(() => import("./pages/warehouse/ActivityBranchesPage"));
+const ProductTreePage = lazy(() => import("./pages/warehouse/ProductTreePage"));
+const ProductDetailCardPage = lazy(() => import("./pages/products/ProductDetailCardPage"));
+const ProductCardSelectPage = lazy(() => import("./pages/products/ProductCardSelectPage"));
+const StocktakePage = lazy(() => import("./pages/warehouse/StocktakePage"));
+const TreasuryPage = lazy(() => import("./pages/finance/TreasuryPage"));
+const FinanceAccountsPage = lazy(() => import("./pages/finance/AccountsPage"));
+const ExpensesPage = lazy(() => import("./pages/finance/ExpensesPage"));
+const FinancialReportsPage = lazy(() => import("./pages/finance/FinancialReportsPage"));
+const JournalEntriesPage = lazy(() => import("./pages/finance/JournalEntriesPage"));
+const AccountsTreeMapPage = lazy(() => import("./pages/finance/AccountsTreeMapPage"));
+const EmployeesPage = lazy(() => import("./pages/hr/EmployeesPage"));
+const EmployeeFormPage = lazy(() => import("./pages/hr/EmployeeFormPage"));
+const EmployeeDetailPage = lazy(() => import("./pages/hr/EmployeeDetailPage"));
+const DepartmentsPage = lazy(() => import("./pages/hr/DepartmentsPage"));
+const AttendancePage = lazy(() => import("./pages/hr/AttendancePage"));
+const AttendanceTodayPage = lazy(() => import("./pages/hr/AttendanceTodayPage"));
+const PayrollPage = lazy(() => import("./pages/hr/PayrollPage"));
+const PayrollGooglePage = lazy(() => import("./pages/hr/PayrollGooglePage"));
+const GoogleSheetsLinkPage = lazy(() => import("./pages/hr/GoogleSheetsLinkPage"));
+const PayrollCommissionPage = lazy(() => import("./pages/hr/PayrollCommissionPage"));
+const PayrollAnnualPage = lazy(() => import("./pages/hr/PayrollAnnualPage"));
+const PayrollReportsPage = lazy(() => import("./pages/hr/PayrollReportsPage"));
+const PayrollDebtsPage = lazy(() => import("./pages/hr/PayrollDebtsPage"));
+const LeavesPage = lazy(() => import("./pages/hr/LeavesPage"));
+const TasksPage = lazy(() => import("./pages/hr/TasksPage"));
+const AttendanceFormPage = lazy(() => import("./pages/hr/AttendanceFormPage"));
+const ShiftsPage = lazy(() => import("./pages/hr/ShiftsPage"));
+const ShiftFormPage = lazy(() => import("./pages/hr/ShiftFormPage"));
+const WorkLocationsPage = lazy(() => import("./pages/hr/WorkLocationsPage"));
+const WorkLocationFormPage = lazy(() => import("./pages/hr/WorkLocationFormPage"));
+const LeavePolicyPage = lazy(() => import("./pages/hr/LeavePolicyPage"));
+const LeaveFormPage = lazy(() => import("./pages/hr/LeaveFormPage"));
+const HolidaysPolicyPage = lazy(() => import("./pages/hr/HolidaysPolicyPage"));
+const HolidayPeriodFormPage = lazy(() => import("./pages/hr/HolidayPeriodFormPage"));
+const DepartmentFormPage = lazy(() => import("./pages/hr/DepartmentFormPage"));
+const TaskFormPage = lazy(() => import("./pages/hr/TaskFormPage"));
+const TaskDetailPage = lazy(() => import("./pages/hr/TaskDetailPage"));
+const TaskCategoriesPage = lazy(() => import("./pages/hr/TaskCategoriesPage"));
+const KpisPage = lazy(() => import("./pages/hr/KpisPage"));
+const KpiEmployeeDetailPage = lazy(() => import("./pages/hr/KpiEmployeeDetailPage"));
+const SupportTicketsPage = lazy(() => import("./pages/support/SupportTicketsPage"));
+const SuggestionsPage = lazy(() => import("./pages/support/SuggestionsPage"));
+const ContractsPage = lazy(() => import("./pages/legal/ContractsPage"));
+const CommercialReportsPage = lazy(() => import("./pages/finance/CommercialReportsPage"));
+const VoiceSearchPage = lazy(() => import("./pages/tools/VoiceSearchPage"));
+const RealEstatePage = lazy(() => import("./pages/RealEstatePage"));
+const AssetsPage = lazy(() => import("./pages/AssetsPage"));
+const MaintenancePage = lazy(() => import("./pages/MaintenancePage"));
+const MessagesPage = lazy(() => import("./pages/MessagesPage"));
+const JobCardsPage = lazy(() => import("./pages/maintenance/JobCardsPage"));
+const LegalCasesPage = lazy(() => import("./pages/legal/LegalCasesPage"));
+const AuditTrailPage = lazy(() => import("./pages/admin/AuditTrailPage"));
+const SettingsPage = lazy(() => import("./pages/admin/SettingsPage"));
+const AdminAccountsPage = lazy(() => import("./pages/admin/AccountsPage"));
+const ProductUnitsPage = lazy(() => import("./pages/products/ProductUnitsPage"));
+const SupplierGroupsPage = lazy(() => import("./pages/parties/SupplierGroupsPage"));
+const CustomerSuppliersPage = lazy(() => import("./pages/parties/CustomerSuppliersPage"));
+const CustomerSupplierLedgerPage = lazy(() => import("./pages/parties/CustomerSupplierLedgerPage"));
+const PosCustomersPage = lazy(() => import("./pages/parties/PosCustomersPage"));
+const OpeningStockPage = lazy(() => import("./pages/parties/OpeningStockPage"));
+const PosPage = lazy(() => import("./pages/pos/PosPage"));
+const PaymentPlansPage = lazy(() => import("./pages/finance/PaymentPlansPage"));
+const WarehouseSetupPage = lazy(() => import("./pages/warehouse/slotting/WarehouseSetupPage"));
 const ContainerDashboardPage = lazy(() => import("./pages/containers/ContainerDashboardPage"));
 const LoadingShipmentsPage = lazy(() => import("./pages/containers/LoadingShipmentsPage"));
 const NewOptimizationPage = lazy(() => import("./pages/containers/NewOptimizationPage"));
@@ -150,7 +157,7 @@ function pathAllowed(pathname: string, allowed: string[]) {
 }
 
 function RoleRouteGuard({ children }: { children: ReactNode }) {
-  const { isEmployeePortal, isHrPortal, loading, permissions } = useAuth();
+  const { isEmployeePortal, isHrPortal, loading, permissions, accessScope } = useAuth();
   const location = useLocation();
   if (loading) {
     return (
@@ -161,16 +168,25 @@ function RoleRouteGuard({ children }: { children: ReactNode }) {
   }
   if (isEmployeePortal) {
     if (location.pathname === "/") {
-      return <Navigate to="/home" replace />;
+      return <Navigate to="/hr/attendance" replace />;
     }
     if (!pathAllowed(location.pathname, EMPLOYEE_PORTAL_PATHS)) {
+      return <Navigate to="/hr/attendance" replace />;
+    }
+    return <>{children}</>;
+  }
+  if (isTemnaMobileApp()) {
+    if (location.pathname === "/") {
+      return <Navigate to="/home" replace />;
+    }
+    if (!isMobileShellPath(location.pathname)) {
       return <Navigate to="/home" replace />;
     }
     return <>{children}</>;
   }
   if (isHrPortal) {
-    if (!staffCanAccessPath(location.pathname, permissions)) {
-      return <Navigate to={firstAllowedStaffPath(permissions)} replace />;
+    if (!staffCanAccessPath(location.pathname, permissions, accessScope)) {
+      return <Navigate to={firstAllowedStaffPath(permissions, accessScope)} replace />;
     }
     return <>{children}</>;
   }
@@ -230,6 +246,7 @@ function ProtectedRoutes() {
         <Route path="/sales/pos/invoices/new" element={<SalesInvoicesPage channel="pos" />} />
         <Route path="/sales/pos/invoices/:invoiceId/edit" element={<SalesInvoicesPage channel="pos" />} />
         <Route path="/sales/pos/invoices" element={<SalesInvoicesPage channel="pos" />} />
+        <Route path="/sales/pos/discounts" element={<AdminOnlyRoute><PosDiscountRequestsPage /></AdminOnlyRoute>} />
         <Route path="/sales/pos/customers" element={<PosCustomersPage />} />
         <Route path="/sales/pos" element={<PosPage />} />
         {/* Parties */}
@@ -258,9 +275,15 @@ function ProtectedRoutes() {
         <Route path="/products/sales-groups" element={<SalesGroupsPage />} />
         <Route path="/products" element={<Navigate to="/products/all" replace />} />
         {/* Purchases */}
-        <Route path="/purchases/invoices/new" element={<PurchaseInvoicesPage />} />
-        <Route path="/purchases/invoices/:invoiceId/edit" element={<PurchaseInvoicesPage />} />
-        <Route path="/purchases/invoices" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/local/new" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/import/new" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/local/:invoiceId/edit" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/import/:invoiceId/edit" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/local" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/import" element={<PurchaseInvoicesPage />} />
+        <Route path="/purchases/invoices/new" element={<Navigate to="/purchases/invoices/local/new" replace />} />
+        <Route path="/purchases/invoices/:invoiceId/edit" element={<PurchaseInvoiceKindRedirect />} />
+        <Route path="/purchases/invoices" element={<Navigate to="/purchases/invoices/local" replace />} />
         <Route path="/purchases/suppliers" element={<Navigate to="/parties/suppliers" replace />} />
         <Route path="/purchases/suppliers/:id/ledger" element={<SupplierLedgerPage />} />
         <Route path="/purchases/shipments" element={<ShipmentsPage />} />
@@ -271,6 +294,7 @@ function ProtectedRoutes() {
         {/* Warehouse */}
         <Route path="/warehouse/inventory" element={<InventoryPage />} />
         <Route path="/warehouse/receipts" element={<ReceiptsPage />} />
+        <Route path="/warehouse/goods-receipts" element={<GoodsReceiptsPage />} />
         <Route path="/warehouse/dispatch" element={<DispatchPage />} />
         <Route path="/warehouse/transfer" element={<TransferPage />} />
         <Route path="/warehouse/catalog/new" element={<ProductFormPage />} />
@@ -328,12 +352,15 @@ function ProtectedRoutes() {
         <Route path="/hr/payroll/annual" element={<PayrollAnnualPage />} />
         <Route path="/hr/payroll/reports" element={<PayrollReportsPage />} />
         <Route path="/hr/debts" element={<PayrollDebtsPage />} />
+        <Route path="/hr/google-sheets" element={<GoogleSheetsLinkPage />} />
         <Route path="/hr/payroll-2" element={<PayrollGooglePage />} />
         <Route path="/hr/payroll" element={<PayrollPage />} />
         <Route path="/hr/leaves" element={<LeavesPage />} />
         <Route path="/hr/tasks/new" element={<TaskFormPage />} />
         <Route path="/hr/tasks/:taskId/edit" element={<TaskFormPage />} />
+        <Route path="/hr/tasks/:taskId" element={<TaskDetailPage />} />
         <Route path="/hr/tasks" element={<TasksPage />} />
+        <Route path="/hr/task-categories" element={<TaskCategoriesPage />} />
         <Route path="/hr/kpis/:employeeId" element={<KpiEmployeeDetailPage />} />
         <Route path="/hr/kpis" element={<KpisPage />} />
         {/* Support & Maintenance */}

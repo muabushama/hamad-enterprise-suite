@@ -5,8 +5,8 @@ import { GOOGLE_NET_HEADER_DEFAULT, GOOGLE_SYSTEM_COLUMNS } from "@/lib/googlePa
 import { isRedSheetColor, isYellowSheetColor } from "@/lib/sheetColors";
 import { loadEmployees, nextEmployeeId, saveEmployees, sanitizeEmployeesStorageValue, type StoredEmployee } from "@/lib/employeesStorage";
 import { purgeEmployeesLocally } from "@/lib/hrEmployeePurge";
-import { HR_PURGED_EMPLOYEES_KEY, isEmployeePurged, mergePurgedStorageValue } from "@/lib/hrPurgedEmployees";
-import { ensureEmployeesFromPayrollRows } from "@/lib/payrollEmployeeEnsure";
+import { HR_PURGED_EMPLOYEES_KEY, isEmployeePurged, mergePurgedStorageValue, unmarkEmployeesPurged } from "@/lib/hrPurgedEmployees";
+import { ensureEmployeesFromGooglePayroll, ensureEmployeesFromPayrollRows } from "@/lib/payrollEmployeeEnsure";
 import { buildSalaryLedger, dailySalaryOf, systemColumnValues } from "@/lib/employeeSalaryLedger";
 import { loadAdvanceRequests, saveAdvanceRequests, type AdvanceRequest } from "@/lib/payrollAdvances";
 import { loadEmployeeDebts, saveEmployeeDebts, type EmployeeDebt } from "@/lib/payrollIslamStorage";
@@ -196,6 +196,18 @@ describe("permanent purge of red-row employees", () => {
     expect(nextEmployeeId(loadEmployees([]))).toBe("EMP-092");
   });
 
+  it("a live sheet row restores the missing employee file", () => {
+    purgeEmployeesLocally([{ employeeId: "EMP-091" }]);
+    const created = ensureEmployeesFromPayrollRows(
+      [{ id: "EMP-091", employeeId: "EMP-091", code: "EMP-091", name: "عبد الحميد تست", baseSalary: "2000" }],
+      { fromLiveSheet: true },
+    );
+    expect(created[0]?.id).toBe("EMP-091");
+    expect(created[0]?.name).toBe("عبد الحميد تست");
+    expect(isEmployeePurged("EMP-091")).toBe(false);
+    expect(loadEmployees([]).map((emp) => emp.id).sort()).toEqual(["EMP-090", "EMP-091"]);
+  });
+
   it("keeps the blacklist when an older cloud value arrives", () => {
     purgeEmployeesLocally([{ employeeId: "EMP-091" }]);
     const merged = JSON.parse(mergePurgedStorageValue(JSON.stringify({ updatedAtMs: 1, ids: { "EMP-500": 1 } }))) as {
@@ -204,6 +216,154 @@ describe("permanent purge of red-row employees", () => {
     expect(Object.keys(merged.ids).sort()).toEqual(["EMP-091", "EMP-500"]);
     localStorage.setItem(HR_PURGED_EMPLOYEES_KEY, JSON.stringify(merged));
     expect(isEmployeePurged("EMP-500")).toBe(true);
+  });
+
+  it("does not restore a revived sheet employee from an older cloud blacklist", () => {
+    purgeEmployeesLocally([{ employeeId: "EMP-091" }]);
+    unmarkEmployeesPurged(["EMP-091"]);
+    expect(isEmployeePurged("EMP-091")).toBe(false);
+    localStorage.setItem(
+      HR_PURGED_EMPLOYEES_KEY,
+      mergePurgedStorageValue(JSON.stringify({ updatedAtMs: 1, ids: { "EMP-091": 1, "EMP-500": 1 } })),
+    );
+    expect(isEmployeePurged("EMP-091")).toBe(false);
+    expect(isEmployeePurged("EMP-500")).toBe(true);
+  });
+});
+
+describe("employees list from google payroll rows", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    saveGooglePayrollRun({
+      periodKey: PERIOD,
+      status: "review",
+      spreadsheetId: "sheet_test",
+      sheetId: TEMNA_SHEET_HEADER.sheetId,
+      sheetTab: TEMNA_SHEET_HEADER.title,
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [
+        sheetRow({
+          id: "EMP-059",
+          employeeId: "EMP-059",
+          payrollRowId: "grow_ah",
+          code: "EMP-059",
+          name: "عبد الحميد تست",
+          sheetRow: 21,
+        }),
+      ],
+    });
+  });
+
+  it("creates عبد الحميد تست when the sheet has the row and employees does not", () => {
+    expect(loadEmployees([])).toEqual([]);
+    const created = ensureEmployeesFromGooglePayroll();
+    expect(created.some((emp) => emp?.id === "EMP-059" && emp.name === "عبد الحميد تست")).toBe(true);
+    expect(loadEmployees([]).find((emp) => emp.id === "EMP-059")?.name).toBe("عبد الحميد تست");
+  });
+
+  it("does not spawn employees from synthetic sheet ids", () => {
+    saveGooglePayrollRun({
+      periodKey: PERIOD,
+      status: "review",
+      spreadsheetId: "sheet_test",
+      sheetId: TEMNA_SHEET_HEADER.sheetId,
+      sheetTab: TEMNA_SHEET_HEADER.title,
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [
+        sheetRow({
+          id: "grow_x",
+          employeeId: "",
+          payrollRowId: "grow_x",
+          code: "grow_x",
+          name: "",
+          sheetRow: 30,
+        }),
+      ],
+    });
+    ensureEmployeesFromGooglePayroll();
+    expect(loadEmployees([])).toEqual([]);
+  });
+
+  it("adds تمنا تجريبي as a new employee when EMP-038 already belongs to someone else", () => {
+    saveEmployees([
+      {
+        id: "EMP-038",
+        name: "محمد مصطفى الحاج",
+        department: "الحسابات",
+        position: "محاسب",
+        phone: "",
+        salary: "3000",
+        joinDate: "2026-10-03",
+        status: "active",
+        salaryCode: "EMP-038",
+      },
+    ]);
+    saveGooglePayrollRun({
+      periodKey: PERIOD,
+      status: "review",
+      spreadsheetId: "sheet_test",
+      sheetId: TEMNA_SHEET_HEADER.sheetId,
+      sheetTab: TEMNA_SHEET_HEADER.title,
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [
+        sheetRow({
+          id: "EMP-038",
+          employeeId: "EMP-038",
+          code: "EMP-038",
+          name: "تمنا تجريبي",
+          jobTitle: "موظف تجريبي",
+          baseSalary: "9000",
+          computed: { baseSalary: "9000", insuredSalary: "12000" },
+          sheetRow: 18,
+        }),
+        sheetRow({
+          id: "EMP-059",
+          employeeId: "EMP-059",
+          code: "EMP-059",
+          name: "عبد الحميد تست",
+          jobTitle: "عامل",
+          baseSalary: "0",
+          computed: { baseSalary: "0" },
+          sheetRow: 21,
+        }),
+      ],
+    });
+    ensureEmployeesFromGooglePayroll();
+    const list = loadEmployees([]);
+    expect(list.find((emp) => emp.id === "EMP-038")?.name).toBe("محمد مصطفى الحاج");
+    expect(list.find((emp) => emp.name === "تمنا تجريبي")?.position).toBe("موظف تجريبي");
+    expect(list.find((emp) => emp.name === "تمنا تجريبي")?.salary).toBe("9000");
+    const hamid = list.find((emp) => emp.name === "عبد الحميد تست");
+    expect(hamid?.id).toBe("EMP-059");
+    expect(hamid?.position).toBe("عامل");
+  });
+
+  it("creates عبد الحميد تست from a named sheet row even without employee_id", () => {
+    saveGooglePayrollRun({
+      periodKey: PERIOD,
+      status: "review",
+      spreadsheetId: "sheet_test",
+      sheetId: TEMNA_SHEET_HEADER.sheetId,
+      sheetTab: TEMNA_SHEET_HEADER.title,
+      syncVersion: 1,
+      syncStatus: "SYNCED",
+      rows: [
+        sheetRow({
+          id: "grow_ah",
+          employeeId: "",
+          payrollRowId: "grow_ah",
+          code: "",
+          name: "عبد الحميد تست",
+          sheetRow: 21,
+        }),
+      ],
+    });
+    const created = ensureEmployeesFromGooglePayroll();
+    expect(created.some((emp) => emp?.name === "عبد الحميد تست")).toBe(true);
+    expect(loadEmployees([]).some((emp) => emp.name === "عبد الحميد تست")).toBe(true);
   });
 });
 
@@ -268,6 +428,15 @@ describe("red rows are ignored until deleted from the sheet", () => {
     expect(loadEmployees([]).map((emp) => emp.id)).toEqual(["EMP-090"]);
     expect(run.redRows).toEqual([]);
     expect(run.rows.map((row) => row.employeeId)).toEqual(["EMP-090"]);
+  });
+
+  it("a non-red sheet row brings a purged employee back to the employees list", async () => {
+    purgeEmployeesLocally([{ employeeId: "EMP-091" }]);
+    expect(loadEmployees([]).map((emp) => emp.id)).toEqual(["EMP-090"]);
+    vi.mocked(readGooglePayrollSpreadsheet).mockResolvedValueOnce(remote([line090, line091], ["", ""], "2026-10-07T10:10:00.000Z"));
+    await pullGooglePayroll(PERIOD, "test", { apply: true });
+    expect(isEmployeePurged("EMP-091")).toBe(false);
+    expect(loadEmployees([]).map((emp) => emp.id).sort()).toEqual(["EMP-090", "EMP-091"]);
   });
 
   it("removing the red color brings the row back", async () => {
@@ -343,14 +512,12 @@ describe("salary ledger", () => {
     expect(ledger.sheetMonthly).toBe(10000);
     expect(ledger.advanceDeductions.map((line) => line.amount)).toEqual([200]);
     expect(ledger.advanceDeductions[0].text).toContain("من المرتب الشهري");
-    expect(ledger.kpiDeductions).toHaveLength(1);
-    expect(ledger.kpiDeductions[0]).toMatchObject({ kind: "workErrors", amount: 150 });
-    expect(ledger.kpiDeductions[0].text).toMatch(/^تم خصم .+ من المرتب الشهري بسبب أخطاء العمل — تأخير تسليم$/);
-    expect(ledger.taskBonuses.map((line) => line.amount)).toEqual([300]);
-    expect(ledger.kpiNet).toBe(150);
-    expect(ledger.finalMonthly).toBe(10000 - 200 - 150 + 300);
+    expect(ledger.kpiDeductions).toEqual([]);
+    expect(ledger.taskBonuses).toEqual([]);
+    expect(ledger.kpiNet).toBe(0);
+    expect(ledger.finalMonthly).toBe(10000 - 200);
     expect(systemColumnValues(PERIOD, [sheetRow({})])).toEqual([
-      { employeeId: "EMP-090", sys_advances: 200, sys_kpi: 150 },
+      { employeeId: "EMP-090", sys_advances: 200, sys_kpi: 0 },
     ]);
   });
 
@@ -363,7 +530,7 @@ describe("salary ledger", () => {
       reviewedBy: "admin",
       taskBonus: { mode: "percent", value: 5 },
     });
-    expect(buildSalaryLedger("EMP-090", PERIOD, { row: null }).totalBonuses).toBe(150);
+    expect(buildSalaryLedger("EMP-090", PERIOD, { row: null }).totalBonuses).toBe(0);
   });
 });
 

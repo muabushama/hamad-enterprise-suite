@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FormCard } from "@/components/FormCard";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -53,6 +54,7 @@ export default function DepartmentFormPage() {
   const deptId = editMatch?.params.deptId;
 
   const [name, setName] = useState("");
+  const [responsibilities, setResponsibilities] = useState("");
   const [parentId, setParentId] = useState<string | null>(null);
   const [memberIds, setMemberIds] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
@@ -75,6 +77,7 @@ export default function DepartmentFormPage() {
     const all = loadDepartments(DEFAULT_DEPARTMENTS);
     if (isNew) {
       setName("");
+      setResponsibilities("");
       setParentId(parentFromUrl && all.some((n) => n.id === parentFromUrl) ? parentFromUrl : null);
       setMemberIds([]);
       setReady(true);
@@ -91,6 +94,7 @@ export default function DepartmentFormPage() {
       return;
     }
     setName(row.name);
+    setResponsibilities(row.responsibilities || "");
     setParentId(row.parentId);
     const emps = loadEmployees(DEFAULT_EMPLOYEES);
     setMemberIds(
@@ -108,13 +112,13 @@ export default function DepartmentFormPage() {
     let savedId = deptId;
     if (isNew) {
       savedId = newDeptId();
-      saveDepartments([...all, { id: savedId, name: name.trim(), parentId: parentId || null }]);
+      saveDepartments([...all, { id: savedId, name: name.trim(), parentId: parentId || null, responsibilities: responsibilities.trim() || undefined }]);
       toast.success("تم إضافة القسم");
     } else if (deptId) {
       let nextParent = parentId;
       if (nextParent === deptId) nextParent = null;
       saveDepartments(
-        all.map((n) => (n.id === deptId ? { ...n, name: name.trim(), parentId: nextParent } : n))
+        all.map((n) => (n.id === deptId ? { ...n, name: name.trim(), parentId: nextParent, responsibilities: responsibilities.trim() || undefined } : n))
       );
       toast.success("تم حفظ القسم");
     }
@@ -163,6 +167,15 @@ export default function DepartmentFormPage() {
           <div>
             <Label>اسم القسم</Label>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div>
+            <Label>المسؤوليات التابعة</Label>
+            <Textarea
+              rows={3}
+              value={responsibilities}
+              onChange={(e) => setResponsibilities(e.target.value)}
+              placeholder="مثال: استلام البضاعة، جرد المخزن، حركة الأذون"
+            />
           </div>
           <div>
             <Label>القسم الأساسي (اختياري)</Label>

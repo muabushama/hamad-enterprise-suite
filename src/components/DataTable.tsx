@@ -71,7 +71,7 @@ export function DataTable({
           data.map((row, i) => (
             <article
               key={rowKey(row, i)}
-              className={`erp-mobile-card rounded-xl border bg-card p-4 shadow-sm ${onRowClick ? "cursor-pointer" : ""}`}
+              className={`erp-mobile-card rounded-2xl border bg-card p-4 shadow-[0_8px_24px_rgba(15,40,80,0.05)] ${onRowClick ? "cursor-pointer" : ""}`}
               onClick={() => onRowClick?.(row)}
             >
               <dl className="space-y-3">
@@ -92,7 +92,7 @@ export function DataTable({
                       <dd
                         className={
                           actions
-                            ? "flex flex-wrap gap-2"
+                            ? "erp-row-actions flex flex-wrap gap-2"
                             : "min-w-0 text-sm font-medium leading-6 break-words [overflow-wrap:break-word] [word-break:normal] [&>*]:max-w-none [&>*]:whitespace-normal"
                         }
                         onClick={actions ? (e) => e.stopPropagation() : undefined}
@@ -108,12 +108,12 @@ export function DataTable({
         )}
       </div>
 
-      <div className="hidden overflow-x-auto rounded-xl border bg-card md:block">
+      <div className="hidden overflow-hidden rounded-2xl border border-sky-100/80 bg-card shadow-[0_10px_32px_rgba(15,40,80,0.06)] md:block">
         <Table>
           <TableHeader>
-            <TableRow className="data-table-header hover:bg-transparent">
+            <TableRow className="data-table-header border-0 hover:bg-transparent">
               {columns.map((col, i) => (
-                <TableHead key={col.key} className={`text-right font-semibold ${colHead(i)}`}>
+                <TableHead key={col.key} className={`text-right font-bold first:rounded-tr-2xl last:rounded-tl-2xl ${isActionsColumn(col) ? "min-w-[10.5rem]" : ""} ${colHead(i)}`}>
                   {col.label}
                 </TableHead>
               ))}
@@ -130,11 +130,11 @@ export function DataTable({
               data.map((row, i) => (
                 <TableRow
                   key={rowKey(row, i)}
-                  className={`transition-colors hover:brightness-95 ${onRowClick ? "cursor-pointer" : ""}`}
+                  className={`border-sky-50 transition-colors ${onRowClick ? "cursor-pointer" : ""}`}
                   onClick={() => onRowClick?.(row)}
                 >
                   {columns.map((col, ci) => (
-                    <TableCell key={col.key} className={colCell(ci)}>
+                    <TableCell key={col.key} className={`${colCell(ci)} ${isActionsColumn(col) ? "erp-row-actions align-middle" : ""}`}>
                       {col.render ? col.render(row[col.key], row) : row[col.key]}
                     </TableCell>
                   ))}

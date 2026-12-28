@@ -18,6 +18,8 @@ import {
   type HolidayKind,
 } from "@/lib/hrPolicyStorage";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { logOps } from "@/lib/opsAudit";
+import { useAuth } from "@/hooks/useAuth";
 
 const KIND_LABELS: Record<HolidayKind, string> = {
   "eid-fitr": "عيد الفطر",
@@ -28,6 +30,8 @@ const KIND_LABELS: Record<HolidayKind, string> = {
 
 export default function HolidayPeriodFormPage() {
   const navigate = useNavigate();
+  const { employeeName, hrStaffName, displayEmail } = useAuth();
+  const actor = employeeName || hrStaffName || displayEmail || "admin";
   const isNew = !!useMatch({ path: "/hr/employees/holidays/period/new", end: true });
   const editMatch = useMatch({ path: "/hr/employees/holidays/period/:periodId/edit", end: true });
   const periodId = editMatch?.params.periodId;
@@ -37,6 +41,7 @@ export default function HolidayPeriodFormPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [salaryMultiplierIfWorked, setSalaryMultiplierIfWorked] = useState("2");
+  const [isWorkDay, setIsWorkDay] = useState(false);
   const [isCaused, setIsCaused] = useState(false);
   const [employeeIds, setEmployeeIds] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
@@ -50,6 +55,7 @@ export default function HolidayPeriodFormPage() {
       setStartDate("");
       setEndDate("");
       setSalaryMultiplierIfWorked("2");
+      setIsWorkDay(false);
       setIsCaused(false);
       setEmployeeIds([]);
       setReady(true);
@@ -70,6 +76,7 @@ export default function HolidayPeriodFormPage() {
     setStartDate(row.startDate);
     setEndDate(row.endDate);
     setSalaryMultiplierIfWorked(String(row.salaryMultiplierIfWorked));
+    setIsWorkDay(row.isWorkDay === true);
     const ids = row.employeeIds ?? [];
     setEmployeeIds(ids);
     setIsCaused(ids.length > 0);
@@ -104,6 +111,7 @@ export default function HolidayPeriodFormPage() {
       startDate,
       endDate,
       salaryMultiplierIfWorked: mult,
+      isWorkDay,
       employeeIds: isCaused ? employeeIds : undefined,
       employeeNames: isCaused ? names : undefined,
     };
@@ -116,6 +124,13 @@ export default function HolidayPeriodFormPage() {
       ...pol,
       companyHolidays: nextList,
       holidaySalaryMultiplier: Math.max(pol.holidaySalaryMultiplier, maxM),
+    });
+    logOps({
+      module: "العطلات",
+      action: isNew ? "إضافة" : "تعديل",
+      recordId: row.id,
+      by: actor,
+      summary: `${isNew ? "إضافة" : "تعديل"} عطلة ${row.name}`,
     });
     toast.success("تم حفظ فترة العطلة");
     navigate("/hr/employees/holidays");
@@ -178,7 +193,14 @@ export default function HolidayPeriodFormPage() {
               value={salaryMultiplierIfWorked}
               onChange={(e) => setSalaryMultiplierIfWorked(e.target.value)}
             />
-            <p className="text-xs text-muted-foreground mt-1">القيمة 2 تعني أن يوم العمل يُحسب كيومَي راتب.</p>
+            <p className="text-xs text-muted-foreground mt-1">1 = يوم بيوم (أجر عادي). 2 = حافز اليوم بيومين. لا يُخصم من المرتب إن لم يُعمل.</p>
+          </div>
+          <div className="flex items-center justify-between rounded-lg border p-3">
+            <div>
+              <Label>يوم عمل؟</Label>
+              <p className="text-xs text-muted-foreground">لو متوقف تُعامل العطلة كراحة مدفوعة مثل الجمعة ولا تُحسب غياباً</p>
+            </div>
+            <Switch checked={isWorkDay} onCheckedChange={setIsWorkDay} />
           </div>
           <div className="flex items-center justify-between rounded-lg border p-3">
             <div>

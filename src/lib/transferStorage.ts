@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { ERP_SYNC_TOMBSTONE_KEY, parseTombstoneMap } from "@/lib/cloudSyncMerge";
 
 const KEY = "erp_transfers_v1";
 
@@ -85,9 +86,79 @@ export function saveTransfers(rows: TransferRow[]) {
 /** توليد معرفات TRF-### متتابعة دون الاعتماد على طول القائمة فقط */
 export function nextTransferIds(count: number, existing: TransferRow[]): string[] {
   let max = 0;
-  for (const t of existing) {
-    const m = /^TRF-(\d+)$/i.exec(t.id);
+  const bump = (id: string) => {
+    const m = /^TRF-(\d+)$/i.exec(id);
     if (m) max = Math.max(max, parseInt(m[1], 10));
+  };
+  for (const t of existing) bump(t.id);
+  try {
+    const dead = Object.keys(parseTombstoneMap(localStorage.getItem(ERP_SYNC_TOMBSTONE_KEY))[KEY] || {});
+    for (const id of dead) bump(id);
+  } catch {
+    /* شواهد الحذف اختيارية */
   }
   return Array.from({ length: count }, (_, i) => `TRF-${String(max + 1 + i).padStart(3, "0")}`);
+}
+
+/** كود عملية النقل اللي يظهر في المهام — TO-001 */
+export function nextTransferOrderId(existing: TransferRow[]): string {
+  let max = 0;
+  for (const t of existing) {
+    const m = /^TO-(\d+)$/i.exec(String(t.transferOrderId || ""));
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return `TO-${String(max + 1).padStart(3, "0")}`;
+}
+
+export function transferOperationCode(row: TransferRow): string {
+  return String(row.transferOrderId || row.id).trim();
+}
+
+export type TransferOperation = {
+  code: string;
+  lines: TransferRow[];
+  fromWarehouse: string;
+  toWarehouse: string;
+  date: string;
+  status: TransferPermitStatus;
+  summary: string;
+};
+
+function worstPermitStatus(lines: TransferRow[]): TransferPermitStatus {
+  const statuses = lines.map((l) => l.permitStatus || "executed");
+  if (statuses.every((s) => s === "cancelled")) return "cancelled";
+  if (statuses.every((s) => s === "executed")) return "executed";
+  if (statuses.includes("approved")) return "approved";
+  return "draft";
+}
+
+export function groupTransferOperations(rows: TransferRow[] = loadTransfers()): TransferOperation[] {
+  const map = new Map<string, TransferRow[]>();
+  for (const row of rows) {
+    const code = transferOperationCode(row);
+    const list = map.get(code) || [];
+    list.push(row);
+    map.set(code, list);
+  }
+  return [...map.entries()].map(([code, lines]) => {
+    const first = lines[0];
+    const filled = lines.filter((l) => String(l.item || "").trim() && l.qty > 0);
+    return {
+      code,
+      lines,
+      fromWarehouse: first.fromWarehouse,
+      toWarehouse: first.toWarehouse,
+      date: first.date,
+      status: worstPermitStatus(lines),
+      summary: filled.length
+        ? filled.map((l) => `${l.item} × ${l.qty}`).join("، ")
+        : "بانتظار تفاصيل المهمة",
+    };
+  });
+}
+
+export function findTransferOperation(code: string, rows: TransferRow[] = loadTransfers()): TransferOperation | undefined {
+  const wanted = String(code || "").trim();
+  if (!wanted) return undefined;
+  return groupTransferOperations(rows).find((op) => op.code === wanted);
 }

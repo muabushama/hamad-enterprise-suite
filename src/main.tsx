@@ -9,8 +9,11 @@ import { purgeSeedSerials } from "@/lib/serialsStorage";
 import { runSalaryRepair } from "@/lib/salaryRepair";
 import { migratePlaintextPasswords } from "@/lib/passwordMigration";
 import { purgeDefaultSeedEmployeesFromStorage } from "@/lib/employeesStorage";
-import { purgeDefaultSeedCatalogFromStorage } from "@/lib/productCatalogStorage";
+import { purgeDefaultSeedCatalogFromStorage, recoverCatalogFromLocalBackup } from "@/lib/productCatalogStorage";
 import { applyMandatoryProductsReset } from "@/lib/productsReset";
+import { purgeRememberedLogin } from "@/lib/loginRemember";
+import { installLiveReleaseWatch } from "@/lib/liveRelease";
+import { isTemnaMobileApp } from "@/lib/mobileAppShell";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
 /** لو المتصفح ماسك نسخة قديمة من التطبيق، الملفات المجزأة تختفي بعد كل نشر — نحدّث الصفحة مرة واحدة */
@@ -32,11 +35,6 @@ window.addEventListener("vite:preloadError", (event) => {
   reloadStaleBundleOnce();
 });
 
-if ("serviceWorker" in navigator) {
-  void navigator.serviceWorker.getRegistrations().then((regs) => {
-    for (const reg of regs) void reg.unregister();
-  });
-}
 
 function isIslamSheetPlaceholder(row: { name?: string }) {
   return /^موظف\s+\d+$/.test(String(row?.name || "").trim());
@@ -101,8 +99,11 @@ function bootLocalData() {
   purgeDefaultSeedEmployeesFromStorage();
   purgeDefaultSeedCatalogFromStorage();
   applyMandatoryProductsReset();
-  runAccountingDataMigration();
+  recoverCatalogFromLocalBackup();
   ensureStandardSaleUnits();
+  purgeRememberedLogin();
+  if (isTemnaMobileApp()) return;
+  runAccountingDataMigration();
   if (localStorage.getItem("erp_serials_seed_purged_v1") !== "1") {
     purgeSeedSerials();
     localStorage.setItem("erp_serials_seed_purged_v1", "1");
@@ -114,6 +115,8 @@ function bootLocalData() {
 // المزامنة قد تجلب نسخة تالفة من جهاز آخر بعد الإقلاع
 window.addEventListener("erp-cloud-data-updated", () => {
   clearIslamSheetSeed();
+  purgeRememberedLogin();
+  purgeDefaultSeedCatalogFromStorage();
   void migratePlaintextPasswords().catch(() => undefined);
 });
 
@@ -131,3 +134,5 @@ void migratePlaintextPasswords().catch((error) => {
 void initializeCloudSync().catch((error) => {
   console.warn("[boot] cloud sync failed", error);
 });
+
+installLiveReleaseWatch();

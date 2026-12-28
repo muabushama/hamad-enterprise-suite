@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { StatCard } from "@/components/StatCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,14 +40,23 @@ import {
   DEFAULT_INVENTORY,
   type InventoryItem,
 } from "@/lib/inventoryStorage";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { filterWarehousesByScope } from "@/lib/accessScope";
+import { useAuth } from "@/hooks/useAuth";
 
 export default function WarehouseManagementPage() {
+  const { isAdmin, accessScope } = useAuth();
   // احسب الإشغال عند التحميل حتى لا تبقى النسبة 0 بعد التسكين
   const [warehouses, setWarehouses] = useState<Warehouse[]>(() => {
     ensureBranchWarehouseSync();
     return recomputeWarehouseOccupancy();
   });
   const [activityBranches, setActivityBranches] = useState(() => loadActivityBranches());
+  const employees = useMemo(
+    () => loadEmployees(DEFAULT_EMPLOYEES).filter((e) => e.status !== "inactive"),
+    []
+  );
   const [inventoryRows, setInventoryRows] = useState<InventoryItem[]>(() =>
     loadInventory(DEFAULT_INVENTORY)
   );
@@ -161,10 +170,15 @@ export default function WarehouseManagementPage() {
     setter(next);
   };
 
-  const totalCapacity = warehouses.reduce((s, w) => s + warehouseEffectiveCapacity(w), 0);
-  const totalUsed = warehouses.reduce((s, w) => s + w.used, 0);
-  const totalRooms = warehouses.reduce((s, w) => s + w.rooms.length, 0);
-  const totalBays = warehouses.reduce((s, w) => s + w.rooms.reduce((s2, r) => s2 + r.bays.length, 0), 0);
+  const visibleWarehouses = useMemo(
+    () => filterWarehousesByScope(warehouses, accessScope, isAdmin),
+    [warehouses, accessScope, isAdmin],
+  );
+  const canCreateWarehouse = isAdmin || !Array.isArray(accessScope.warehouseIds);
+  const totalCapacity = visibleWarehouses.reduce((s, w) => s + warehouseEffectiveCapacity(w), 0);
+  const totalUsed = visibleWarehouses.reduce((s, w) => s + w.used, 0);
+  const totalRooms = visibleWarehouses.reduce((s, w) => s + w.rooms.length, 0);
+  const totalBays = visibleWarehouses.reduce((s, w) => s + w.rooms.reduce((s2, r) => s2 + r.bays.length, 0), 0);
 
   const genId = (prefix: string) => `${prefix}-${String(Date.now()).slice(-6)}`;
 
@@ -199,6 +213,7 @@ export default function WarehouseManagementPage() {
   };
   const saveWh = () => {
     if (!whForm.name) { toast.error("أدخل اسم المخزن"); return; }
+    if (!whForm.managerName.trim()) { toast.error("اختر مسؤول المخزن من الموظفين"); return; }
     const year = new Date().getFullYear();
     const code = (whForm.code.trim() || (editWh?.code) || generateWarehouseCode(warehouses, year)).toUpperCase();
     if (warehouses.some((w) => w.code === code && w.id !== editWh?.id)) {
@@ -561,19 +576,19 @@ export default function WarehouseManagementPage() {
       <PageHeader
         title="إدارة المخازن"
         subtitle="مخزن ← غرفة ← باكية (أعمدة ورفوف) أو جانب (تخزين مباشر) — كروت عريضة واضحة"
-        actionLabel="مخزن جديد"
-        onAction={openAddWh}
+        actionLabel={canCreateWarehouse ? "مخزن جديد" : undefined}
+        onAction={canCreateWarehouse ? openAddWh : undefined}
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard title="عدد المخازن" value={String(warehouses.length)} icon={WarehouseIcon} iconColor="bg-primary/10 text-primary" />
+        <StatCard title="عدد المخازن" value={String(visibleWarehouses.length)} icon={WarehouseIcon} iconColor="bg-primary/10 text-primary" />
         <StatCard title="إجمالي الغرف" value={String(totalRooms)} icon={Layers} iconColor="bg-info/10 text-info" />
         <StatCard title="إجمالي الباكيات" value={String(totalBays)} icon={Grid3X3} iconColor="bg-success/10 text-success" />
         <StatCard title="نسبة الإشغال" value={`${totalCapacity > 0 ? Math.round((totalUsed / totalCapacity) * 100) : 0}%`} icon={Box} iconColor="bg-warning/10 text-warning" />
       </div>
 
       <div className="flex flex-col gap-8">
-        {warehouses.map((wh) => (
+        {visibleWarehouses.map((wh) => (
           <Card key={wh.id} className="w-full overflow-hidden shadow-md border-2">
             <CardHeader
               className="p-5 cursor-pointer hover:bg-muted/40 transition-colors bg-gradient-to-l from-primary/5 to-transparent"
@@ -922,7 +937,27 @@ export default function WarehouseManagementPage() {
               </div>
             </div>
             <div><Label>اسم المخزن</Label><Input value={whForm.name} onChange={e => setWhForm({ ...whForm, name: e.target.value })} /></div>
-            <div><Label>مدير المخزن</Label><Input value={whForm.managerName} onChange={e => setWhForm({ ...whForm, managerName: e.target.value })} placeholder="يظهر في أذون الاستلام" /></div>
+            <div>
+              <Label>مسؤول المخزن</Label>
+              <SearchableSelect
+                options={[
+                  ...(whForm.managerName &&
+                  !employees.some((e) => e.name === whForm.managerName)
+                    ? [{ value: whForm.managerName, label: whForm.managerName, hint: "محفوظ سابقاً" }]
+                    : []),
+                  ...employees.map((e) => ({
+                    value: e.name,
+                    label: e.name,
+                    hint: [e.position, e.department].filter(Boolean).join(" · "),
+                  })),
+                ]}
+                value={whForm.managerName}
+                onChange={(managerName) => setWhForm({ ...whForm, managerName })}
+                placeholder="اختر الموظف المسؤول عن المخزن..."
+                emptyText="لا يوجد موظفين"
+              />
+              <p className="mt-1 text-xs text-muted-foreground">يظهر تلقائي في إذن الفاتورة عند اختيار هذا المخزن</p>
+            </div>
             <div><Label>الموقع</Label><Input value={whForm.location} onChange={e => setWhForm({ ...whForm, location: e.target.value })} /></div>
             <div className="grid grid-cols-2 gap-4">
               <div>

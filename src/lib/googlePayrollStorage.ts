@@ -2,7 +2,7 @@ import { attendanceSummaryForPeriod } from "@/lib/payrollAttendance";
 import { n } from "@/lib/islamPayrollEngine";
 import { employeeSystemCode, loadEmployees, saveEmployees } from "@/lib/employeesStorage";
 import { isPayrollDemoId } from "@/lib/payrollDemoData";
-import { employeeMatchesPayrollCode, pickStoredRowForEmployee, payrollCodesMatch } from "@/lib/payrollRowMatch";
+import { employeeMatchesPayrollCode, pickStoredRowForEmployee, payrollCodesMatch, uniqueRowsByPayrollIdentity } from "@/lib/payrollRowMatch";
 import { isPayrollIdentityRemoved, loadStoredPayrollRows, markPayrollRowsRemoved, recomputeNet, type PayrollStoredRow } from "@/lib/payrollStorage";
 import { compactStorageValue } from "@/lib/localStorageQuota";
 import { GOOGLE_PAYROLL_RESET_PUSH_KEY, clearGooglePayrollCleared, markGooglePayrollCleared, markSystemDataActive } from "@/lib/systemDataBackup";
@@ -119,6 +119,9 @@ export type GooglePayrollSettings = {
   autoSync: boolean;
   autoSyncMinutes: number;
   templateSpreadsheetId?: string;
+  lastSpreadsheetId?: string;
+  lastSpreadsheetUrl?: string;
+  lastSpreadsheetTitle?: string;
 };
 
 export type GooglePayrollAudit = {
@@ -193,6 +196,18 @@ export function saveGooglePayrollSettings(next: GooglePayrollSettings) {
   writeJson(GOOGLE_PAYROLL_SETTINGS_KEY, next);
 }
 
+export function rememberLinkedSpreadsheet(spreadsheetId: string, extra?: { url?: string; title?: string }) {
+  const id = String(spreadsheetId || "").trim();
+  if (!id) return;
+  const settings = loadGooglePayrollSettings();
+  saveGooglePayrollSettings({
+    ...settings,
+    lastSpreadsheetId: id,
+    lastSpreadsheetUrl: extra?.url || settings.lastSpreadsheetUrl,
+    lastSpreadsheetTitle: extra?.title || settings.lastSpreadsheetTitle,
+  });
+}
+
 function loadAllRuns(): Record<string, GooglePayrollRun> {
   const parsed = readJson<Record<string, GooglePayrollRun>>(GOOGLE_PAYROLL_KEY, {});
   return parsed && typeof parsed === "object" ? parsed : {};
@@ -247,14 +262,22 @@ export function listGooglePayrollPeriods(): string[] {
 export function loadGooglePayrollRun(periodKey: string): GooglePayrollRun | null {
   const run = newerGooglePayrollRun(loadAllRuns()[periodKey], runMemory.get(periodKey));
   if (!run) return null;
-  if (run.status !== "draft") return run;
-  return { ...run, status: "review" };
+  const rows = uniqueRowsByPayrollIdentity(run.rows || []);
+  const lastSyncedRows = uniqueRowsByPayrollIdentity(run.lastSyncedRows || []);
+  return {
+    ...run,
+    status: run.status === "draft" ? "review" : run.status,
+    rows,
+    lastSyncedRows: lastSyncedRows.length ? lastSyncedRows : run.lastSyncedRows,
+  };
 }
 
 export function saveGooglePayrollRun(run: GooglePayrollRun) {
   const next: GooglePayrollRun = {
     ...run,
     status: run.status === "draft" ? "review" : run.status,
+    rows: uniqueRowsByPayrollIdentity(run.rows || []),
+    lastSyncedRows: run.lastSyncedRows?.length ? uniqueRowsByPayrollIdentity(run.lastSyncedRows) : run.lastSyncedRows,
     lastSystemUpdate: new Date().toISOString(),
   };
   const all = loadAllRuns();
@@ -498,7 +521,7 @@ export function appendGooglePayrollAudit(row: GooglePayrollAudit) {
 
 export function saveGooglePayrollSnapshot(snap: GooglePayrollSnapshot) {
   const all = readJson<GooglePayrollSnapshot[]>(GOOGLE_PAYROLL_SNAPSHOTS_KEY, []);
-  writeJson(GOOGLE_PAYROLL_SNAPSHOTS_KEY, [snap, ...(Array.isArray(all) ? all : [])].slice(0, 3));
+  writeJson(GOOGLE_PAYROLL_SNAPSHOTS_KEY, [snap, ...(Array.isArray(all) ? all : [])].slice(0, 1));
 }
 
 export function loadGooglePayrollSnapshots(periodKey?: string): GooglePayrollSnapshot[] {

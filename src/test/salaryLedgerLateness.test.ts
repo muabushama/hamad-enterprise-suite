@@ -32,11 +32,10 @@ describe("salary ledger lateness line", () => {
     ]);
   });
 
-  it("5% of KPI on a 3000 basic is 150 off the monthly, with the extra hours explained", () => {
+  it("does not auto-deduct KPI lateness from the monthly salary", () => {
     const ledger = buildSalaryLedger("EMP-090", "2026-10", { row: null });
-    const late = ledger.kpiDeductions.find((line) => line.kind === "lateness");
-    expect(late?.amount).toBe(150);
-    expect(late?.text).toContain("من المرتب الشهري بسبب التأخير (7 ساعات، منهم 1 زيادة");
-    expect(ledger.finalMonthly).toBe(3000 - 150);
+    expect(ledger.kpiDeductions.find((line) => line.kind === "lateness")).toBeUndefined();
+    expect(ledger.kpiNet).toBe(0);
+    expect(ledger.finalMonthly).toBe(3000);
   });
 });

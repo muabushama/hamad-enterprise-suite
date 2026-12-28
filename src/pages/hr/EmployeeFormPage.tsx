@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
   saveEmployees,
   nextEmployeeId,
   employeeWorkLocationIds,
+  persistEmployeeWorkLocations,
   type FamilyMember,
   type StoredEmployee,
   type CustomField,
@@ -30,11 +31,14 @@ import {
 } from "@/lib/departmentsStorage";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { loadWorkLocations, DEFAULT_WORK_LOCATIONS } from "@/lib/workLocationsStorage";
+import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { warehousesForActivityBranch, workLocationsForActivityBranch } from "@/lib/orgScope";
 import { loadWarehouses } from "@/lib/warehouses";
 import { loadHrStaff } from "@/lib/hrStaffStorage";
 import { useAuth } from "@/hooks/useAuth";
 import { applyEmployeeToCurrentPayroll } from "@/lib/payrollEmployeeSync";
-import { pinLocalSyncKey, pushEmployeesNow, whenCloudHydrated } from "@/lib/cloudSync";
+import { ERP_CLOUD_SYNC_EVENT, pinLocalSyncKey, pushEmployeesNow, whenCloudHydratedOrTimeout } from "@/lib/cloudSync";
+import { adminResetEmployeeDevice, fetchEmployeeDeviceStatus } from "@/lib/erpAccessClient";
 
 function fmId() {
   return `fm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -65,9 +69,11 @@ type FormState = {
   hasDependents: "" | "yes" | "no";
   familyMembers: FamilyMember[];
   shiftId: string;
+  activityBranchId: string;
   workLocationIds: string[];
   defaultAttendanceLocationId: string;
   assignedWarehouseId: string;
+  floatingAttendance: boolean;
   overtimeMonthDays: string;
   overtimeShiftHours: string;
   overtimeAfterHour: string;
@@ -157,9 +163,11 @@ function newFormDefaults(): FormState {
     hasDependents: "",
     familyMembers: [],
     shiftId: "",
+    activityBranchId: "",
     workLocationIds: [],
     defaultAttendanceLocationId: "",
     assignedWarehouseId: "",
+    floatingAttendance: false,
     overtimeMonthDays: "30",
     overtimeShiftHours: "11",
     overtimeAfterHour: "12",
@@ -179,13 +187,27 @@ export default function EmployeeFormPage() {
   const deptNodes = loadDepartments(DEFAULT_DEPARTMENTS);
   const deptOptions = flattenForSelect(deptNodes);
   const shifts = loadShifts(DEFAULT_SHIFTS);
-  const workLocs = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
-  const whList = loadWarehouses();
+  const activityBranches = loadActivityBranches();
+  const allWorkLocs = loadWorkLocations(DEFAULT_WORK_LOCATIONS);
+  const allWarehouses = loadWarehouses();
 
   const [form, setForm] = useState<FormState>(() => newFormDefaults());
   const [ready, setReady] = useState(false);
+  const dirtyRef = useRef(false);
+  const applyingServerRef = useRef(false);
+  const [deviceInfo, setDeviceInfo] = useState<{
+    device_model?: string;
+    android_version?: string;
+    registered_at?: string;
+    last_login_at?: string;
+    last_ip?: string;
+    status?: string;
+  } | null>(null);
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    dirtyRef.current = false;
     let cancelled = false;
     const fillForm = (row: StoredEmployee) => {
     const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
@@ -199,6 +221,7 @@ export default function EmployeeFormPage() {
       savedCustom.length >= 5
         ? savedCustom
         : [...savedCustom, ...emptyCustomSlots(5 - savedCustom.length)];
+    applyingServerRef.current = true;
     setForm({
       name: row.name,
       departmentId,
@@ -220,9 +243,11 @@ export default function EmployeeFormPage() {
         id: m.id || fmId(),
       })),
       shiftId: row.shiftId ?? "",
+      activityBranchId: row.activityBranchId ?? "",
       workLocationIds: employeeWorkLocationIds(row),
       defaultAttendanceLocationId: row.defaultAttendanceLocationId ?? row.primaryWorkLocationId ?? "",
       assignedWarehouseId: row.assignedWarehouseId ?? "",
+      floatingAttendance: !!row.floatingAttendance,
       overtimeMonthDays: String(row.overtimeMonthDays ?? 30),
       overtimeShiftHours: String(row.overtimeShiftHours ?? 11),
       overtimeAfterHour: String(row.overtimeAfterHour ?? 12),
@@ -276,31 +301,67 @@ export default function EmployeeFormPage() {
     });
     };
 
+    const showRow = () => {
+      if (!editId) return false;
+      const row = loadEmployees([]).find((e) => e.id === editId);
+      if (!row) return false;
+      fillForm(row);
+      setReady(true);
+      return true;
+    };
+    const onCloud = () => {
+      if (cancelled || dirtyRef.current || isNew || !editId) return;
+      showRow();
+    };
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, onCloud);
+
     void (async () => {
-      setReady(false);
-      await whenCloudHydrated();
-      if (cancelled) return;
       if (isNew) {
+        applyingServerRef.current = true;
         setForm(newFormDefaults());
         setReady(true);
         return;
       }
-      if (!editId) return;
-      const list = loadEmployees([]);
-      const row = list.find((e) => e.id === editId);
-      if (!row) {
-        toast.error("الموظف غير موجود");
-        navigate("/hr/employees", { replace: true });
+      if (!editId) {
+        setReady(true);
         return;
       }
-      fillForm(row);
-      setReady(true);
+      if (showRow()) return;
+      await whenCloudHydratedOrTimeout(5_000);
+      if (cancelled) return;
+      if (!showRow()) {
+        toast.error("الموظف غير موجود");
+        navigate("/hr/employees", { replace: true });
+      }
     })();
 
     return () => {
       cancelled = true;
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, onCloud);
     };
   }, [isNew, editId, navigate]);
+
+  useEffect(() => {
+    if (!ready || applyingServerRef.current) {
+      applyingServerRef.current = false;
+      return;
+    }
+    dirtyRef.current = true;
+  }, [form, ready]);
+
+  useEffect(() => {
+    if (!isAdmin || isNew || !editId) {
+      setDeviceInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchEmployeeDeviceStatus(editId).then((device) => {
+      if (!cancelled) setDeviceInfo(device as typeof deviceInfo);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, isNew, editId]);
 
   const setDepartmentById = (id: string) => {
     const nodes = loadDepartments(DEFAULT_DEPARTMENTS);
@@ -397,12 +458,21 @@ export default function EmployeeFormPage() {
   });
 
   const handleSave = async () => {
+    if (saving) return;
     if (!form.name.trim()) {
       toast.error("الاسم مطلوب للحفظ السريع");
       return;
     }
     if (!form.departmentId) {
       toast.error("القسم مطلوب للحفظ السريع");
+      return;
+    }
+    if (!form.activityBranchId) {
+      toast.error("حدد فرع النشاط للموظف حتى لا يظهر في كل الفروع");
+      return;
+    }
+    if (!form.workLocationIds.length) {
+      toast.error("حدد مكان عمل واحد على الأقل (مكتب أو مخزن الفرع)");
       return;
     }
     if (!form.position.trim()) {
@@ -464,13 +534,14 @@ export default function EmployeeFormPage() {
       : workLocationIds[0];
     const primaryWorkLocationId = workLocationIds[0];
 
-    await whenCloudHydrated();
+    setSaving(true);
     const list = loadEmployees([]);
     if (emailLower) {
       const empHit = list.some(
         (x) => x.loginEmail?.trim().toLowerCase() === emailLower && x.id !== editId
       );
       if (empHit) {
+        setSaving(false);
         toast.error("البريد مستخدم لموظف آخر");
         return;
       }
@@ -497,31 +568,41 @@ export default function EmployeeFormPage() {
         hasDependents,
         familyMembers: familyClean.length ? familyClean : undefined,
         shiftId: form.shiftId || undefined,
-        workLocationIds: workLocationIds.length ? workLocationIds : undefined,
+        activityBranchId: form.activityBranchId || undefined,
+        workLocationIds,
         primaryWorkLocationId: primaryWorkLocationId || undefined,
         defaultAttendanceLocationId: defaultAttendanceLocationId || undefined,
+        updatedAtMs: Date.now(),
         assignedWarehouseId: form.assignedWarehouseId || undefined,
+        floatingAttendance: form.floatingAttendance || undefined,
         overtimeMonthDays: Number(form.overtimeMonthDays) || 30,
         overtimeShiftHours: Number(form.overtimeShiftHours) || 11,
         overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
       if (!saveEmployees([row, ...list])) {
+        setSaving(false);
         toast.error("تعذر حفظ الموظف في ملف الموظفين. حاول مرة أخرى.");
         return;
       }
       pinLocalSyncKey("erp_employees_v1");
       if (row.loginEmail && row.loginPasswordHash) syncPortalLoginFromEmployee(row);
-      applyEmployeeToCurrentPayroll(row);
       try {
-        await pushEmployeesNow();
-        toast.success("تم إضافة الموظف ورفع البيانات للسحابة");
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "الموظف اتحفظ هنا، لكن الرفع للسحابة فشل");
+        applyEmployeeToCurrentPayroll(row);
+      } catch {
+        /* المرتبات لا توقف الحفظ */
       }
+      toast.success("تم إضافة الموظف");
+      void pushEmployeesNow().catch((err) => {
+        toast.error(err instanceof Error ? err.message : "الموظف اتحفظ هنا، لكن الرفع للسحابة فشل");
+      });
     } else if (editId) {
       const prev = list.find((e) => e.id === editId);
-      if (!prev) return;
+      if (!prev) {
+        setSaving(false);
+        toast.error("الموظف غير موجود");
+        return;
+      }
       const row: StoredEmployee = {
         ...prev,
         name: form.name.trim(),
@@ -542,28 +623,34 @@ export default function EmployeeFormPage() {
         hasDependents,
         familyMembers: familyClean.length ? familyClean : undefined,
         shiftId: form.shiftId || undefined,
-        workLocationIds: workLocationIds.length ? workLocationIds : undefined,
+        activityBranchId: form.activityBranchId || undefined,
+        workLocationIds,
         primaryWorkLocationId: primaryWorkLocationId || undefined,
         defaultAttendanceLocationId: defaultAttendanceLocationId || undefined,
+        updatedAtMs: Date.now(),
         assignedWarehouseId: form.assignedWarehouseId || undefined,
+        floatingAttendance: form.floatingAttendance || undefined,
         overtimeMonthDays: Number(form.overtimeMonthDays) || 30,
         overtimeShiftHours: Number(form.overtimeShiftHours) || 11,
         overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
       if (!saveEmployees(list.map((e) => (e.id === editId ? row : e)))) {
+        setSaving(false);
         toast.error("تعذر حفظ تعديل الموظف. حاول مرة أخرى.");
         return;
       }
       pinLocalSyncKey("erp_employees_v1");
       if (row.loginEmail && row.loginPasswordHash) syncPortalLoginFromEmployee(row);
-      applyEmployeeToCurrentPayroll(row);
       try {
-        await pushEmployeesNow();
-        toast.success("تم تعديل بيانات الموظف ورفعها للسحابة");
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "التعديل اتحفظ هنا، لكن الرفع للسحابة فشل");
+        applyEmployeeToCurrentPayroll(row);
+      } catch {
+        /* المرتبات لا توقف الحفظ */
       }
+      toast.success("تم حفظ التعديلات");
+      void pushEmployeesNow().catch((err) => {
+        toast.error(err instanceof Error ? err.message : "التعديل اتحفظ هنا، لكن الرفع للسحابة فشل");
+      });
     }
     navigate("/hr/employees");
   };
@@ -725,12 +812,51 @@ export default function EmployeeFormPage() {
               <Input type="number" min={1} value={form.overtimeAfterHour} onChange={(e) => setForm({ ...form, overtimeAfterHour: e.target.value })} />
             </div>
             <div>
+              <Label className="text-xs">فرع النشاط *</Label>
+              <Select
+                value={form.activityBranchId || "none"}
+                onValueChange={(v) => {
+                  const activityBranchId = v === "none" ? "" : v;
+                  const nextLocs = workLocationsForActivityBranch(activityBranchId || undefined, allWorkLocs);
+                  const allowed = new Set(nextLocs.map((l) => l.id));
+                  const workLocationIds = form.workLocationIds.filter((id) => !activityBranchId || allowed.has(id));
+                  const nextWh = warehousesForActivityBranch(activityBranchId || undefined, activityBranches, allWarehouses);
+                  const assignedWarehouseId =
+                    nextWh.some((w) => w.id === form.assignedWarehouseId) ? form.assignedWarehouseId : "";
+                  setForm({
+                    ...form,
+                    activityBranchId,
+                    workLocationIds,
+                    assignedWarehouseId,
+                    defaultAttendanceLocationId: workLocationIds.includes(form.defaultAttendanceLocationId)
+                      ? form.defaultAttendanceLocationId
+                      : workLocationIds[0] || "",
+                  });
+                }}
+              >
+                <SelectTrigger><SelectValue placeholder="اختر الفرع" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">— اختر فرع النشاط —</SelectItem>
+                  {activityBranches.filter((b) => b.isActive !== false).map((b) => (
+                    <SelectItem key={b.id} value={b.id}>{b.code} — {b.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                <Link className="text-primary underline" to="/warehouse/branches">فروع النشاط</Link>
+                {" · "}
+                <Link className="text-primary underline" to="/hr/locations">أماكن العمل</Link>
+              </p>
+            </div>
+            <div>
               <Label className="text-xs">المخزن المعيّن</Label>
               <Select value={form.assignedWarehouseId || "none"} onValueChange={(v) => setForm({ ...form, assignedWarehouseId: v === "none" ? "" : v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">—</SelectItem>
-                  {whList.map((w) => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}
+                  {warehousesForActivityBranch(form.activityBranchId || undefined, activityBranches, allWarehouses).map((w) => (
+                    <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -742,13 +868,13 @@ export default function EmployeeFormPage() {
             عيّن للموظف أكثر من مكان عمل — كل مكان له لوكيشن بصمة مستقل. بعد إنشاء الموظف يمكن فتح التعديل وإضافة أماكن جديدة في أي وقت.
           </p>
           <div className="space-y-2 rounded-md border border-border p-3">
-            {workLocs.length === 0 ? (
+            {workLocationsForActivityBranch(form.activityBranchId || undefined, allWorkLocs).length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                لا توجد أماكن عمل.{" "}
+                لا توجد أماكن عمل لهذا الفرع.{" "}
                 <Link className="text-primary underline" to="/hr/locations/new">أضف مكان عمل</Link>
               </p>
             ) : (
-              workLocs.map((l) => {
+              workLocationsForActivityBranch(form.activityBranchId || undefined, allWorkLocs).map((l) => {
                 const checked = form.workLocationIds.includes(l.id);
                 const kind =
                   l.kind === "warehouse" ? "مخزن" : l.kind === "shop" ? "محل" : l.kind === "office" ? "مكتب" : "أخرى";
@@ -766,7 +892,27 @@ export default function EmployeeFormPage() {
                         const nextDefault = next.includes(form.defaultAttendanceLocationId)
                           ? form.defaultAttendanceLocationId
                           : (next[0] || "");
-                        setForm({ ...form, workLocationIds: next, defaultAttendanceLocationId: nextDefault });
+                        const picked = allWorkLocs.find((x) => x.id === l.id);
+                        setForm({
+                          ...form,
+                          workLocationIds: next,
+                          defaultAttendanceLocationId: nextDefault,
+                          activityBranchId: form.activityBranchId || picked?.activityBranchId || "",
+                          assignedWarehouseId:
+                            form.assignedWarehouseId ||
+                            (on ? picked?.warehouseId || "" : ""),
+                        });
+                        if (editId) {
+                          const saved = persistEmployeeWorkLocations(editId, next, nextDefault);
+                          if (saved) {
+                            pinLocalSyncKey("erp_employees_v1");
+                            pinLocalSyncKey("erp_hr_work_locations_v1");
+                            toast.success(on ? `تم ربط «${l.name}» بحساب الموظف` : `تم فك «${l.name}» من حساب الموظف`);
+                            void pushEmployeesNow().catch((err) => {
+                              toast.error(err instanceof Error ? err.message : "مكان العمل اتحفظ هنا، لكن الرفع للسحابة فشل");
+                            });
+                          }
+                        }
                       }}
                     />
                     <span>
@@ -786,12 +932,19 @@ export default function EmployeeFormPage() {
               <Label className="text-xs">مكان البصمة الافتراضي</Label>
               <Select
                 value={form.defaultAttendanceLocationId || form.workLocationIds[0]}
-                onValueChange={(v) => setForm({ ...form, defaultAttendanceLocationId: v })}
+                onValueChange={(v) => {
+                  setForm({ ...form, defaultAttendanceLocationId: v });
+                  if (editId) {
+                    persistEmployeeWorkLocations(editId, form.workLocationIds, v);
+                    pinLocalSyncKey("erp_employees_v1");
+                    void pushEmployeesNow().catch(() => undefined);
+                  }
+                }}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {form.workLocationIds.map((id) => {
-                    const loc = workLocs.find((l) => l.id === id);
+                    const loc = allWorkLocs.find((l) => l.id === id);
                     return (
                       <SelectItem key={`d-${id}`} value={id}>{loc?.name || id}</SelectItem>
                     );
@@ -800,6 +953,13 @@ export default function EmployeeFormPage() {
               </Select>
             </div>
           )}
+          <label className="flex items-center gap-2 text-sm mt-2">
+            <Checkbox
+              checked={form.floatingAttendance}
+              onCheckedChange={(v) => setForm({ ...form, floatingAttendance: v === true })}
+            />
+            حضور ميداني (سائق/مندوب) — لا يُغلق الحضور تلقائياً عند مغادرة نطاق GPS
+          </label>
       </FormCard>
 
       <FormCard title="بيانات عامة">
@@ -833,6 +993,44 @@ export default function EmployeeFormPage() {
             {txt("guardianPhone", "رقم تليفون الوصي")}
           </div>
       </FormCard>
+
+      {isAdmin && !isNew && editId ? (
+        <FormCard title="جهاز أندرويد المعتمد" className="border-primary/20">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            كل موظف يدخل من جهاز واحد. إعادة التعيين تلغي الجلسات وتسمح بتسجيل جهاز جديد.
+          </p>
+          {deviceInfo ? (
+            <div className="text-sm space-y-1 font-mono" dir="ltr">
+              <div>{deviceInfo.device_model || "—"}</div>
+              <div>Android {deviceInfo.android_version || "—"}</div>
+              <div>last IP {deviceInfo.last_ip || "—"}</div>
+              <div>login {deviceInfo.last_login_at || "—"}</div>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">لا يوجد جهاز مربوط حالياً.</p>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deviceBusy || !deviceInfo}
+            onClick={async () => {
+              if (!editId) return;
+              setDeviceBusy(true);
+              try {
+                await adminResetEmployeeDevice(editId);
+                setDeviceInfo(null);
+                toast.success("تم إلغاء ربط الجهاز");
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "تعذر إعادة التعيين");
+              } finally {
+                setDeviceBusy(false);
+              }
+            }}
+          >
+            إعادة تعيين الجهاز
+          </Button>
+        </FormCard>
+      ) : null}
 
       <FormCard title="حساب الدخول — بوابة الموظف" className="border-primary/20">
           <p className="text-xs text-muted-foreground leading-relaxed">
@@ -1038,7 +1236,9 @@ export default function EmployeeFormPage() {
       </FormCard>
 
       <div className="flex flex-wrap gap-2">
-        <Button onClick={handleSave}>{isNew ? "حفظ وإضافة" : "حفظ التعديلات"}</Button>
+        <Button type="button" onClick={() => void handleSave()} disabled={saving}>
+          {saving ? "جاري الحفظ…" : isNew ? "حفظ وإضافة" : "حفظ التعديلات"}
+        </Button>
         <Button variant="outline" asChild>
           <Link to="/hr/employees">إلغاء</Link>
         </Button>

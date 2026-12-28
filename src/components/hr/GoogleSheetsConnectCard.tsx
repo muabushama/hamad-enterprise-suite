@@ -9,8 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { disconnectGoogleAccount, googleConnectionStatus, startGoogleOAuth } from "@/lib/googlePayrollApi";
 import { loadGooglePayrollSettings, saveGooglePayrollSettings } from "@/lib/googlePayrollStorage";
+import { clearGoogleLiveAuthPause } from "@/lib/googlePayrollSync";
 
-export function GoogleSheetsConnectCard() {
+export function GoogleSheetsConnectCard({ returnTo = "/hr/google-sheets" }: { returnTo?: string }) {
   const [params, setParams] = useSearchParams();
   const [busy, setBusy] = useState(false);
   const [settings, setSettings] = useState(loadGooglePayrollSettings);
@@ -34,6 +35,7 @@ export function GoogleSheetsConnectCard() {
     void refresh();
     if (params.get("google") === "ok") {
       toast.success("تم ربط حساب Google");
+      clearGoogleLiveAuthPause();
       params.delete("google");
       setParams(params, { replace: true });
     }
@@ -47,7 +49,8 @@ export function GoogleSheetsConnectCard() {
   const connect = async () => {
     setBusy(true);
     try {
-      const res = await startGoogleOAuth(`${window.location.origin}/admin/settings`);
+      clearGoogleLiveAuthPause();
+      const res = await startGoogleOAuth(`${window.location.origin}${returnTo}`);
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -76,8 +79,8 @@ export function GoogleSheetsConnectCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>التكاملات — Google Sheets</CardTitle>
-        <CardDescription>ربط حساب Google لقسم رفع شيت المرتبات. التوكنات تُحفظ في الـ backend فقط.</CardDescription>
+        <CardTitle>ربط حساب Google</CardTitle>
+        <CardDescription>ربط الحساب هنا مستقل عن رفع شيت Excel. التوكنات تُحفظ في الـ backend فقط.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">

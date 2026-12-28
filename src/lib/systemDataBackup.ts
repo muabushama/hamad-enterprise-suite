@@ -52,6 +52,7 @@ export const EMPTY_ARRAY_KEYS = [
   "erp_journal_entries_v3",
   "erp_accounting_closings_v1",
   "erp_accounting_audit_v1",
+  "erp_ops_audit_v1",
   "erp_treasury_transactions_v1",
   "erp_expenses_v1",
   "erp_customers_v1",
@@ -81,11 +82,13 @@ export const EMPTY_ARRAY_KEYS = [
   "erp_inventory_v1",
   "erp_product_catalog_v1",
   "erp_product_units_v1",
+  "erp_side_kinds_v1",
   "erp_product_brands_v1",
   "erp_categories_tree_v1",
   "erp_warehouses_structure_v1",
   "erp_serials_v1",
   "erp_receipts_v1",
+  "erp_goods_receipts_v1",
   "erp_dispatch_v1",
   "erp_transfers_v1",
   "erp_employees_v1",
@@ -111,6 +114,7 @@ export const EMPTY_ARRAY_KEYS = [
   "erp_google_payroll_snapshots_v1",
   "erp_google_payroll_live_v1",
   "erp_hr_tasks_v1",
+  "erp_hr_task_categories_v1",
   "erp_departments_v1",
   "erp_hr_shifts_v1",
   "erp_hr_work_locations_v1",
@@ -118,6 +122,7 @@ export const EMPTY_ARRAY_KEYS = [
   "erp_promissory_notes_v1",
   "erp_payment_plans_v1",
   "erp_pos_invoice_rows_v1",
+  "erp_pos_discount_requests_v1",
   "erp_customer_suppliers_v1",
   "erp_supplier_groups_v1",
   "erp_sales_stock_holds_v1",
@@ -347,6 +352,7 @@ const HR_PRESERVED_KEYS = new Set([
   "erp_hr_time_allowance_v1",
   "erp_hr_staff_accounts_v1",
   "erp_departments_v1",
+  "erp_hr_task_categories_v1",
 ]);
 
 export const HR_RESET_FLAG_KEY = "erp_hr_reset_v20261002";
@@ -371,6 +377,7 @@ export const PRODUCT_WIPE_KEYS = [
   "erp_product_locations_v1",
   "erp_sales_stock_holds_v1",
   "erp_receipts_v1",
+  "erp_goods_receipts_v1",
   "erp_transfers_v1",
 ];
 export const PRODUCTS_OPERATIONAL_WIPED_EVENT = "erp-products-operational-wiped";

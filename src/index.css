@@ -6,44 +6,44 @@
 
 @layer base {
   :root {
-    --background: 210 20% 98%;
-    --foreground: 220 40% 13%;
+    --background: 214 45% 97%;
+    --foreground: 222 35% 16%;
 
     --card: 0 0% 100%;
-    --card-foreground: 220 40% 13%;
+    --card-foreground: 222 35% 16%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 220 40% 13%;
+    --popover-foreground: 222 35% 16%;
 
-    --primary: 220 60% 20%;
+    --primary: 221 72% 38%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 220 30% 93%;
-    --secondary-foreground: 220 40% 13%;
+    --secondary: 214 32% 94%;
+    --secondary-foreground: 222 35% 16%;
 
-    --muted: 220 20% 95%;
-    --muted-foreground: 220 10% 50%;
+    --muted: 214 28% 95%;
+    --muted-foreground: 215 12% 46%;
 
-    --accent: 220 50% 30%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 214 40% 94%;
+    --accent-foreground: 221 72% 32%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --success: 142 72% 29%;
+    --success: 152 60% 36%;
     --success-foreground: 0 0% 100%;
 
-    --warning: 38 92% 50%;
+    --warning: 32 95% 48%;
     --warning-foreground: 0 0% 100%;
 
-    --info: 210 100% 52%;
+    --info: 213 94% 56%;
     --info-foreground: 0 0% 100%;
 
-    --border: 220 20% 88%;
-    --input: 220 20% 88%;
-    --ring: 220 60% 20%;
+    --border: 214 24% 90%;
+    --input: 214 24% 90%;
+    --ring: 221 72% 38%;
 
-    --radius: 0.75rem;
+    --radius: 1rem;
 
     --sidebar-background: 220 60% 15%;
     --sidebar-foreground: 220 20% 90%;
@@ -59,6 +59,9 @@
     --chart-3: 142 72% 29%;
     --chart-4: 38 92% 50%;
     --chart-5: 0 72% 51%;
+
+    --section-btn-gradient: linear-gradient(180deg, #2b6cb8 0%, #0c2348 48%, #000000 100%);
+    --section-btn-gradient-hover: linear-gradient(180deg, #3b7fd0 0%, #132c58 48%, #05070c 100%);
   }
 
   .dark {
@@ -151,45 +154,611 @@
   }
 
   .stat-card {
-    @apply rounded-xl border bg-card p-6 shadow-sm hover:shadow-md transition-all duration-200;
+    @apply rounded-2xl border p-5 shadow-[0_10px_30px_rgba(15,40,80,0.06)] hover:shadow-[0_14px_36px_rgba(15,40,80,0.09)] transition-all duration-200;
   }
 
   .page-header {
-    @apply text-2xl font-bold text-foreground;
+    @apply text-2xl font-extrabold tracking-tight text-foreground;
   }
 
   .data-table-header {
     @apply font-semibold text-sm;
   }
+
+  .btn-section-gradient,
+  .btn-navy-gradient {
+    border-color: transparent !important;
+    color: #fff !important;
+    background-color: #000 !important;
+    background-image: var(--section-btn-gradient) !important;
+    box-shadow: 0 6px 14px rgba(5, 12, 28, 0.4);
+  }
+  .btn-section-gradient:hover,
+  .btn-navy-gradient:hover {
+    color: #fff !important;
+    background-image: var(--section-btn-gradient-hover) !important;
+  }
 }
 
-/* تمييز أعمدة هادئ — خلفيات فاتحة ونص داكن */
-#root thead th:nth-child(8n + 1) { @apply bg-slate-100 text-slate-700 font-semibold dark:bg-slate-800 dark:text-slate-100; }
-#root thead th:nth-child(8n + 2) { @apply bg-sky-50 text-sky-900 font-semibold dark:bg-sky-950/40 dark:text-sky-100; }
-#root thead th:nth-child(8n + 3) { @apply bg-rose-50 text-rose-900 font-semibold dark:bg-rose-950/40 dark:text-rose-100; }
-#root thead th:nth-child(8n + 4) { @apply bg-indigo-50 text-indigo-900 font-semibold dark:bg-indigo-950/40 dark:text-indigo-100; }
-#root thead th:nth-child(8n + 5) { @apply bg-stone-100 text-stone-700 font-semibold dark:bg-stone-800 dark:text-stone-100; }
-#root thead th:nth-child(8n + 6) { @apply bg-teal-50 text-teal-900 font-semibold dark:bg-teal-950/40 dark:text-teal-100; }
-#root thead th:nth-child(8n + 7) { @apply bg-amber-50 text-amber-900 font-semibold dark:bg-amber-950/40 dark:text-amber-100; }
-#root thead th:nth-child(8n + 8) { @apply bg-slate-50 text-slate-700 font-semibold dark:bg-slate-800/80 dark:text-slate-100; }
+html[data-nav-section="home"] {
+  --section-btn-gradient: linear-gradient(180deg, #0284c7 0%, #082f49 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #0ea5e9 0%, #0c4a6e 50%, #05070c 100%);
+}
+html[data-nav-section="sales"] {
+  --section-btn-gradient: linear-gradient(180deg, #0f766e 0%, #042f2e 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #14b8a6 0%, #115e59 50%, #05070c 100%);
+}
+html[data-nav-section="parties"] {
+  --section-btn-gradient: linear-gradient(180deg, #0e7490 0%, #083344 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #22d3ee 0%, #155e75 50%, #05070c 100%);
+}
+html[data-nav-section="products"] {
+  --section-btn-gradient: linear-gradient(180deg, #475569 0%, #1e293b 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #64748b 0%, #334155 50%, #05070c 100%);
+}
+html[data-nav-section="purchases"] {
+  --section-btn-gradient: linear-gradient(180deg, #b45309 0%, #431407 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #d97706 0%, #7c2d12 50%, #05070c 100%);
+}
+html[data-nav-section="containers"] {
+  --section-btn-gradient: linear-gradient(180deg, #57534e 0%, #1c1917 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #78716c 0%, #292524 50%, #05070c 100%);
+}
+html[data-nav-section="ai"] {
+  --section-btn-gradient: linear-gradient(180deg, #4f46e5 0%, #1e1b4b 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #6366f1 0%, #312e81 50%, #05070c 100%);
+}
+html[data-nav-section="warehouse"] {
+  --section-btn-gradient: linear-gradient(180deg, #2b6cb8 0%, #0c2348 48%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #3b7fd0 0%, #132c58 48%, #05070c 100%);
+}
+html[data-nav-section="stocktake"] {
+  --section-btn-gradient: linear-gradient(180deg, #0f766e 0%, #042f2e 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #14b8a6 0%, #115e59 50%, #05070c 100%);
+}
+html[data-nav-section="finance"] {
+  --section-btn-gradient: linear-gradient(180deg, #047857 0%, #022c22 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #10b981 0%, #065f46 50%, #05070c 100%);
+}
+html[data-nav-section="hr"] {
+  --section-btn-gradient: linear-gradient(180deg, #be123c 0%, #4c0519 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #e11d48 0%, #9f1239 50%, #05070c 100%);
+}
+html[data-nav-section="org"] {
+  --section-btn-gradient: linear-gradient(180deg, #6d28d9 0%, #2e1065 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #8b5cf6 0%, #4c1d95 50%, #05070c 100%);
+}
+html[data-nav-section="payroll"] {
+  --section-btn-gradient: linear-gradient(180deg, #065f46 0%, #022c22 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #059669 0%, #064e3b 50%, #05070c 100%);
+}
+html[data-nav-section="maintenance"] {
+  --section-btn-gradient: linear-gradient(180deg, #c2410c 0%, #431407 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #ea580c 0%, #7c2d12 50%, #05070c 100%);
+}
+html[data-nav-section="other"] {
+  --section-btn-gradient: linear-gradient(180deg, #52525b 0%, #18181b 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #71717a 0%, #27272a 50%, #05070c 100%);
+}
+html[data-nav-section="tools"] {
+  --section-btn-gradient: linear-gradient(180deg, #0369a1 0%, #082f49 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #0ea5e9 0%, #0c4a6e 50%, #05070c 100%);
+}
+html[data-nav-section="admin"] {
+  --section-btn-gradient: linear-gradient(180deg, #3f3f46 0%, #09090b 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #71717a 0%, #27272a 50%, #05070c 100%);
+}
+html[data-nav-section="account"] {
+  --section-btn-gradient: linear-gradient(180deg, #0369a1 0%, #082f49 50%, #000000 100%);
+  --section-btn-gradient-hover: linear-gradient(180deg, #0ea5e9 0%, #0c4a6e 50%, #05070c 100%);
+}
 
-#root tbody td:nth-child(8n + 1) { @apply bg-slate-500/[0.04]; }
-#root tbody td:nth-child(8n + 2) { @apply bg-sky-500/[0.05]; }
-#root tbody td:nth-child(8n + 3) { @apply bg-rose-500/[0.04]; }
-#root tbody td:nth-child(8n + 4) { @apply bg-indigo-500/[0.05]; }
-#root tbody td:nth-child(8n + 5) { @apply bg-stone-500/[0.04]; }
-#root tbody td:nth-child(8n + 6) { @apply bg-teal-500/[0.05]; }
-#root tbody td:nth-child(8n + 7) { @apply bg-amber-500/[0.05]; }
-#root tbody td:nth-child(8n + 8) { @apply bg-slate-500/[0.03]; }
+#root thead th {
+  @apply bg-sky-50 text-slate-600 font-bold dark:bg-sky-950/40 dark:text-sky-100;
+}
+
+/* أيقونات الإجراءات في الجداول والبطاقات: إطار + خلفية + لون حسب الوظيفة */
+#root table tbody td.erp-row-actions,
+#root .erp-row-actions {
+  min-width: 10.5rem;
+}
+#root table tbody td.erp-row-actions > div,
+#root .erp-row-actions > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+#root button.inline-flex.h-8.w-8:has(svg.lucide),
+#root button.inline-flex.h-9.w-9:has(svg.lucide),
+#root a.inline-flex.h-8.w-8:has(svg.lucide),
+#root a.inline-flex.h-9.w-9:has(svg.lucide),
+#root .erp-row-actions button.inline-flex,
+#root .erp-row-actions a.inline-flex {
+  border-width: 1px !important;
+  border-style: solid !important;
+  box-shadow: 0 1px 3px rgba(15, 40, 80, 0.08);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  background-color: #f0f9ff !important;
+  border-color: #bae6fd !important;
+  color: #0369a1 !important;
+}
+#root button.inline-flex.h-8.w-8:has(svg.lucide),
+#root button.inline-flex.h-9.w-9:has(svg.lucide),
+#root a.inline-flex.h-8.w-8:has(svg.lucide),
+#root a.inline-flex.h-9.w-9:has(svg.lucide) {
+  border-radius: 0.8rem !important;
+}
+#root .erp-row-actions a.inline-flex:not(.w-8):not(.w-9),
+#root .erp-row-actions button.inline-flex.h-8:not(.w-8) {
+  border-radius: 9999px !important;
+  padding-inline: 0.65rem;
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+  color: #1d4ed8 !important;
+}
+#root button.inline-flex.h-8.w-8:has(svg.lucide):hover,
+#root button.inline-flex.h-9.w-9:has(svg.lucide):hover,
+#root a.inline-flex.h-8.w-8:has(svg.lucide):hover,
+#root a.inline-flex.h-9.w-9:has(svg.lucide):hover,
+#root .erp-row-actions button.inline-flex:hover,
+#root .erp-row-actions a.inline-flex:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(15, 40, 80, 0.12);
+}
+
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-eye),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-search),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-file-text) {
+  background-color: #e0f2fe !important;
+  border-color: #7dd3fc !important;
+  color: #0369a1 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-square-pen),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-pencil),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-pen-line) {
+  background-color: #f5f3ff !important;
+  border-color: #ddd6fe !important;
+  color: #6d28d9 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-trash-2),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-trash),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-x),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-ban) {
+  background-color: #fff1f2 !important;
+  border-color: #fecdd3 !important;
+  color: #e11d48 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-printer) {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #334155 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-wallet),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-banknote),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-credit-card) {
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+  color: #047857 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-rotate-ccw),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-rotate-cw),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-refresh-cw),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-undo-2) {
+  background-color: #fff7ed !important;
+  border-color: #fed7aa !important;
+  color: #c2410c !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-circle-check),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-check),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-clipboard-check) {
+  background-color: #f0fdfa !important;
+  border-color: #99f6e4 !important;
+  color: #0f766e !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-book-open),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-book) {
+  background-color: #ecfeff !important;
+  border-color: #a5f3fc !important;
+  color: #0e7490 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-warehouse),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-package),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-boxes),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-layout-grid),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-map-pin),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-map-pinned) {
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+  color: #1d4ed8 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-plus) {
+  background-color: #eef2ff !important;
+  border-color: #c7d2fe !important;
+  color: #4338ca !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-copy) {
+  background-color: #fffbeb !important;
+  border-color: #fde68a !important;
+  color: #b45309 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-download),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-upload),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-file-spreadsheet) {
+  background-color: #ecfdf5 !important;
+  border-color: #a7f3d0 !important;
+  color: #047857 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-send),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-mail),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-phone) {
+  background-color: #ecfeff !important;
+  border-color: #a5f3fc !important;
+  color: #0e7490 !important;
+}
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-calendar),
+#root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-clock) {
+  background-color: #f5f3ff !important;
+  border-color: #ddd6fe !important;
+  color: #6d28d9 !important;
+}
+#root .erp-row-actions a[href*="placement"] {
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+  color: #1d4ed8 !important;
+}
+#root .erp-row-actions a[href*="receipts"] {
+  background-color: #f0fdfa !important;
+  border-color: #99f6e4 !important;
+  color: #0f766e !important;
+}
+
+.dark #root button.inline-flex.h-8.w-8:has(svg.lucide),
+.dark #root button.inline-flex.h-9.w-9:has(svg.lucide),
+.dark #root a.inline-flex.h-8.w-8:has(svg.lucide),
+.dark #root a.inline-flex.h-9.w-9:has(svg.lucide),
+.dark #root .erp-row-actions button.inline-flex,
+.dark #root .erp-row-actions a.inline-flex {
+  background-color: rgba(14, 165, 233, 0.12) !important;
+  border-color: rgba(125, 211, 252, 0.28) !important;
+  color: #7dd3fc !important;
+}
+.dark #root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-trash-2),
+.dark #root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-trash),
+.dark #root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-x) {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+  border-color: rgba(251, 113, 133, 0.35) !important;
+  color: #fb7185 !important;
+}
+.dark #root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-square-pen),
+.dark #root :is(
+  button.inline-flex.h-8.w-8,
+  button.inline-flex.h-9.w-9,
+  a.inline-flex.h-8.w-8,
+  a.inline-flex.h-9.w-9,
+  .erp-row-actions button.inline-flex,
+  .erp-row-actions a.inline-flex
+):has(svg.lucide-pencil) {
+  background-color: rgba(139, 92, 246, 0.14) !important;
+  border-color: rgba(167, 139, 250, 0.35) !important;
+  color: #c4b5fd !important;
+}
+#root tbody td {
+  @apply bg-transparent text-slate-700 dark:text-slate-100;
+}
+#root tbody tr:hover td {
+  @apply bg-sky-50/70 dark:bg-sky-950/20;
+}
 
 #root [role="tablist"] {
   @apply h-auto flex-wrap gap-2 bg-transparent p-0;
 }
 #root [role="tab"] {
-  @apply rounded-lg border border-border bg-card px-4 py-2 font-semibold text-foreground shadow-none;
+  @apply rounded-full border-0 bg-white px-4 py-2 font-semibold text-slate-500 shadow-[0_4px_14px_rgba(15,40,80,0.06)] dark:bg-card dark:text-slate-300;
 }
 #root [role="tab"][data-state="active"] {
-  @apply border-primary bg-primary text-primary-foreground;
+  @apply btn-section-gradient shadow-[0_8px_18px_rgba(5,12,28,0.35)];
 }
 
 input[type="number"] {
@@ -202,7 +771,14 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 #root select {
-  @apply rounded-md border border-input bg-background font-medium;
+  @apply rounded-xl border border-input bg-background font-medium;
+}
+
+#root input:not([type="checkbox"]):not([type="radio"]),
+#root textarea,
+#root [data-radix-select-trigger],
+#root button[role="combobox"] {
+  @apply rounded-xl;
 }
 
 /* موبايل: الكلام يظهر كامل — بدون تكسير العربي حرف حرف، والجداول تتمرّر أفقياً */
@@ -304,4 +880,93 @@ input[type="number"]::-webkit-outer-spin-button {
     background: white !important;
     color: black !important;
   }
+}
+
+.product-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.product-form-fields > :not(.grid),
+.product-form-fields > .grid > * {
+  border-radius: 0.9rem;
+  border-width: 2px;
+  border-style: solid;
+  padding: 0.75rem 0.85rem;
+}
+
+.product-form-fields > :not(.grid):nth-child(6n + 1) {
+  border-color: #38bdf8;
+  background: #f0f9ff;
+}
+.product-form-fields > :not(.grid):nth-child(6n + 2) {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+.product-form-fields > :not(.grid):nth-child(6n + 3) {
+  border-color: #10b981;
+  background: #ecfdf5;
+}
+.product-form-fields > :not(.grid):nth-child(6n + 4) {
+  border-color: #8b5cf6;
+  background: #f5f3ff;
+}
+.product-form-fields > :not(.grid):nth-child(6n + 5) {
+  border-color: #f43f5e;
+  background: #fff1f2;
+}
+.product-form-fields > :not(.grid):nth-child(6n + 6) {
+  border-color: #06b6d4;
+  background: #ecfeff;
+}
+
+.product-form-fields > .grid {
+  gap: 0.75rem;
+}
+.product-form-fields > .grid > *:nth-child(odd) {
+  border-color: #d946ef;
+  background: #fdf4ff;
+}
+.product-form-fields > .grid > *:nth-child(even) {
+  border-color: #0ea5e9;
+  background: #f0f9ff;
+}
+
+.product-form-fields input,
+.product-form-fields textarea,
+.product-form-fields button[role="combobox"] {
+  background: #fff;
+}
+
+.dark .product-form-fields > :not(.grid):nth-child(6n + 1),
+.dark .product-form-fields > .grid > *:nth-child(even) {
+  border-color: #0284c7;
+  background: rgb(12 74 110 / 0.35);
+}
+.dark .product-form-fields > :not(.grid):nth-child(6n + 2) {
+  border-color: #d97706;
+  background: rgb(120 53 15 / 0.35);
+}
+.dark .product-form-fields > :not(.grid):nth-child(6n + 3) {
+  border-color: #059669;
+  background: rgb(6 78 59 / 0.35);
+}
+.dark .product-form-fields > :not(.grid):nth-child(6n + 4) {
+  border-color: #7c3aed;
+  background: rgb(76 29 149 / 0.35);
+}
+.dark .product-form-fields > :not(.grid):nth-child(6n + 5),
+.dark .product-form-fields > .grid > *:nth-child(odd) {
+  border-color: #e11d48;
+  background: rgb(136 19 55 / 0.3);
+}
+.dark .product-form-fields > :not(.grid):nth-child(6n + 6) {
+  border-color: #0891b2;
+  background: rgb(22 78 99 / 0.35);
+}
+.dark .product-form-fields input,
+.dark .product-form-fields textarea,
+.dark .product-form-fields button[role="combobox"] {
+  background: hsl(var(--background));
 }

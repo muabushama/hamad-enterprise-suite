@@ -36,7 +36,32 @@ export type LeaveRecord = {
   toTime?: string;
   /** إجازة يوم كامل أو جزء من اليوم */
   category?: "leave" | "time_off";
+  /** شيفت الموظف وقت تقديم الطلب */
+  shiftId?: string;
+  /** أماكن العمل المعتمدة وقت التقديم */
+  workLocationIds?: string[];
+  /** الطلب الأصلي كما قدّمه الموظف */
+  requestedDays?: number;
+  requestedFrom?: string;
+  requestedTo?: string;
+  requestedType?: string;
+  requestedHours?: number;
+  /** ساعات الإذن المستخدمة فعلياً بعد العودة */
+  usedHours?: number;
+  /** ساعات مُعادة للرصيد الأسبوعي */
+  returnedHours?: number;
+  adminEdits?: LeaveAdminEdit[];
+  adminNote?: string;
   updatedAtMs?: number;
+};
+
+export type LeaveAdminEdit = {
+  at: string;
+  by: string;
+  field: string;
+  from: string;
+  to: string;
+  note?: string;
 };
 
 export function minutesFromClock(time?: string): number | null {
@@ -74,6 +99,75 @@ export function isArchivedLeaveStatus(status: LeaveRecord["status"]): boolean {
   return status === "approved" || status === "rejected" || status === "postponed";
 }
 
+export function withLeaveSnapshot(row: LeaveRecord): LeaveRecord {
+  return {
+    ...row,
+    requestedDays: row.requestedDays ?? row.days,
+    requestedFrom: row.requestedFrom ?? row.from,
+    requestedTo: row.requestedTo ?? row.to,
+    requestedType: row.requestedType ?? row.type,
+    requestedHours: row.requestedHours ?? row.hours,
+  };
+}
+
+export function applyAdminLeaveEdit(
+  prev: LeaveRecord,
+  next: Partial<LeaveRecord>,
+  by: string,
+): LeaveRecord {
+  const base = withLeaveSnapshot(prev);
+  const edits = [...(base.adminEdits || [])];
+  const track = (field: string, fromVal: string, toVal: string, note: string) => {
+    if (fromVal === toVal) return;
+    edits.push({
+      at: new Date().toISOString(),
+      by: by || "admin",
+      field,
+      from: fromVal,
+      to: toVal,
+      note,
+    });
+  };
+  if (next.days != null) {
+    track("days", String(base.days), String(next.days), `عدّل الأدمن المدة من ${base.days} أيام إلى ${next.days} يوم`);
+  }
+  if (next.from) track("from", base.from, next.from, `عدّل الأدمن تاريخ البداية من ${base.from} إلى ${next.from}`);
+  if (next.to) track("to", base.to, next.to, `عدّل الأدمن تاريخ النهاية من ${base.to} إلى ${next.to}`);
+  if (next.type) track("type", base.type, next.type, `حوّل الأدمن نوع الطلب من «${base.type}» إلى «${next.type}»`);
+  if (next.hours != null) {
+    track("hours", String(base.hours ?? ""), String(next.hours), `عدّل الأدمن ساعات الإذن من ${base.hours ?? 0} إلى ${next.hours}`);
+  }
+  const latest = edits.length ? edits.map((e) => e.note).filter(Boolean).join(" · ") : base.adminNote;
+  return {
+    ...base,
+    ...next,
+    requestedDays: base.requestedDays,
+    requestedFrom: base.requestedFrom,
+    requestedTo: base.requestedTo,
+    requestedType: base.requestedType,
+    requestedHours: next.requestedHours ?? base.requestedHours,
+    adminEdits: edits,
+    adminNote: latest,
+  };
+}
+
+export function leaveAdminNoteText(row: LeaveRecord): string | null {
+  if (row.adminNote?.trim()) return row.adminNote.trim();
+  const edits = row.adminEdits || [];
+  if (!edits.length) return null;
+  return edits.map((e) => e.note || `${e.field}: ${e.from} → ${e.to}`).join(" · ");
+}
+
+export function leaveOriginalRequestLabel(row: LeaveRecord): string | null {
+  if (row.requestedDays == null && !row.requestedFrom) return null;
+  const sameDays = row.requestedDays == null || row.requestedDays === row.days;
+  const sameFrom = !row.requestedFrom || row.requestedFrom === row.from;
+  const sameTo = !row.requestedTo || row.requestedTo === row.to;
+  if (sameDays && sameFrom && sameTo) return null;
+  const days = row.requestedDays ?? row.days;
+  return `طلب الموظف الأصلي: ${days} أيام (${row.requestedFrom || row.from} → ${row.requestedTo || row.to})`;
+}
+
 export const DEFAULT_LEAVES: LeaveRecord[] = [
   { id: 1, employeeId: "EMP-001", employeeName: "أحمد محمد علي", type: "سنوية", from: "2026-04-01", to: "2026-04-05", days: 5, status: "pending", reason: "رحلة عائلية", payType: "paid" },
   { id: 2, employeeId: "EMP-004", employeeName: "سارة محمد علي", type: "مرضية", from: "2026-03-28", to: "2026-03-29", days: 2, status: "approved", reason: "متابعة طبية", payType: "paid" },
@@ -108,6 +202,15 @@ export function loadLeaves(): LeaveRecord[] {
         fromTime: typeof l.fromTime === "string" && l.fromTime ? l.fromTime : undefined,
         toTime: typeof l.toTime === "string" && l.toTime ? l.toTime : undefined,
         category: l.category === "time_off" || isTimeOffLeaveName(type) ? "time_off" : "leave",
+        requestedDays: typeof l.requestedDays === "number" ? l.requestedDays : undefined,
+        requestedFrom: typeof l.requestedFrom === "string" ? l.requestedFrom : undefined,
+        requestedTo: typeof l.requestedTo === "string" ? l.requestedTo : undefined,
+        requestedType: typeof l.requestedType === "string" ? l.requestedType : undefined,
+        requestedHours: typeof l.requestedHours === "number" ? l.requestedHours : undefined,
+        usedHours: typeof l.usedHours === "number" ? l.usedHours : undefined,
+        returnedHours: typeof l.returnedHours === "number" ? l.returnedHours : undefined,
+        adminEdits: Array.isArray(l.adminEdits) ? l.adminEdits : undefined,
+        adminNote: typeof l.adminNote === "string" ? l.adminNote : undefined,
       };
     });
   } catch {
@@ -117,11 +220,14 @@ export function loadLeaves(): LeaveRecord[] {
 
 export function saveLeaves(rows: LeaveRecord[]) {
   const ts = Date.now();
-  const stamped = rows.map((row) => ({
-    ...row,
-    id: row.id || newLeaveId(),
-    updatedAtMs: ts,
-  }));
+  const stamped = rows.map((row) => {
+    const snap = withLeaveSnapshot(row);
+    return {
+      ...snap,
+      id: snap.id || newLeaveId(),
+      updatedAtMs: ts,
+    };
+  });
   if (stamped.length > 0) markSystemDataActive();
   unmarkTombstoneIds(KEY, [
     ...stamped.map((row) => String(row.id)),

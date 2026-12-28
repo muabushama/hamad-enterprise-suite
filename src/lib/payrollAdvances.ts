@@ -6,6 +6,7 @@ import {
   type EmployeeDebt,
 } from "@/lib/payrollIslamStorage";
 import { fmtMoney, n } from "@/lib/islamPayrollEngine";
+import { logOps, resolveOpsActor } from "@/lib/opsAudit";
 
 const KEY = "erp_payroll_advance_requests_v1";
 
@@ -194,27 +195,150 @@ export function createAdvanceRequest(input: {
   employeeName: string;
   amount: string;
   reason?: string;
+  months?: number;
+  monthlyInstallment?: string;
+  startDate?: string;
+  endDate?: string;
+  deductFromSalary?: boolean;
+  deductMode?: AdvanceDeductMode;
+  percentOfSalary?: string;
+  by?: string;
 }): AdvanceRequest {
   const amount = String(n(input.amount) || 0);
-  const start = todayIso();
+  const start = input.startDate || todayIso();
+  const months = Math.max(1, Math.floor(Number(input.months) || 1));
   const row: AdvanceRequest = {
     id: `ADV-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     employeeId: input.employeeId,
     employeeName: input.employeeName,
     amount,
-    requestDate: start,
+    requestDate: todayIso(),
     reason: (input.reason || "").trim(),
     status: "pending",
-    months: 1,
-    monthlyInstallment: "0",
-    startDate: "",
-    endDate: "",
-    deductFromSalary: true,
-    deductMode: "amount",
-    percentOfSalary: "",
+    months,
+    monthlyInstallment: input.monthlyInstallment || "0",
+    startDate: start,
+    endDate: input.endDate || "",
+    deductFromSalary: input.deductFromSalary !== false,
+    deductMode: input.deductMode === "percent" ? "percent" : "amount",
+    percentOfSalary: input.percentOfSalary || "",
   };
   saveAdvanceRequests([row, ...loadAdvanceRequests()]);
+  const actor = resolveOpsActor(input.by || input.employeeName);
+  logOps({
+    module: "السلف",
+    action: "إضافة",
+    recordId: row.id,
+    by: actor,
+    summary: `طلب سلفة ${row.employeeName} ${fmtMoney(n(row.amount))}${row.reason ? ` — ${row.reason}` : ""}`,
+    after: row,
+  });
   return row;
+}
+
+export function employeeDebtSummary(employeeId: string) {
+  const debts = loadEmployeeDebts().filter((d) => d.employeeId === employeeId);
+  const total = debts.reduce((s, d) => s + n(d.total), 0);
+  const paid = debts.reduce((s, d) => s + n(d.paid), 0);
+  const remaining = debts.reduce((s, d) => s + Math.max(0, n(d.total) - n(d.paid)), 0);
+  return { total, paid, remaining, deducted: paid, count: debts.length };
+}
+
+export type AdvanceArchiveGroup = {
+  employeeId: string;
+  employeeName: string;
+  advances: AdvanceRequest[];
+  total: number;
+  paid: number;
+  remaining: number;
+  deducted: number;
+  count: number;
+};
+
+export function groupedAdvanceArchive(kind: "collecting" | "collected"): AdvanceArchiveGroup[] {
+  const rows = kind === "collecting" ? advancesUnderCollection() : advancesCollected();
+  const byEmp = new Map<string, AdvanceRequest[]>();
+  for (const row of rows) {
+    const list = byEmp.get(row.employeeId) || [];
+    list.push(row);
+    byEmp.set(row.employeeId, list);
+  }
+  return [...byEmp.entries()].map(([employeeId, advances]) => ({
+    employeeId,
+    employeeName: advances[0]?.employeeName || "",
+    advances,
+    ...employeeDebtSummary(employeeId),
+  }));
+}
+
+function debtRemaining(debtId?: string, employeeId?: string) {
+  const debts = loadEmployeeDebts();
+  const debt = debtId
+    ? debts.find((d) => d.id === debtId)
+    : debts.find((d) => d.employeeId === employeeId);
+  if (!debt) return 0;
+  return Math.max(0, n(debt.total) - n(debt.paid));
+}
+
+export function advancesUnderCollection(): AdvanceRequest[] {
+  return loadAdvanceRequests().filter(
+    (r) => r.status === "approved" && debtRemaining(r.debtId, r.employeeId) > 0,
+  );
+}
+
+export function advancesCollected(): AdvanceRequest[] {
+  return loadAdvanceRequests().filter(
+    (r) => r.status === "approved" && debtRemaining(r.debtId, r.employeeId) <= 0,
+  );
+}
+
+export function recordAdvanceCashPayment(id: string, amount: number, by: string): AdvanceRequest | null {
+  const rows = loadAdvanceRequests();
+  const idx = rows.findIndex((r) => r.id === id);
+  if (idx < 0) return null;
+  const current = rows[idx];
+  if (current.status !== "approved") return current;
+  const pay = Math.max(0, amount);
+  if (pay <= 0) return current;
+  const debts = loadEmployeeDebts();
+  const debtId = current.debtId || `DB-${current.id}`;
+  const previousPaid = debts.find((d) => d.id === debtId)?.paid || "0";
+  const nextDebts = debts.map((d) => {
+    if (d.id !== debtId && !(d.employeeId === current.employeeId && d.id === debtId)) return d;
+    const paid = n(d.paid) + pay;
+    return { ...d, paid: fmtMoney(paid), remaining: fmtMoney(Math.max(0, n(d.total) - paid)) };
+  });
+  if (!nextDebts.some((d) => d.id === debtId)) {
+    nextDebts.unshift({
+      id: debtId,
+      employeeId: current.employeeId,
+      employeeName: current.employeeName,
+      total: current.amount,
+      paid: fmtMoney(pay),
+      monthlyInstallment: current.monthlyInstallment,
+      remaining: fmtMoney(Math.max(0, n(current.amount) - pay)),
+      startDate: current.startDate,
+      endDate: current.endDate,
+      notes: `تحصيل نقدي بواسطة ${by}`,
+      settledPeriods: [],
+      deductFromSalary: current.deductFromSalary,
+      deductMode: current.deductMode,
+      percentOfSalary: current.percentOfSalary,
+      salaryBase: current.salaryBase,
+    });
+  }
+  saveEmployeeDebts(nextDebts);
+  const updated = nextDebts.find((d) => d.id === debtId);
+  logOps({
+    module: "السلف",
+    action: "تحصيل",
+    recordId: current.id,
+    by: resolveOpsActor(by),
+    summary: `تحصيل نقدي ${fmtMoney(pay)} من سلفة ${current.employeeName} — متبقي ${updated?.remaining || "0"}`,
+    before: { paid: previousPaid },
+    after: { paid: updated?.paid, remaining: updated?.remaining },
+  });
+  return current;
 }
 
 function persistApproved(current: AdvanceRequest, by: string, plan?: Partial<AdvanceApprovalPlan>): AdvanceRequest {
@@ -251,35 +375,141 @@ export function decideAdvanceRequest(
   const current = rows[idx];
   if (current.status !== "pending") return current;
 
+  const actor = resolveOpsActor(by);
   if (status === "rejected") {
     const next: AdvanceRequest = {
       ...current,
       status: "rejected",
-      decidedBy: by,
+      decidedBy: actor,
       decidedAt: new Date().toISOString(),
     };
     rows[idx] = next;
     saveAdvanceRequests(rows);
+    logOps({
+      module: "السلف",
+      action: "رفض",
+      recordId: current.id,
+      by: actor,
+      summary: `رفض سلفة ${current.employeeName} ${fmtMoney(n(current.amount))}`,
+      before: current,
+      after: next,
+    });
     return next;
   }
 
-  const next = persistApproved(current, by, plan);
+  const next = persistApproved(current, actor, plan);
   rows[idx] = next;
   saveAdvanceRequests(rows);
+  logOps({
+    module: "السلف",
+    action: "اعتماد",
+    recordId: current.id,
+    by: actor,
+    summary: `اعتماد سلفة ${current.employeeName} ${fmtMoney(n(current.amount))} — ${advancePlanSummary(next)}`,
+    before: current,
+    after: next,
+  });
   return next;
 }
 
-/** تعديل جدول سداد سلفة معتمدة — لكل موظف مستقل */
-export function updateAdvancePlan(id: string, by: string, plan: Partial<AdvanceApprovalPlan>): AdvanceRequest | null {
+/** الأدمن يقدر يعدل بعد الاعتماد عبر allowApproved */
+export function updateAdvancePlan(
+  id: string,
+  by: string,
+  plan: Partial<AdvanceApprovalPlan>,
+  opts?: { allowApproved?: boolean },
+): AdvanceRequest | null {
   const rows = loadAdvanceRequests();
   const idx = rows.findIndex((r) => r.id === id);
   if (idx < 0) return null;
   const current = rows[idx];
-  if (current.status !== "approved") return current;
-  const next = persistApproved(current, by, plan);
+  const actor = resolveOpsActor(by);
+  if (current.status === "approved" && !opts?.allowApproved) {
+    logOps({
+      module: "السلف",
+      action: "تعديل",
+      recordId: current.id,
+      by: actor,
+      summary: `محاولة تعديل خطة سلفة معتمدة لـ ${current.employeeName} — الطلب مقفول`,
+      before: current,
+    });
+    return current;
+  }
+  if (current.status !== "pending" && !(current.status === "approved" && opts?.allowApproved)) return current;
+  const next =
+    current.status === "approved"
+      ? persistApproved(current, actor, plan)
+      : (() => {
+          const salary = employeeSalaryAmount(current.employeeId, current.employeeName);
+          const resolved = resolveAdvancePlan(n(current.amount), salary, plan || {}, current);
+          return {
+            ...current,
+            months: resolved.months,
+            monthlyInstallment: resolved.monthlyInstallment,
+            startDate: resolved.startDate,
+            endDate: resolved.endDate,
+            deductFromSalary: resolved.deductFromSalary,
+            deductMode: resolved.deductMode,
+            percentOfSalary: resolved.percentOfSalary,
+            salaryBase: resolved.salaryBase,
+            decidedBy: actor || current.decidedBy,
+          };
+        })();
   rows[idx] = next;
   saveAdvanceRequests(rows);
+  logOps({
+    module: "السلف",
+    action: "تعديل",
+    recordId: current.id,
+    by: actor,
+    summary: `تعديل خطة سلفة ${current.employeeName} — ${advancePlanSummary(next)}`,
+    before: current,
+    after: next,
+  });
   return next;
+}
+
+export function deleteAdvanceRequest(id: string, by: string): boolean {
+  const rows = loadAdvanceRequests();
+  const current = rows.find((r) => r.id === id);
+  if (!current) return false;
+  saveAdvanceRequests(rows.filter((r) => r.id !== id));
+  if (current.debtId) {
+    saveEmployeeDebts(loadEmployeeDebts().filter((d) => d.id !== current.debtId));
+  }
+  logOps({
+    module: "السلف",
+    action: "حذف",
+    recordId: current.id,
+    by: resolveOpsActor(by),
+    summary: `حذف سلفة ${current.employeeName} ${fmtMoney(n(current.amount))}`,
+    before: current,
+  });
+  return true;
+}
+
+export function archiveAdvance(id: string, by: string, target: "collecting" | "collected"): AdvanceRequest | null {
+  const rows = loadAdvanceRequests();
+  const idx = rows.findIndex((r) => r.id === id);
+  if (idx < 0) return null;
+  const current = rows[idx];
+  const actor = resolveOpsActor(by);
+  const approved = current.status === "approved" ? current : persistApproved(current, actor);
+  rows[idx] = approved;
+  saveAdvanceRequests(rows);
+  if (target === "collected") {
+    const remain = debtRemaining(approved.debtId, approved.employeeId);
+    if (remain > 0) recordAdvanceCashPayment(approved.id, remain, actor);
+  }
+  logOps({
+    module: "السلف",
+    action: "تعديل",
+    recordId: approved.id,
+    by: actor,
+    summary: target === "collected" ? `نقل سلفة ${approved.employeeName} إلى أرشيف تم التحصيل` : `نقل سلفة ${approved.employeeName} إلى أرشيف تحت التحصيل`,
+    after: approved,
+  });
+  return loadAdvanceRequests().find((r) => r.id === id) || approved;
 }
 
 export function advanceStatusLabel(status: AdvanceRequestStatus) {

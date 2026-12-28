@@ -1,5 +1,11 @@
 import { flushCloudSyncNow, pinLocalSyncKey } from "@/lib/cloudSync";
-import { attendanceIdEq, type AttendanceId, type StoredAttendanceRow } from "@/lib/attendanceStorage";
+import {
+  attendanceIdEq,
+  loadAttendance,
+  persistAttendance,
+  type AttendanceId,
+  type StoredAttendanceRow,
+} from "@/lib/attendanceStorage";
 import { endOpenBreak } from "@/lib/attendanceBreaks";
 import { hasCheckOut } from "@/lib/attendanceSessions";
 
@@ -145,15 +151,92 @@ export function applyOfflineInternetCheckout(
   });
 }
 
+/**
+ * نبضة التطبيق مش دليل إن الموظف ساب الشغل: الموبايل في الجيب بيوقّف الـ JS
+ * فكانت الصفحة بتقفل حضور الكل مرة واحدة. الانصراف لازم يبقى بصمة أو GPS.
+ */
 export function dueOfflineCheckouts(
-  attendance: StoredAttendanceRow[],
-  presence: AttendancePresence[],
-  now = Date.now(),
+  _attendance: StoredAttendanceRow[],
+  _presence: AttendancePresence[],
+  _now = Date.now(),
 ): AttendancePresence[] {
-  return presence.filter((row) => {
-    if (!row.workLocationId) return false;
-    if (presenceWatch(row, now).state !== "offline-due") return false;
-    const session = attendance.find((item) => attendanceIdEq(item.id, row.sessionId));
-    return Boolean(session && !hasCheckOut(session) && session.workLocationId);
+  return [];
+}
+
+export function isInternetAutoCheckout(row: Pick<StoredAttendanceRow, "checkOutLocation" | "notes"> | undefined): boolean {
+  if (!row) return false;
+  const loc = String(row.checkOutLocation || "");
+  const notes = String(row.notes || "");
+  return loc.includes(OFFLINE_CHECKOUT_NOTE) || notes.includes(OFFLINE_CHECKOUT_NOTE);
+}
+
+function stripInternetAutoNote(notes?: string): string | undefined {
+  if (!notes) return undefined;
+  const cleaned = notes
+    .split("—")
+    .map((part) => part.trim())
+    .filter((part) => part && part !== OFFLINE_CHECKOUT_NOTE)
+    .join(" — ")
+    .trim();
+  return cleaned || undefined;
+}
+
+function sessionRankMs(row: StoredAttendanceRow): number {
+  const fromIn = Date.parse(String(row.checkInAt || ""));
+  if (Number.isFinite(fromIn)) return fromIn;
+  const fromStamp = Number(row.updatedAtMs);
+  if (Number.isFinite(fromStamp) && fromStamp > 0) return fromStamp;
+  const fromDate = Date.parse(`${row.date}T${row.checkIn || "00:00:00"}`);
+  return Number.isFinite(fromDate) ? fromDate : 0;
+}
+
+const REOPEN_WINDOW_MS = 18 * 60 * 60 * 1000;
+
+export function shouldReopenInternetAutoCheckout(
+  row: StoredAttendanceRow,
+  todayIso: string,
+  now = Date.now(),
+): boolean {
+  if (!hasCheckOut(row) || !isInternetAutoCheckout(row)) return false;
+  if (row.date === todayIso) return true;
+  const outAt = Date.parse(String(row.checkOutAt || ""));
+  return Number.isFinite(outAt) && now - outAt <= REOPEN_WINDOW_MS;
+}
+
+/** يرجع الانصراف الغلط من انقطاع النت من غير ما يمسح أي سجل حضور. */
+export function reopenInternetAutoCheckouts(
+  rows: StoredAttendanceRow[],
+  todayIso: string,
+  now = Date.now(),
+): { rows: StoredAttendanceRow[]; reopenedIds: AttendanceId[] } {
+  const latest = new Map<string, StoredAttendanceRow>();
+  for (const row of rows) {
+    if (!row.employeeId) continue;
+    const prev = latest.get(row.employeeId);
+    if (!prev || sessionRankMs(row) >= sessionRankMs(prev)) latest.set(row.employeeId, row);
+  }
+  const reopenedIds: AttendanceId[] = [];
+  const next = rows.map((row) => {
+    if (latest.get(row.employeeId) !== row) return row;
+    if (!shouldReopenInternetAutoCheckout(row, todayIso, now)) return row;
+    reopenedIds.push(row.id);
+    return {
+      ...row,
+      checkOut: "-",
+      checkOutAt: undefined,
+      checkOutLocation: undefined,
+      status: "pending",
+      notes: stripInternetAutoNote(row.notes),
+      updatedAtMs: now,
+    };
   });
+  return { rows: next, reopenedIds };
+}
+
+export function repairInternetAutoCheckouts(todayIso: string, now = Date.now()): AttendanceId[] {
+  if (typeof localStorage === "undefined") return [];
+  const { rows, reopenedIds } = reopenInternetAutoCheckouts(loadAttendance(), todayIso, now);
+  if (!reopenedIds.length) return [];
+  persistAttendance(rows);
+  return reopenedIds;
 }

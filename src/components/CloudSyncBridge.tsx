@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { installEmployeeGooglePayrollMirror } from "@/lib/payrollEmployeeSync";
+import { ensureShiftEndAutoCheckouts } from "@/lib/shiftAutoCheckout";
+import { isTemnaMobileApp } from "@/lib/mobileAppShell";
 
 /**
  * مزامنة حية بدون إعادة تركيب الشاشة.
@@ -8,7 +10,18 @@ import { installEmployeeGooglePayrollMirror } from "@/lib/payrollEmployeeSync";
  */
 export function CloudSyncBridge({ children }: { children: ReactNode }) {
   useEffect(() => {
-    installEmployeeGooglePayrollMirror();
+    if (!isTemnaMobileApp()) installEmployeeGooglePayrollMirror();
+    const closeOverdue = () => {
+      try {
+        ensureShiftEndAutoCheckouts();
+      } catch (error) {
+        console.warn("[cloudSync] shift-end closer failed", error);
+      }
+    };
+    closeOverdue();
+    const id = window.setInterval(closeOverdue, isTemnaMobileApp() ? 90_000 : 30_000);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, closeOverdue);
+    window.addEventListener("focus", closeOverdue);
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onStorage = (event: StorageEvent) => {
       if (!event.key || !event.key.startsWith("erp_")) return;
@@ -28,7 +41,10 @@ export function CloudSyncBridge({ children }: { children: ReactNode }) {
     window.addEventListener("storage", onStorage);
     return () => {
       if (timer) clearTimeout(timer);
+      window.clearInterval(id);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, closeOverdue);
+      window.removeEventListener("focus", closeOverdue);
     };
   }, []);
 

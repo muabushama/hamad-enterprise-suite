@@ -15,6 +15,9 @@ import {
   type HolidayKind,
   type HrPolicy,
 } from "@/lib/hrPolicyStorage";
+import { mergeEgyptHolidays } from "@/lib/egyptHolidays";
+import { logOps } from "@/lib/opsAudit";
+import { useAuth } from "@/hooks/useAuth";
 
 const KIND_LABELS: Record<HolidayKind, string> = {
   "eid-fitr": "عيد الفطر",
@@ -24,6 +27,8 @@ const KIND_LABELS: Record<HolidayKind, string> = {
 };
 
 export default function HolidaysPolicyPage() {
+  const { employeeName, hrStaffName, displayEmail } = useAuth();
+  const actor = employeeName || hrStaffName || displayEmail || "admin";
   const [p, setP] = useState<HrPolicy>(() => loadHrPolicy());
 
   const refresh = () => setP(loadHrPolicy());
@@ -50,7 +55,7 @@ export default function HolidaysPolicyPage() {
     <div className="space-y-6 max-w-3xl mx-auto pb-10">
       <PageHeader
         title="الأعياد والإجازات الرسمية"
-        subtitle="فترات قابلة للتعديل (عيد الفطر والأضحى والموسمية وغيرها). العمل في يوم ضمن الفترة يُحسب براتب اليوم × المضاعف المحدد لكل فترة."
+        subtitle="تقويم مصري رسمي + فترات قابلة للتعديل. الشهر يُحسب 30 يوماً والجمعة راحة أسبوعية مدفوعة. العمل في العطلة = أجر عادي (1) أو حافز يوم بيومين (2) بدون خصم من المرتب."
       />
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" asChild>
@@ -61,6 +66,27 @@ export default function HolidaysPolicyPage() {
         </Button>
         <Button variant="outline" size="sm" asChild>
           <Link to="/hr/leaves">طلبات الإجازات</Link>
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          type="button"
+          onClick={() => {
+            const { next, added } = mergeEgyptHolidays(p.companyHolidays);
+            const saved = { ...p, companyHolidays: next };
+            saveHrPolicy(saved);
+            refresh();
+            logOps({
+              module: "العطلات",
+              action: "إضافة",
+              recordId: "egypt-official",
+              by: actor,
+              summary: `تنزيل العطلات الرسمية المصرية (+${added})`,
+            });
+            toast.success(added ? `تم تنزيل ${added} عطلة رسمية` : "العطلات الرسمية موجودة بالفعل");
+          }}
+        >
+          تنزيل العطلات الرسمية
         </Button>
         <Button size="sm" asChild>
           <Link to="/hr/employees/holidays/period/new">
@@ -102,6 +128,19 @@ export default function HolidaysPolicyPage() {
             />
           </div>
           <div className="space-y-2">
+            <Label>حد ساعات الأذون الأسبوعية (سبت → جمعة)</Label>
+            <Input
+              type="number"
+              min={0}
+              step={0.5}
+              value={p.weeklyPermissionHours}
+              onChange={(e) =>
+                setP({ ...p, weeklyPermissionHours: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+            <p className="text-xs text-muted-foreground">بعد استنفاذ الرصيد يُحظر طلب إذن جديد. الساعات غير المستخدمة تُعاد تلقائياً عند العودة مبكراً.</p>
+          </div>
+          <div className="space-y-2">
             <Label>حد الطلبات المعلّقة في النظام</Label>
             <Input
               type="number"
@@ -140,7 +179,7 @@ function HolidayRow({ h, onRemove }: { h: CompanyHolidayPeriod; onRemove: () => 
       <div className="min-w-0">
         <p className="font-medium">{h.name}</p>
         <p className="text-sm text-muted-foreground">
-          {KIND_LABELS[h.kind]} · {h.startDate} → {h.endDate} · عمل في العطلة = ×{h.salaryMultiplierIfWorked}
+          {KIND_LABELS[h.kind]} · {h.startDate} → {h.endDate} · {h.isWorkDay ? "يوم عمل" : "راحة مدفوعة"} · عمل في العطلة = ×{h.salaryMultiplierIfWorked}
         </p>
         {h.employeeNames?.length ? (
           <p className="text-xs text-primary mt-1">

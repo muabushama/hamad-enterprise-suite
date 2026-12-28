@@ -13,6 +13,10 @@ export type WarehouseLayout = {
   id: string;
   warehouseId: string;
   name: string;
+  /** الرسمة الهندسية اللي اتبنى منها التخطيط */
+  planId?: string;
+  floorIndex?: number;
+  floorName?: string;
   lengthMm: number;
   widthMm: number;
   heightMm: number;
@@ -185,8 +189,59 @@ export function upsertLayout(row: WarehouseLayout) {
   return next;
 }
 
-export function layoutByWarehouse(warehouseId: string): WarehouseLayout | undefined {
-  return loadLayouts().find((l) => l.warehouseId === warehouseId);
+export function layoutByWarehouse(warehouseId: string, aliases: string[] = []): WarehouseLayout | undefined {
+  return layoutsByWarehouse(warehouseId, aliases)[0];
+}
+
+/** كل أدوار المخزن مرتبة من الأسفل للأعلى — يطابق المعرّف أو الكود أو الاسم */
+export function layoutsByWarehouse(warehouseId: string, aliases: string[] = []): WarehouseLayout[] {
+  const keys = new Set(
+    [warehouseId, ...aliases].map((k) => String(k || "").trim()).filter(Boolean),
+  );
+  if (!keys.size) return [];
+  return loadLayouts()
+    .filter((l) => keys.has(String(l.warehouseId || "").trim()))
+    .sort((a, b) => (a.floorIndex ?? 0) - (b.floorIndex ?? 0));
+}
+
+/**
+ * يستبدل كل تخطيطات المخزن بتخطيطات جديدة. التسكينات القديمة ما بتتمسحش:
+ * اللي كود باكيته موجود في الرسم الجديد يفضل فيها، والباقي يتنقل لأول باكية فاضية.
+ */
+export function replaceWarehouseLayouts(warehouseId: string, next: WarehouseLayout[]) {
+  const all = loadLayouts();
+  const oldIds = new Set(all.filter((l) => l.warehouseId === warehouseId).map((l) => l.id));
+  const oldBins = new Map<string, Bin>();
+  for (const l of all) if (oldIds.has(l.id)) for (const b of allBins(l)) oldBins.set(b.id, b);
+  const now = new Date().toISOString();
+  saveLayouts([...next.map((l) => ({ ...l, updatedAt: now })), ...all.filter((l) => !oldIds.has(l.id))]);
+
+  const newBins = next.flatMap((l) => allBins(l).map((bin) => ({ bin, layoutId: l.id })));
+  const byCode = new Map(newBins.map((x) => [x.bin.code, x]));
+  const byId = new Map(newBins.map((x) => [x.bin.id, x]));
+  const rows = loadProductLocations();
+  const taken = new Set(rows.filter((r) => byId.has(r.binId)).map((r) => r.binId));
+  let kept = 0;
+  let moved = 0;
+  const out = rows.map((r) => {
+    if (!oldIds.has(r.layoutId) && !oldBins.has(r.binId)) return r;
+    const same = byId.get(r.binId) || byCode.get(oldBins.get(r.binId)?.code || "");
+    if (same) {
+      kept += 1;
+      taken.add(same.bin.id);
+      return { ...r, layoutId: same.layoutId, binId: same.bin.id, updatedAt: now };
+    }
+    const free = newBins.find((x) => !taken.has(x.bin.id));
+    if (!free) return r;
+    taken.add(free.bin.id);
+    moved += 1;
+    return { ...r, layoutId: free.layoutId, binId: free.bin.id, reason: "نُقل تلقائياً بعد استبدال الرسم", updatedAt: now };
+  });
+  if (kept || moved) {
+    saveProductLocations(out);
+    window.dispatchEvent(new Event("erp-product-locations-updated"));
+  }
+  return { kept, moved };
 }
 
 export function loadProductLocations(): ProductLocation[] {
@@ -236,12 +291,20 @@ export function upsertProductLocationFromPlacement(input: {
   qty: number;
 }): ProductLocation | null {
   const layouts = loadLayouts();
-  const layout =
-    (input.warehouseId ? layouts.find((l) => l.warehouseId === input.warehouseId) : undefined) ||
-    layouts.find((l) => l.name === input.warehouseName) ||
-    layouts[0];
-  if (!layout) return null;
-  const bin = findBinByLabels(layout, input);
+  const floors = input.warehouseId ? layouts.filter((l) => l.warehouseId === input.warehouseId) : [];
+  const candidates = floors.length
+    ? floors
+    : layouts.filter((l) => l.name === input.warehouseName).concat(layouts[0] ? [layouts[0]] : []);
+  if (!candidates.length) return null;
+  // الكود الصريح للباكية ممكن يكون في أي دور — نجرب كل الأدوار قبل ما نرجع للأول
+  const shelf = String(input.shelfName || "").trim();
+  const exact = shelf
+    ? candidates
+        .map((l) => ({ l, b: allBins(l).find((x) => x.code === shelf || x.id === shelf) }))
+        .find((x) => x.b)
+    : undefined;
+  const layout = exact?.l || candidates[0];
+  const bin = exact?.b || findBinByLabels(layout, input);
   if (!bin) return null;
   const now = new Date().toISOString();
   const qty = Math.max(1, Number(input.qty) || 1);

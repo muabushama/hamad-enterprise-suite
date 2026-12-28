@@ -8,17 +8,20 @@ const KEY = "erp_stock_movements_v1";
 
 export { isUnplacedLocation } from "@/lib/placementLocation";
 
+/** صفوف المخزون اللي لسه في موقع «غير محدد» لنفس الصنف (كل أكواده) */
+export function loadUnplacedInventoryRows(sku: string) {
+  if (!sku) return [];
+  const keys = stockSkuKeys(sku);
+  return loadInventory().filter((r) => {
+    const code = r.productCode || r.id;
+    if (!skuHits(code, keys) && !skuHits(r.id, keys)) return false;
+    return (Number(r.qty) || 0) > 0 && isUnplacedLocation(r.bayName, r.shelfName);
+  });
+}
+
 /** كمية الصنف اللي لسه في موقع «غير محدد» (من فواتير الشراء) */
 export function getUnplacedQty(sku: string): number {
-  if (!sku) return 0;
-  const keys = stockSkuKeys(sku);
-  return loadInventory()
-    .filter((r) => {
-      const code = r.productCode || r.id;
-      if (!skuHits(code, keys) && !skuHits(r.id, keys)) return false;
-      return (Number(r.qty) || 0) > 0 && isUnplacedLocation(r.bayName, r.shelfName);
-    })
-    .reduce((s, r) => s + (Number(r.qty) || 0), 0);
+  return loadUnplacedInventoryRows(sku).reduce((s, r) => s + (Number(r.qty) || 0), 0);
 }
 
 /** بعد كل حركة: حدّث كميات الصنف في كتالوج المنتجات ليظهر في المبيعات */
@@ -69,7 +72,15 @@ export type StockMovement = {
   sku: string;
   productName: string;
   date: string;
-  refType: "purchase_invoice" | "purchase_return" | "sales_invoice" | "sales_return" | "adjustment" | "opening" | "transfer";
+  refType:
+    | "purchase_invoice"
+    | "purchase_return"
+    | "goods_receipt"
+    | "sales_invoice"
+    | "sales_return"
+    | "adjustment"
+    | "opening"
+    | "transfer";
   refId: string;
   qtyIn: number;
   qtyOut: number;

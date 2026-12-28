@@ -6,6 +6,7 @@ import {
   GOOGLE_DATA_START_ROW,
   GOOGLE_PAYROLL_SHEET_NAME,
   googlePayrollColumns,
+  googleVisibleColumns,
   isGoogleComputedKey,
   isGoogleIdentityKey,
   isGoogleSystemKey,
@@ -16,7 +17,12 @@ import {
   type GooglePayrollColumn,
 } from "@/lib/googlePayrollColumns";
 import { isFormulaError } from "@/lib/googlePayrollDiff";
-import type { GooglePayrollRow, GoogleSheetColumnMeta } from "@/lib/googlePayrollStorage";
+import {
+  loadLatestLinkedGoogleRun,
+  type GooglePayrollRow,
+  type GooglePayrollRun,
+  type GoogleSheetColumnMeta,
+} from "@/lib/googlePayrollStorage";
 import { mergeImportedPayrollSheet, parsePayrollXlsx } from "@/lib/payrollSheetIo";
 import { fmtMoney, n, parsePayrollJsonNumber } from "@/lib/islamPayrollEngine";
 import { isRedSheetColor, isYellowSheetColor } from "@/lib/sheetColors";
@@ -139,6 +145,31 @@ export function buildGoogleSheetColumns(headers: string[], keys: string[], heade
     system: isGoogleSystemKey(key),
     identity: isGoogleIdentityKey(key),
   }));
+}
+
+/** عواميد الشيت للعرض: من Google لو موجودة، وإلا من آخر شيت مربوط، وإلا التخطيط الكامل */
+export function displayGoogleSheetColumns(run?: GooglePayrollRun | null): GoogleSheetColumn[] {
+  const fromRun = (run?.sheetColumns || []).filter((col) => !col.identity);
+  if (fromRun.length) return fromRun;
+  const latest = loadLatestLinkedGoogleRun(run?.periodKey);
+  const fromLatest = (latest?.sheetColumns || []).filter((col) => !col.identity);
+  if (fromLatest.length) return fromLatest;
+  const keys: string[] = [];
+  const headers: string[] = [];
+  for (const col of googleVisibleColumns()) {
+    keys.push(col.key);
+    headers.push(col.label);
+  }
+  const seen = new Set(keys);
+  for (const row of run?.rows || []) {
+    for (const key of Object.keys({ ...(row.extra || {}), ...(row.computed || {}) })) {
+      if (seen.has(key) || isGoogleIdentityKey(key)) continue;
+      seen.add(key);
+      keys.push(key);
+      headers.push(key.replace(/^custom_/, ""));
+    }
+  }
+  return buildGoogleSheetColumns(headers, keys);
 }
 
 export function parseGoogleGrid(params: {

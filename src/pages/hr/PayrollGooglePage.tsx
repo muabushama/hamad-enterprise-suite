@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
 import { Button } from "@/components/ui/button";
@@ -14,30 +14,25 @@ import { currentPeriodKey } from "@/lib/payrollStorage";
 import { createPayrollJournal } from "@/lib/journalEntries";
 import { settleDebtPeriod } from "@/lib/payrollIslamStorage";
 import {
-  googleApiError,
   googleConnectionStatus,
   googleSheetsOpenUrl,
-  parseGoogleSpreadsheetId,
+  isGoogleAuthError,
   readGooglePayrollSpreadsheet,
 } from "@/lib/googlePayrollApi";
 import {
   ERP_GOOGLE_PAYROLL_EVENT,
   GOOGLE_PAYROLL_STATUS_LABEL,
-  ensureGooglePayrollRun,
   googlePayrollTotals,
-  isGooglePayrollLocked,
-  isWipedGoogleSpreadsheet,
   loadGooglePayrollRun,
   newerGooglePayrollRun,
   loadGooglePayrollSettings,
   saveGooglePayrollRun,
   transitionGooglePayroll,
-  type GooglePayrollRow,
   type GooglePayrollRun,
 } from "@/lib/googlePayrollStorage";
 import {
+  attachRememberedSpreadsheet,
   cannotApproveWithFormulaErrors,
-  createPeriodGoogleSheet,
   googleSheetNeedsSync,
   importGooglePayrollXlsx,
   installGooglePayrollLiveSync,
@@ -45,8 +40,14 @@ import {
   subscribeGooglePayrollLive,
   syncGooglePayrollPeriod,
   triggerGooglePayrollSync,
+  clearGoogleLiveAuthPause,
 } from "@/lib/googlePayrollSync";
-import { GOOGLE_SHEET_TEXT_KEYS as TEXT_KEYS, displaySheetCell as displayCell, sheetCellValue as sheetCell } from "@/lib/googlePayrollSheet";
+import {
+  GOOGLE_SHEET_TEXT_KEYS as TEXT_KEYS,
+  displayGoogleSheetColumns,
+  displaySheetCell as displayCell,
+  sheetCellValue as sheetCell,
+} from "@/lib/googlePayrollSheet";
 import type { GoogleSyncPreview } from "@/lib/googlePayrollDiff";
 import { ERP_PAYROLL_SYNC_LOG_EVENT, latestPayrollSyncLog } from "@/lib/payrollSyncLog";
 import { useHrServerRefresh } from "@/lib/hrDirectFetch";
@@ -58,25 +59,25 @@ const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "ما
 export default function PayrollGooglePage() {
   const { isEmployeePortal, isAdmin, displayEmail, employeeName, hrStaffName } = useAuth();
   const actor = employeeName || hrStaffName || displayEmail || "user";
+  const navigate = useNavigate();
   const initial = parsePeriodKey(currentPeriodKey());
   const [month, setMonth] = useState(initial.monthIndex0);
   const [year, setYear] = useState(initial.year);
   const periodKey = periodKeyOf(year, month);
-  const monthLabel = AR_MONTHS[month] || "";
-  const [run, setRun] = useState<GooglePayrollRun>(() => ensureGooglePayrollRun(periodKey));
+  const [run, setRun] = useState<GooglePayrollRun>(() => attachRememberedSpreadsheet(periodKey));
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(loadGooglePayrollSettings().connected);
   const [preview, setPreview] = useState<GoogleSyncPreview | null>(null);
   const [paySource, setPaySource] = useState<"bank" | "cash">("bank");
-  const [linkId, setLinkId] = useState("");
   const [lastLog, setLastLog] = useState(() => latestPayrollSyncLog(periodKey));
   const xlsxRef = useRef<HTMLInputElement>(null);
   const [empTick, setEmpTick] = useState(0);
+  const [searchParams] = useSearchParams();
   useHrServerRefresh(!isEmployeePortal);
 
   const reload = (key = periodKey) => {
     syncMissingEmployeesToGooglePayroll(key);
-    setRun(ensureGooglePayrollRun(key));
+    setRun(attachRememberedSpreadsheet(key));
   };
 
   useEffect(() => {
@@ -101,13 +102,22 @@ export default function PayrollGooglePage() {
   }, [periodKey]);
 
   useEffect(() => {
-    void googleConnectionStatus().then((s) => setConnected(s.connected));
+    void googleConnectionStatus().then((s) => {
+      setConnected(s.connected);
+      if (s.connected) clearGoogleLiveAuthPause();
+    });
+    const flag = searchParams.get("google");
+    if (flag === "ok" || flag === "error") {
+      navigate(`/hr/google-sheets?google=${flag}`, { replace: true });
+    }
   }, []);
 
   useEffect(() => {
     installGooglePayrollLiveSync();
     setGooglePayrollFocusPeriod(periodKey);
-    void syncGooglePayrollPeriod(periodKey, actor);
+    const linked = attachRememberedSpreadsheet(periodKey);
+    setRun(linked);
+    void (linked.spreadsheetId ? triggerGooglePayrollSync(periodKey, actor) : syncGooglePayrollPeriod(periodKey, actor));
     const stop = subscribeGooglePayrollLive((event) => {
       if (event.periodKey !== periodKey) return;
       if (event.run) setRun(event.run);
@@ -121,8 +131,7 @@ export default function PayrollGooglePage() {
 
   const totals = useMemo(() => googlePayrollTotals(run.rows), [run.rows]);
   const employees = useMemo(() => loadEmployees([]), [run.rows, empTick]);
-  const sheetColumns = useMemo(() => (run.sheetColumns || []).filter((col) => !col.identity), [run.sheetColumns]);
-  const locked = isGooglePayrollLocked(run.status);
+  const sheetColumns = useMemo(() => displayGoogleSheetColumns(run), [run]);
   const displayCode = (row: GooglePayrollRun["rows"][number]) => {
     const emp =
       employees.find((item) => item.id === row.employeeId || item.id === row.id) ||
@@ -143,50 +152,6 @@ export default function PayrollGooglePage() {
       setBusy(false);
     }
   };
-
-  const createSheet = () =>
-    wrap(async () => {
-      const settings = loadGooglePayrollSettings();
-      await createPeriodGoogleSheet({
-        periodKey,
-        monthLabel,
-        year,
-        actor,
-        duplicateFromId: settings.templateSpreadsheetId || undefined,
-      });
-      toast.success("تم إنشاء Google Sheet من ملف الموظفين");
-    });
-
-  const linkExisting = () =>
-    wrap(async () => {
-      const id = parseGoogleSpreadsheetId(linkId);
-      if (!id) throw new Error("حط لينك الشيت من Google Sheets أو الـ ID. مثال: https://docs.google.com/spreadsheets/d/XXXX/edit");
-      if (isWipedGoogleSpreadsheet(id)) throw new Error("الشيت ده اتمسح من النظام. أنشئ شيت جديد من ملف الموظفين.");
-      const gid = Number(/[#&?]gid=(\d+)/.exec(linkId)?.[1]);
-      const remote = await readGooglePayrollSpreadsheet(id);
-      if (!remote.ok) throw new Error(googleApiError(remote));
-      saveGooglePayrollRun({
-        ...run,
-        status: run.status === "draft" ? "review" : run.status,
-        spreadsheetId: id,
-        spreadsheetUrl: remote.spreadsheetUrl || googleSheetsOpenUrl(id),
-        spreadsheetTitle: remote.title,
-        sheetId: Number.isFinite(gid) && gid > 0 ? gid : run.sheetId,
-        lastGoogleUpdate: remote.modifiedTime,
-        lastSyncAt: new Date().toISOString(),
-        syncStatus: "SYNCED",
-      });
-      await triggerGooglePayrollSync(periodKey, actor);
-      toast.success("تم ربط الشيت وتسميع الأرقام فورًا");
-    });
-
-  const syncNow = () =>
-    wrap(async () => {
-      await triggerGooglePayrollSync(periodKey, actor);
-      const latest = loadGooglePayrollRun(periodKey);
-      if (latest?.syncError) throw new Error(latest.syncError);
-      toast.success("اتسمع من الشيت في المرتبات وصفحة الموظفين");
-    });
 
   const uploadXlsx = (file: File) =>
     wrap(async () => {
@@ -253,7 +218,7 @@ export default function PayrollGooglePage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="رفع شيت المرتبات" subtitle="شيت Google هو المرجع — العواميد والمعادلات بتتقري زي ما هي وتتسمع على الموظفين بالكود" />
+      <PageHeader title="رفع شيت Excel للمرتبات والموظفين" subtitle="الشيت الكامل يظهر هنا بنفس عواميد Google — الربط من صفحة Google Sheet" />
       <PayrollSubnav />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -281,6 +246,11 @@ export default function PayrollGooglePage() {
         <Badge variant="outline">{run.spreadsheetId ? (run.syncStatus === "PENDING" ? "جاري التسميع" : run.syncStatus) : "بانتظار الربط"}</Badge>
         {run.lastSyncAt ? <span className="text-xs text-muted-foreground">آخر تسميع: {new Date(run.lastSyncAt).toLocaleString("ar-EG")}</span> : null}
         {run.syncError ? <span className="text-xs font-medium text-destructive">تعذر التسميع: {run.syncError}</span> : null}
+        {isGoogleAuthError(run.syncError) || !connected ? (
+          <Button size="sm" variant="outline" asChild>
+            <Link to="/hr/google-sheets">ربط Google Sheet</Link>
+          </Button>
+        ) : null}
         {lastLog ? (
           <span className={`text-xs ${lastLog.rejected ? "font-medium text-destructive" : "text-muted-foreground"}`}>
             آخر سجل: {lastLog.action} {lastLog.rejected ? "مرفوض" : ""} — {lastLog.detail || lastLog.source}
@@ -289,38 +259,40 @@ export default function PayrollGooglePage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {!run.spreadsheetId ? (
+        <input
+          ref={xlsxRef}
+          type="file"
+          accept=".xlsx,.xls"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void uploadXlsx(file);
+            e.target.value = "";
+          }}
+        />
+        <Button variant="outline" disabled={busy || run.status === "paid"} onClick={() => xlsxRef.current?.click()}>
+          رفع شيت Excel
+        </Button>
+        {run.spreadsheetId ? (
           <>
-            <input
-              ref={xlsxRef}
-              type="file"
-              accept=".xlsx,.xls"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void uploadXlsx(file);
-                e.target.value = "";
-              }}
-            />
-            <Button variant="outline" disabled={busy || run.status === "paid"} onClick={() => xlsxRef.current?.click()}>
-              رفع شيت Excel
-            </Button>
-            <Button disabled={busy || !connected} onClick={createSheet}>إنشاء Google Sheet تلقائياً</Button>
-            <Input className="min-w-[18rem] flex-1" dir="ltr" placeholder="الصق لينك الشيت أو الـ ID" value={linkId} onChange={(e) => setLinkId(e.target.value)} />
-            <Button variant="outline" disabled={busy || !connected} onClick={linkExisting}>ربط Google Sheet موجود</Button>
-          </>
-        ) : (
-          <>
-            <Button asChild>
+            <Button variant="outline" asChild>
               <a href={run.spreadsheetUrl || googleSheetsOpenUrl(run.spreadsheetId)} target="_blank" rel="noreferrer">
-                فتح في Google Sheets
+                فتح الشيت المربوط
               </a>
             </Button>
-            <Button variant="outline" onClick={() => navigator.clipboard.writeText(run.spreadsheetUrl || googleSheetsOpenUrl(run.spreadsheetId!))}>
-              نسخ الرابط
+            <Button disabled={busy} onClick={() => wrap(async () => {
+              await triggerGooglePayrollSync(periodKey, actor);
+              const latest = loadGooglePayrollRun(periodKey);
+              if (latest?.syncError) throw new Error(latest.syncError);
+              toast.success("اتسمع الشيت الكامل");
+            })}>
+              مزامنة الشيت
             </Button>
-            <Button disabled={busy || locked} onClick={syncNow}>مزامنة الآن</Button>
           </>
+        ) : (
+          <Button variant="outline" asChild>
+            <Link to="/hr/google-sheets">ربط Google Sheet</Link>
+          </Button>
         )}
       </div>
 

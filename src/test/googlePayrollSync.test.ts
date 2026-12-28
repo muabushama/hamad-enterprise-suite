@@ -9,7 +9,8 @@ import {
   requiredGoogleColumnKeys,
 } from "@/lib/googlePayrollColumns";
 import { detectGoogleConflicts, previewGoogleSync, rowContentHash, runRowsHash, applyGoogleFieldChoices } from "@/lib/googlePayrollDiff";
-import { applyGoogleRowsToMainPayroll, assertCanForcePull, canMutateGooglePayroll, confirmedGoogleDeletes, importGooglePayrollXlsx } from "@/lib/googlePayrollSync";
+import { applyGoogleRowsToMainPayroll, assertCanForcePull, canMutateGooglePayroll, confirmedGoogleDeletes, extraDuplicateSheetRows, importGooglePayrollXlsx } from "@/lib/googlePayrollSync";
+import { uniqueRowsByPayrollIdentity } from "@/lib/payrollRowMatch";
 import { googleSheetsOpenUrl, parseGoogleSpreadsheetId } from "@/lib/googlePayrollApi";
 import { buildGoogleDataRows, parseGoogleGrid, parseGooglePayrollXlsx, stripLegacyGoogleFormulas } from "@/lib/googlePayrollSheet";
 import { alignGooglePayrollCodesFromEmployees, seedGooglePayrollRows, buildGoogleRowsFromEmployees, ensureGooglePayrollRun, isWipedGoogleSpreadsheet, loadGooglePayrollRun, publishGooglePayrollLive, saveGooglePayrollRun, wipeGooglePayrollSection, type GooglePayrollRow } from "@/lib/googlePayrollStorage";
@@ -812,5 +813,32 @@ describe("google payroll mapping and sync", () => {
     applyGoogleRowsToMainPayroll(periodKey, [sheet]);
     expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");
     expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.position).toBe("محاسب أول");
+  });
+});
+
+describe("duplicate payroll sheet rows", () => {
+  it("keeps the first row and flags later copies of the same employee", () => {
+    const extra = extraDuplicateSheetRows([
+      { sheetRow: 19, employeeId: "EMP-056", code: "EMP-056", name: "تمنا تجريبي" },
+      { sheetRow: 20, employeeId: "EMP-056", code: "EMP-056", name: "تمنا تجريبي" },
+      { sheetRow: 21, employeeId: "EMP-AH", code: "EMP-AH", name: "عبد الحميد تست" },
+      { sheetRow: 22, employeeId: "EMP-AH", code: "EMP-AH", name: "عبد الحميد تست" },
+      { sheetRow: 23, employeeId: "EMP-AH", code: "EMP-AH", name: "عبد الحميد تست" },
+    ]);
+    expect(extra.map((row) => row.sheetRow)).toEqual([20, 22, 23]);
+  });
+
+  it("collapses local payroll copies to one row per employee", () => {
+    const rows = uniqueRowsByPayrollIdentity([
+      { employeeId: "EMP-056", name: "تمنا تجريبي", sheetRow: 20, sheetLinked: true },
+      { employeeId: "EMP-056", name: "تمنا تجريبي", sheetRow: 19, sheetLinked: true },
+      { employeeId: "EMP-059", name: "عبد الحميد تست", sheetRow: 23 },
+      { employeeId: "EMP-059", name: "عبد الحميد تست", sheetRow: 21, sheetLinked: true },
+      { employeeId: "EMP-059", name: "عبد الحميد تست", sheetRow: 22 },
+    ]);
+    expect(rows).toEqual([
+      { employeeId: "EMP-056", name: "تمنا تجريبي", sheetRow: 19, sheetLinked: true },
+      { employeeId: "EMP-059", name: "عبد الحميد تست", sheetRow: 21, sheetLinked: true },
+    ]);
   });
 });

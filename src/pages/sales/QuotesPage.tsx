@@ -30,10 +30,9 @@ import {
   nextSalesInvoiceId,
   type StoredInvoiceItem,
 } from "@/lib/salesInvoicesStorage";
-import { createSalesInvoiceJournal, upsertCustomerReceiptJournal, voidInvoiceWithRelatedPayments } from "@/lib/journalEntries";
+import { createSalesInvoiceJournal, upsertCustomerReceiptJournal } from "@/lib/journalEntries";
 import { creditPartyOverpay } from "@/lib/partyPayments";
 import { InvoicePaymentDialog, type InvoicePaymentResult } from "@/components/finance/InvoicePaymentDialog";
-import { applySalesInvoiceStock, assertSalesStockAvailable } from "@/lib/invoiceStockOps";
 import { catalogPriceForSaleType, inventorySalePrice } from "@/lib/invoicePricing";
 import { loadCatalog, DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
 import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
@@ -312,16 +311,15 @@ export default function QuotesPage() {
       overpayAmount: payment.overpay,
       creditAmount: Math.max(0, q.subtotal - q.discount - payment.paidAmount),
     };
-    try {
-      if (invoiceItems.length) assertSalesStockAvailable(invoiceItems);
-      createSalesInvoiceJournal({
-        invoiceId: newId,
-        customer: { id: customer.id, name: customer.name },
-        subtotal: q.subtotal,
-        discount: q.discount,
-        tax: 0,
-        statement: newInv.statement,
-      });
+      try {
+        createSalesInvoiceJournal({
+          invoiceId: newId,
+          customer: { id: customer.id, name: customer.name },
+          subtotal: q.subtotal,
+          discount: q.discount,
+          tax: 0,
+          statement: newInv.statement,
+        });
       if (payment.paidAmount > 0) {
         upsertCustomerReceiptJournal({
           customer: { id: customer.id, name: customer.name },
@@ -339,35 +337,6 @@ export default function QuotesPage() {
           channel: payment.payTo,
           statement: `فائض تحصيل فاتورة ${newId}`,
         });
-      }
-      try {
-        if (invoiceItems.length) {
-          applySalesInvoiceStock({
-            invoiceId: newId,
-            items: invoiceItems.map((it) => ({
-              sku: it.sku,
-              name: it.name,
-              qty: it.qty,
-              side: it.side,
-              sideKind: it.sideKind,
-            })),
-            note: customer.name,
-            date: newInv.date,
-          });
-        }
-      } catch (stockErr) {
-        voidInvoiceWithRelatedPayments(newId, "sales");
-        if (payment.overpay > 0) {
-          creditPartyOverpay({
-            partyKind: "customer",
-            party: { id: customer.id, name: customer.name },
-            amount: payment.overpay,
-            channel: payment.payTo,
-            reverse: true,
-            statement: `تسوية فائض ${newId} بعد فشل الصرف`,
-          });
-        }
-        throw stockErr;
       }
     } catch (err) {
       toast.error((err as Error).message);

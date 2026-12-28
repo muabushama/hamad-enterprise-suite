@@ -32,8 +32,8 @@ import {
 } from "@/lib/dispatchStorage";
 import { DEFAULT_COLUMN_NAME } from "@/lib/warehouses";
 import { loadSalesInvoiceRows, saveSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
-import { getMovementsByRef } from "@/lib/stockMovementsStorage";
-import { applySalesInvoiceStock } from "@/lib/invoiceStockOps";
+import { applySalesInvoiceStock, cogsAmountForLines } from "@/lib/invoiceStockOps";
+import { createCogsJournal } from "@/lib/journalEntries";
 
 export default function DispatchPage() {
   const warehouseStructure = useWarehouseStructure();
@@ -99,29 +99,38 @@ export default function DispatchPage() {
       return;
     }
     let dispensed = 0;
-    const alreadyDispensed = getMovementsByRef(inv.id, "sales_invoice").length > 0 || inv.confirmed;
-    if (!alreadyDispensed) {
-      try {
-        dispensed = applySalesInvoiceStock({
+    const stockItems = (inv.invoiceItems || []).map((it) => ({
+      ...it,
+      warehouseName: row.warehouseName,
+      bayName: row.bayName,
+      shelfName: row.shelfName,
+      columnName: row.columnName,
+      roomName: row.roomName,
+    }));
+    try {
+      dispensed = applySalesInvoiceStock({
+        invoiceId: inv.id,
+        items: stockItems,
+        note: `صرف ${row.id}`,
+        date: row.date,
+      }).deducted;
+      if (dispensed > 0) {
+        createCogsJournal({
           invoiceId: inv.id,
-          items: (inv.invoiceItems || []).map((it) => ({
-            ...it,
-            warehouseName: row.warehouseName,
-            bayName: row.bayName,
-            shelfName: row.shelfName,
-          })),
-          note: `صرف ${row.id}`,
+          amount: cogsAmountForLines(stockItems),
           date: row.date,
-        }).deducted;
-      } catch (err) {
-        toast.error((err as Error).message);
-        return;
+          customer: { id: inv.customerId, name: inv.customer },
+          statement: `تكلفة بضاعة — إذن صرف ${row.id}`,
+        });
       }
-      const allInv = loadSalesInvoiceRows();
-      saveSalesInvoiceRows(
-        allInv.map((i) => (i.id === inv.id ? { ...i, confirmed: true } : i))
-      );
+    } catch (err) {
+      toast.error((err as Error).message);
+      return;
     }
+    const allInv = loadSalesInvoiceRows();
+    saveSalesInvoiceRows(
+      allInv.map((i) => (i.id === inv.id ? { ...i, confirmed: true } : i))
+    );
     setDispatches((prev) =>
       prev.map((d) =>
         d.id === row.id

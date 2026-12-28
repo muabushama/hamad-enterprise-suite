@@ -107,6 +107,14 @@ export function releaseSessionHolds(sessionId: string) {
   saveHolds(loadHolds().filter((h) => h.sessionId !== sessionId));
 }
 
+/** نقل حجز السلة إلى رقم طلب خصم حتى لا يتحرّر عند تفريغ السلة */
+export function rekeySessionHolds(fromSessionId: string, toSessionId: string) {
+  if (!fromSessionId || !toSessionId || fromSessionId === toSessionId) return;
+  saveHolds(
+    loadHolds().map((h) => (h.sessionId === fromSessionId ? { ...h, sessionId: toSessionId } : h)),
+  );
+}
+
 export function getSessionHolds(sessionId: string): StockHold[] {
   return loadHolds().filter((h) => h.sessionId === sessionId);
 }

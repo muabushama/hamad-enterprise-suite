@@ -262,6 +262,62 @@ export function findCategoryNode(tree: CategoryNode[], id: string): CategoryNode
   return null;
 }
 
+export function findParentCategory(tree: CategoryNode[], id: string): CategoryNode | null {
+  const walk = (nodes: CategoryNode[], parent: CategoryNode | null): CategoryNode | null => {
+    for (const n of nodes) {
+      if (n.id === id) return parent;
+      const found = walk(n.children, n);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(tree, null);
+}
+
+/** كود الفرع = كود الأب الثابت + الجزء اللي يكتبه المستخدم */
+export function composeCategoryCode(parentCode: string | undefined, segment: string): string {
+  const prefix = (parentCode || "").trim();
+  let part = segment.trim();
+  if (prefix && part.startsWith(prefix) && part.length > prefix.length) part = part.slice(prefix.length);
+  return `${prefix}${part}`.trim();
+}
+
+export function categoryCodeSegment(parentCode: string | undefined, fullCode: string | undefined): string {
+  const prefix = (parentCode || "").trim();
+  const full = (fullCode || "").trim();
+  if (prefix && full.startsWith(prefix)) return full.slice(prefix.length);
+  return full;
+}
+
+function retargetChildCodes(children: CategoryNode[], oldPrefix: string, newPrefix: string): CategoryNode[] {
+  if (!oldPrefix || oldPrefix === newPrefix) return children;
+  return children.map((child) => {
+    const code =
+      child.code && child.code.startsWith(oldPrefix)
+        ? `${newPrefix}${child.code.slice(oldPrefix.length)}`
+        : child.code;
+    return {
+      ...child,
+      code,
+      children: retargetChildCodes(child.children, oldPrefix, newPrefix),
+    };
+  });
+}
+
+export function categoryCodeTaken(tree: CategoryNode[], code: string, exceptId?: string): boolean {
+  const needle = code.trim();
+  if (!needle) return false;
+  const walk = (nodes: CategoryNode[], skipping: boolean): boolean => {
+    for (const n of nodes) {
+      const skip = skipping || n.id === exceptId;
+      if (!skip && (n.code || "").trim() === needle) return true;
+      if (walk(n.children, skip)) return true;
+    }
+    return false;
+  };
+  return walk(tree, false);
+}
+
 /** سلسلة معرّفات من الجذر حتى العقدة (شامل) */
 export function getCategoryIdChain(tree: CategoryNode[], id: string): string[] {
   const walk = (nodes: CategoryNode[], trail: string[]): string[] | null => {
@@ -346,10 +402,17 @@ export function updateCategoryNode(
   const walk = (nodes: CategoryNode[]): CategoryNode[] =>
     nodes.map((n) => {
       if (n.id === id) {
+        const nextCode = patch.code !== undefined ? (patch.code || "").trim() || undefined : n.code;
+        const oldCode = (n.code || "").trim();
+        const children =
+          nextCode && oldCode && nextCode !== oldCode
+            ? retargetChildCodes(n.children, oldCode, nextCode)
+            : n.children;
         return normalizeNode({
           ...n,
           ...patch,
-          children: n.children,
+          code: nextCode,
+          children,
         });
       }
       return { ...n, children: walk(n.children) };

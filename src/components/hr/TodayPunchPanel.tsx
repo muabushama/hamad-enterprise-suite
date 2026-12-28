@@ -1,31 +1,20 @@
 import { useEffect, useState } from "react";
 import { Coffee, MapPin } from "lucide-react";
-import { parseTimeToMinutes } from "@/lib/attendanceUtils";
 import { breakDurationMs, formatElapsedMs, isOnBreak } from "@/lib/attendanceBreaks";
 import type { AttendanceBreak } from "@/lib/attendanceStorage";
-import type { PunchSessionView } from "@/lib/attendanceSessions";
+import {
+  accumulatedShiftMs,
+  formatShiftElapsed,
+  type PunchSessionView,
+} from "@/lib/attendanceSessions";
+import type { ShiftTimes } from "@/lib/attendanceUtils";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
-function parseHmOnDay(hm: string, day: Date): Date | null {
-  const mins = parseTimeToMinutes(hm);
-  if (mins == null) return null;
-  const d = new Date(day);
-  d.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
-  return d;
-}
-
-function formatElapsed(checkIn: string, end: Date | string): string {
-  const endDate = typeof end === "string" ? parseHmOnDay(end, new Date()) : end;
-  const start = parseHmOnDay(checkIn, endDate ?? new Date());
-  if (!start || !endDate) return "00:00:00";
-  let ms = endDate.getTime() - start.getTime();
-  if (ms < 0) ms += 24 * 60 * 60 * 1000;
-  const total = Math.floor(ms / 1000);
-  const hh = String(Math.floor(total / 3600)).padStart(2, "0");
-  const mm = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
-  const ss = String(total % 60).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+function parseShiftWindow(window?: string): ShiftTimes | undefined {
+  const m = String(window || "").match(/(\d{1,2}:\d{2})\s*.*?\s*(\d{1,2}:\d{2})/);
+  if (!m) return undefined;
+  return { startTime: m[1], endTime: m[2] };
 }
 
 function shortLocation(value?: string): string {
@@ -38,20 +27,28 @@ function shortLocation(value?: string): string {
 export function TodayPunchPanel({
   checkIn,
   checkOut,
+  checkInAt,
+  checkOutAt,
   location,
   checkOutLocation,
   breaks,
   sessions,
+  shift,
+  shiftWindow,
   canToggleBreak,
   onToggleBreak,
   className,
 }: {
   checkIn?: string;
   checkOut?: string;
+  checkInAt?: string;
+  checkOutAt?: string;
   location?: string;
   checkOutLocation?: string;
   breaks?: AttendanceBreak[];
   sessions?: PunchSessionView[];
+  shift?: ShiftTimes | null;
+  shiftWindow?: string;
   canToggleBreak?: boolean;
   onToggleBreak?: () => void;
   className?: string;
@@ -68,7 +65,14 @@ export function TodayPunchPanel({
     return () => window.clearInterval(id);
   }, [running, onBreak]);
 
-  const elapsed = hasIn ? formatElapsed(checkIn!, hasOut ? checkOut! : now) : "00:00:00";
+  const shiftTimes = shift || parseShiftWindow(shiftWindow);
+  const sessionList =
+    sessions?.length
+      ? sessions
+      : hasIn
+        ? [{ id: "current", checkIn: checkIn!, checkOut: hasOut ? checkOut! : "", checkInAt, checkOutAt }]
+        : [];
+  const elapsed = formatShiftElapsed(accumulatedShiftMs(sessionList, now, shiftTimes));
   const restMs = breakDurationMs(breaks, now);
   const hasRest = restMs > 0 || onBreak;
   const status = !hasIn

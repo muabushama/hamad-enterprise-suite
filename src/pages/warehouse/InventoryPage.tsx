@@ -41,6 +41,7 @@ import {
   DEFAULT_INVENTORY,
   type InventoryItem,
 } from "@/lib/inventoryStorage";
+import { useAuth } from "@/hooks/useAuth";
 import { useWarehouseStructure } from "@/hooks/useWarehouseStructure";
 import { DEFAULT_COLUMN_NAME, effectiveColumnName, loadWarehouses } from "@/lib/warehouses";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -54,6 +55,7 @@ import {
 
 export default function InventoryPage() {
   const navigate = useNavigate();
+  const { isAdmin, accessScope } = useAuth();
   const warehouseStructure = useWarehouseStructure();
   const [branches] = useState(() => {
     ensureBranchWarehouseSync();
@@ -113,12 +115,16 @@ export default function InventoryPage() {
   };
 
   const filteredItems = useMemo(() => {
-    if (branchFilter === "all") return items;
+    const scoped =
+      isAdmin || !Array.isArray(accessScope.warehouseIds)
+        ? items
+        : items.filter((i) => warehouseStructure.some((w) => w.name === i.warehouseName || w.code === i.warehouseCode));
+    if (branchFilter === "all") return scoped;
     if (branchFilter === "none") {
-      return items.filter((i) => !warehouseBranchId(i.warehouseName));
+      return scoped.filter((i) => !warehouseBranchId(i.warehouseName));
     }
-    return items.filter((i) => warehouseBranchId(i.warehouseName) === branchFilter);
-  }, [items, branchFilter, warehouseStructure]);
+    return scoped.filter((i) => warehouseBranchId(i.warehouseName) === branchFilter);
+  }, [items, branchFilter, warehouseStructure, isAdmin, accessScope]);
 
   const locationSummary = useMemo(() => {
     const m = new Map<string, { qty: number; names: string[] }>();

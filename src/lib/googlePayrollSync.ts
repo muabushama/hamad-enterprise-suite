@@ -14,7 +14,7 @@ import {
 import { isPayrollLocked, loadPayrollRun, transitionPayrollRun } from "@/lib/payrollIslamStorage";
 import { ensureEmployeesFromPayrollRows, syncSheetPayrollToEmployees } from "@/lib/payrollEmployeeEnsure";
 import { linkPayrollRowToEmployee } from "@/lib/payrollEmployeeSync";
-import { payrollCodesMatch, payrollRowMatchesEmployee } from "@/lib/payrollRowMatch";
+import { payrollCodesMatch, payrollRowMatchesEmployee, uniqueRowsByPayrollIdentity } from "@/lib/payrollRowMatch";
 import {
   GOOGLE_DATA_START_ROW,
   GOOGLE_NET_HEADER_DEFAULT,
@@ -51,9 +51,12 @@ import {
   isGooglePayrollWriteGuarded,
   isWipedGoogleSpreadsheet,
   loadGooglePayrollRun,
+  loadGooglePayrollSettings,
   newPayrollRowId,
   publishGooglePayrollLive,
+  rememberLinkedSpreadsheet,
   saveGooglePayrollRun,
+  saveGooglePayrollSettings,
   saveGooglePayrollSnapshot,
   type GooglePayrollRow,
   type GooglePayrollRun,
@@ -62,11 +65,13 @@ import {
 } from "@/lib/googlePayrollStorage";
 import {
   appendGoogleSheetEmployee,
+  dedupeGoogleSheetEmployees,
   createGooglePayrollSpreadsheet,
   duplicateGooglePayrollSpreadsheet,
   googleApiError,
   googleSheetModifiedTime,
   googleSheetsOpenUrl,
+  isGoogleAuthError,
   readGooglePayrollSpreadsheet,
   writeGoogleSheetCells,
   writeGooglePayrollSpreadsheet,
@@ -88,7 +93,10 @@ import {
   stampRowsAuthoritative,
   type PayrollRowSource,
 } from "@/lib/payrollRowVersion";
-import { isEmployeePurged } from "@/lib/hrPurgedEmployees";
+import { isEmployeePurged, unmarkEmployeesPurged } from "@/lib/hrPurgedEmployees";
+import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { employeeSystemCode, loadEmployees } from "@/lib/employeesStorage";
+import { isPayrollDemoId } from "@/lib/payrollDemoData";
 import { systemColumnValues } from "@/lib/employeeSalaryLedger";
 import { appendPayrollSyncLog } from "@/lib/payrollSyncLog";
 import { holdPayrollSheetSync, pinLocalSyncKey, releasePayrollSheetSync } from "@/lib/cloudSync";
@@ -227,11 +235,25 @@ async function commitGoogleRowsToEmployees(
   pinLocalSyncKey("erp_employees_v1");
   try {
     const next = applyGoogleRowsToMainPayroll(periodKey, googleRows, options);
-    await syncSheetPayrollToEmployees(googleRowsForEmployeeSync(googleRows, next));
+    await syncSheetPayrollToEmployees(googleRowsForEmployeeSync(googleRows, next), { fromLiveSheet: true });
     return next;
   } finally {
     releasePayrollSheetSync();
   }
+}
+
+function importLiveSheetEmployees(rows: GooglePayrollRow[]) {
+  ensureEmployeesFromPayrollRows(
+    rows.map((row) => ({
+      ...row,
+      id: row.employeeId || row.id,
+      employeeId: row.employeeId,
+      name: String(row.name || "").replace(/\s+/g, " ").trim(),
+      jobTitle: String(row.jobTitle || "").trim(),
+      baseSalary: String(row.computed?.baseSalary || row.baseSalary || "").trim(),
+    })),
+    { fromLiveSheet: true },
+  );
 }
 
 /** بعد حفظ Google Sheets: الأرقام تدخل كشف المرتبات 1 وصفحة الموظف فورًا */
@@ -317,7 +339,7 @@ export function applyGoogleRowsToMainPayroll(
 }
 
 export function linkImportedGoogleRows(parsed: GooglePayrollRow[], previous: GooglePayrollRow[]): GooglePayrollRow[] {
-  const linked = ensureEmployeesFromPayrollRows(parsed);
+  const linked = ensureEmployeesFromPayrollRows(parsed, { fromLiveSheet: true });
   return parsed.map((row, index) => {
     const emp = linked[index];
     const prev =
@@ -463,6 +485,10 @@ export async function createPeriodGoogleSheet(params: {
     created = await createGooglePayrollSpreadsheet({ title, values, locale: "ar_EG" });
   }
   if (!created.ok) throw new Error(googleApiError(created));
+  rememberLinkedSpreadsheet(created.spreadsheetId, {
+    url: created.spreadsheetUrl,
+    title,
+  });
   const next: GooglePayrollRun = {
     ...(loadGooglePayrollRun(params.periodKey) || seeded),
     rows,
@@ -498,6 +524,31 @@ export async function createPeriodGoogleSheet(params: {
     await triggerGooglePayrollSync(params.periodKey, params.actor);
     return loadGooglePayrollRun(params.periodKey) || next;
   }
+  return next;
+}
+
+/** لو الفترة من غير spreadsheetId نرجع آخر شيت اتربط ونسمّع عواميده */
+export function attachRememberedSpreadsheet(periodKey: string): GooglePayrollRun {
+  const run = ensureGooglePayrollRun(periodKey);
+  if (run.spreadsheetId && !isWipedGoogleSpreadsheet(run.spreadsheetId)) return run;
+  const settings = loadGooglePayrollSettings();
+  const other = listGooglePayrollPeriods()
+    .map((key) => loadGooglePayrollRun(key))
+    .find((item) => item?.spreadsheetId && !isWipedGoogleSpreadsheet(item.spreadsheetId));
+  const id = String(settings.lastSpreadsheetId || other?.spreadsheetId || "").trim();
+  if (!id || isWipedGoogleSpreadsheet(id)) return run;
+  const next: GooglePayrollRun = {
+    ...run,
+    spreadsheetId: id,
+    spreadsheetUrl: settings.lastSpreadsheetUrl || other?.spreadsheetUrl || googleSheetsOpenUrl(id),
+    spreadsheetTitle: settings.lastSpreadsheetTitle || other?.spreadsheetTitle,
+    sheetColumns: run.sheetColumns?.length ? run.sheetColumns : other?.sheetColumns,
+    employeeVisibleKeys: run.employeeVisibleKeys?.length ? run.employeeVisibleKeys : other?.employeeVisibleKeys,
+    sheetTab: run.sheetTab || other?.sheetTab,
+    sheetId: run.sheetId ?? other?.sheetId,
+  };
+  rememberLinkedSpreadsheet(id, { url: next.spreadsheetUrl, title: next.spreadsheetTitle });
+  saveGooglePayrollRun(next);
   return next;
 }
 
@@ -605,7 +656,7 @@ function linkNewSheetRows(rows: GooglePayrollRow[], previous: GooglePayrollRow[]
   const identity: Array<{ row: number; code?: string; name?: string; employeeId: string; payrollRowId?: string }> = [];
   const unlinked = rows.filter((row) => !row.sheetLinked);
   if (!unlinked.length) return { rows, identity };
-  const employees = ensureEmployeesFromPayrollRows(unlinked);
+  const employees = ensureEmployeesFromPayrollRows(unlinked, { fromLiveSheet: true });
   const linked = new Map<GooglePayrollRow, GooglePayrollRow>();
   unlinked.forEach((row, index) => {
     const emp = employees[index];
@@ -682,10 +733,11 @@ export async function pullGooglePayroll(periodKey: string, actor: string, option
     const { purgeEmployeesLocally } = await import("@/lib/hrEmployeePurge");
     purgeEmployeesLocally(goneRedRows.map((row) => ({ employeeId: row.employeeId || undefined, code: row.code, name: row.name })));
   }
-  const keptParsed = withoutRemovedPayrollRows(
-    periodKey,
-    parsedGrid.rows.filter((row) => !row.isRed && !rowIsPurged(row)),
-  );
+  const liveParsed = parsedGrid.rows.filter((row) => !row.isRed);
+  const liveIds = liveParsed.flatMap((row) => [row.employeeId, row.id, row.code]);
+  unmarkEmployeesPurged(liveIds);
+  unmarkTombstoneIds("erp_employees_v1", liveIds.filter((id): id is string => Boolean(id)));
+  const keptParsed = withoutRemovedPayrollRows(periodKey, liveParsed.filter((row) => !rowIsPurged(row)));
   const sheetColumns = parsedGrid.columns;
   const employeeVisibleKeys = sheetColumns.filter((col) => col.isYellow && !col.identity).map((col) => col.key);
   const preview = previewGoogleSync(run.rows, keptParsed);
@@ -724,10 +776,11 @@ export async function pullGooglePayroll(periodKey: string, actor: string, option
     const freshSystem = row.source === "system" && Number(row.updatedAtMs || 0) > Date.now() - 60000;
     return freshSystem && !rowIsPurged(row) && !sheetRows.some((item) => sameGooglePayrollRow(item, row));
   });
-  const finalRows = [...sheetRows, ...protectedRows];
+  const finalRows = uniqueRowsByPayrollIdentity([...sheetRows, ...protectedRows]);
   const nextHash = sheetRowsHash(finalRows);
   if (!deletedRows.length && !identity.length && !layoutChanged && nextHash === run.lastSyncedHash) {
     await commitGoogleRowsToEmployees(periodKey, finalRows, { source: "google_sheet", actor });
+    importLiveSheetEmployees(liveParsed);
     if (remote.modifiedTime && remote.modifiedTime !== run.lastGoogleUpdate) {
       const touched: GooglePayrollRun = { ...run, lastGoogleUpdate: remote.modifiedTime, syncStatus: "SYNCED", syncError: undefined };
       saveGooglePayrollRun(touched);
@@ -755,6 +808,7 @@ export async function pullGooglePayroll(periodKey: string, actor: string, option
   const aligned = loadGooglePayrollRun(periodKey) || next;
   publishGooglePayrollLive(aligned.rows, periodKey);
   await commitGoogleRowsToEmployees(periodKey, aligned.rows, { deleted: deletedRows, source: "google_sheet", actor });
+  importLiveSheetEmployees(liveParsed);
   if (identity.length && canWriteGoogleFromThisDevice()) {
     try {
       const written = await writeGoogleSheetCells(googleSheetTarget(next), { identity });
@@ -842,7 +896,29 @@ export function emptyPreview(): GoogleSyncPreview {
   return previewGoogleSync([], []);
 }
 
-export const GOOGLE_LIVE_POLL_MS = 1000;
+export const GOOGLE_LIVE_POLL_MS = 15_000;
+const GOOGLE_AUTH_PAUSE_MS = 10 * 60_000;
+let googleAuthPausedUntil = 0;
+
+function pauseGoogleLiveOnAuthError(message: string) {
+  if (!isGoogleAuthError(message)) return false;
+  googleAuthPausedUntil = Date.now() + GOOGLE_AUTH_PAUSE_MS;
+  try {
+    const settings = loadGooglePayrollSettings();
+    if (settings.connected) saveGooglePayrollSettings({ ...settings, connected: false });
+  } catch {
+    /* الإعدادات ما توقفش التسميع */
+  }
+  return true;
+}
+
+export function googleLiveAuthPaused(): boolean {
+  return Date.now() < googleAuthPausedUntil;
+}
+
+export function clearGoogleLiveAuthPause() {
+  googleAuthPausedUntil = 0;
+}
 
 export type GooglePayrollLiveEvent = {
   periodKey: string;
@@ -917,11 +993,16 @@ export async function syncGooglePayrollPeriod(
   const run = loadGooglePayrollRun(periodKey);
   if (!run?.spreadsheetId || run.status === "paid") return;
   if (isWipedGoogleSpreadsheet(run.spreadsheetId)) return;
+  if (!options?.force && googleLiveAuthPaused()) return;
   if (!options?.force && isGooglePayrollWriteGuarded(periodKey)) return;
   if (googleLiveInflight.has(periodKey)) return;
   googleLiveInflight.add(periodKey);
   try {
     const meta = await googleSheetModifiedTime(run.spreadsheetId);
+    if (!meta.ok && isGoogleAuthError(googleApiError(meta))) {
+      pauseGoogleLiveOnAuthError(googleApiError(meta));
+      throw new Error(googleApiError(meta));
+    }
     // لو الفحص الرخيص مش متاح (نسخة backend قديمة) نكمل بالقراءة الكاملة بدل ما التسميع يقف
     const modified = meta.ok ? String(meta.modifiedTime || "") : "";
     const seen = googleLiveSeenModified.get(periodKey) || run.lastGoogleUpdate || "";
@@ -934,7 +1015,9 @@ export async function syncGooglePayrollPeriod(
     googleLiveSeenModified.set(periodKey, modified || String(result.run.lastGoogleUpdate || ""));
     emitGooglePayrollLive({ periodKey, run: result.run, preview: result.preview });
   } catch (error) {
-    recordGoogleSyncError(periodKey, error instanceof Error ? error.message : "تعذر تسميع شيت Google");
+    const message = error instanceof Error ? error.message : "تعذر تسميع شيت Google";
+    pauseGoogleLiveOnAuthError(message);
+    recordGoogleSyncError(periodKey, message);
   } finally {
     googleLiveInflight.delete(periodKey);
   }
@@ -1029,27 +1112,131 @@ export async function writeSystemColumns(periodKey: string) {
   }
 }
 
+const linkedThisSession = new Set<string>();
+const appendMissingInflight = new Map<string, Promise<{ added: number; deduped: number }>>();
+
+function sheetIdentityKey(periodKey: string, emp: { id: string; salaryCode?: string; name?: string }) {
+  return `${periodKey}:${emp.id}:${employeeSystemCode(emp)}:${String(emp.name || "").replace(/\s+/g, "")}`;
+}
+
+function employeeOnSheetRun(
+  run: GooglePayrollRun,
+  emp: { id: string; name: string; salaryCode?: string },
+) {
+  return run.rows.some(
+    (row) =>
+      (row.sheetLinked || linkedThisSession.has(sheetIdentityKey(run.periodKey, emp))) &&
+      payrollRowMatchesEmployee(row, emp),
+  );
+}
+
+function markEmployeeLinked(periodKey: string, emp: { id: string; name: string; salaryCode?: string }, sheetRow: number) {
+  linkedThisSession.add(sheetIdentityKey(periodKey, emp));
+  const run = loadGooglePayrollRun(periodKey);
+  if (!run) return;
+  const rows = run.rows.map((row) =>
+    payrollRowMatchesEmployee(row, emp) ? { ...row, sheetLinked: true, sheetRow: sheetRow || row.sheetRow } : row,
+  );
+  saveGooglePayrollRun({ ...run, rows });
+}
+
+export function extraDuplicateSheetRows(
+  rows: Array<{ sheetRow?: number; employeeId?: string; code?: string; name?: string }>,
+) {
+  const seen = new Set<string>();
+  const extra: Array<{ sheetRow: number; employeeId?: string; code?: string; name?: string }> = [];
+  for (const row of rows) {
+    const sheetRow = Number(row.sheetRow || 0);
+    if (!sheetRow) continue;
+    const id = String(row.employeeId || "").trim();
+    const code = String(row.code || "").trim().toLowerCase().replace(/\s+/g, "").replace(/^emp-?0*/i, "emp-");
+    const name = String(row.name || "").replace(/\s+/g, "");
+    const key = id ? `id:${id}` : code ? `code:${code}` : name ? `name:${name}` : "";
+    if (!key) continue;
+    if (seen.has(key)) extra.push({ ...row, sheetRow });
+    else seen.add(key);
+  }
+  return extra;
+}
+
 /** موظف جديد من السيستم: صف تحت آخر صف في الشيت بنفس معادلات العميل */
 export async function appendEmployeeToGoogleSheet(
   periodKey: string,
   emp: { id: string; name: string; position?: string; salary?: string; salaryCode?: string },
+  options?: { skipSync?: boolean },
 ) {
   const run = loadGooglePayrollRun(periodKey);
   if (!run?.spreadsheetId || run.status === "paid" || isWipedGoogleSpreadsheet(run.spreadsheetId)) return null;
   if (isEmployeePurged(emp.id, emp.salaryCode)) return null;
-  const row = run.rows.find((item) => item.employeeId === emp.id);
-  if (row?.sheetLinked) return null;
+  if (employeeOnSheetRun(run, emp)) return { ok: true as const, existing: true, row: 0 };
+  // زر المزامنة يعيد الموظف الناقص صراحةً؛ لذلك نلغي شاهد حذف صفه
+  // قبل الإضافة حتى تقبل القراءة التالية الصف الجديد بدل إخفائه محليًا.
+  unmarkPayrollIdentity(periodKey, emp.id, emp.salaryCode);
+  unmarkTombstoneIds("erp_employees_v1", [emp.id, emp.salaryCode || ""]);
+  const code = employeeSystemCode(emp);
+  const row = run.rows.find((item) => payrollRowMatchesEmployee(item, emp));
   const result = await appendGoogleSheetEmployee(googleSheetTarget(run), {
     employeeId: emp.id,
     payrollRowId: row?.payrollRowId,
-    code: row?.code || emp.id,
+    code: row?.code || code || emp.id,
     name: emp.name,
     jobTitle: emp.position,
     baseSalary: emp.salary,
   });
   if (!result.ok) throw new Error(googleApiError(result));
-  await triggerGooglePayrollSync(periodKey, "hr");
+  markEmployeeLinked(periodKey, emp, result.row);
+  if (!options?.skipSync) await triggerGooglePayrollSync(periodKey, "hr");
   return result;
+}
+
+export async function dedupeGooglePayrollSheet(periodKey: string) {
+  const run = loadGooglePayrollRun(periodKey);
+  if (!run?.spreadsheetId || run.status === "paid" || isWipedGoogleSpreadsheet(run.spreadsheetId)) return { deleted: 0 };
+  const localExtra = extraDuplicateSheetRows(run.rows);
+  const result = await dedupeGoogleSheetEmployees(googleSheetTarget(run));
+  if (!result.ok) {
+    const message = googleApiError(result);
+    if (/unknown action/i.test(message)) return { deleted: 0 };
+    throw new Error(message);
+  }
+  if (result.deleted || localExtra.length) {
+    googleLiveSeenModified.delete(periodKey);
+    await triggerGooglePayrollSync(periodKey, "hr");
+  }
+  return { deleted: result.deleted || 0 };
+}
+
+/** يضيف صفوف الموظفين الناقصين تحت آخر صف — من غير مسح أو تعديل صفوف موجودة */
+export async function appendMissingEmployeesToGoogleSheet(periodKey: string) {
+  const pending = appendMissingInflight.get(periodKey);
+  if (pending) return pending;
+  const job = (async () => {
+    const run = loadGooglePayrollRun(periodKey);
+    if (!run?.spreadsheetId || run.status === "paid" || isWipedGoogleSpreadsheet(run.spreadsheetId)) {
+      return { added: 0, deduped: 0 };
+    }
+    const deduped = await dedupeGooglePayrollSheet(periodKey);
+    const latest = loadGooglePayrollRun(periodKey) || run;
+    const employees = loadEmployees([]).filter(
+      (emp) => !emp.isDemo && !isPayrollDemoId(emp.id) && !isEmployeePurged(emp.id, emp.salaryCode),
+    );
+    let added = 0;
+    for (const emp of employees) {
+      if (employeeOnSheetRun(loadGooglePayrollRun(periodKey) || latest, emp)) continue;
+      try {
+        const result = await appendEmployeeToGoogleSheet(periodKey, emp, { skipSync: true });
+        if (result && "existing" in result && result.existing === false) added += 1;
+      } catch {
+        /* صف واحد فشل ما يوقفش الباقي */
+      }
+    }
+    if (added) await triggerGooglePayrollSync(periodKey, "hr");
+    return { added, deduped: deduped.deleted };
+  })().finally(() => {
+    appendMissingInflight.delete(periodKey);
+  });
+  appendMissingInflight.set(periodKey, job);
+  return job;
 }
 
 export function installGooglePayrollLiveSync() {
@@ -1057,10 +1244,12 @@ export function installGooglePayrollLiveSync() {
   googleLiveSyncInstalled = true;
   const tick = () => {
     if (document.visibilityState !== "visible") return;
+    if (googleLiveAuthPaused()) return;
     for (const periodKey of liveCandidatePeriods()) void syncGooglePayrollPeriod(periodKey);
   };
   const systemTick = () => {
     if (document.visibilityState !== "visible") return;
+    if (googleLiveAuthPaused()) return;
     for (const periodKey of liveCandidatePeriods()) scheduleGoogleSystemWrite(periodKey);
   };
   tick();

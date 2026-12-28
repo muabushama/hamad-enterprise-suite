@@ -81,3 +81,38 @@ export function pickStoredRowForEmployee<T extends { id: string; code?: string; 
   if (byId) return byId;
   return named[0];
 }
+
+export function payrollIdentityKey(row: { employeeId?: string; id?: string; code?: string; name?: string }) {
+  const id = String(row.employeeId || "").trim() || String(row.id || "").trim();
+  if (id) return `id:${id.toUpperCase()}`;
+  const code = normalizePayrollCode(row.code);
+  if (code) return `code:${code}`;
+  const name = String(row.name || "").replace(/\s+/g, "");
+  if (name) return `name:${name}`;
+  return "";
+}
+
+/** صف واحد لكل موظف — يفضل المربوط بالشيت والأصغر رقم صف */
+export function uniqueRowsByPayrollIdentity<
+  T extends { employeeId?: string; id?: string; code?: string; name?: string; sheetRow?: number; sheetLinked?: boolean; payrollRowId?: string },
+>(rows: T[]): T[] {
+  const best = new Map<string, T>();
+  const order: string[] = [];
+  rows.forEach((row, index) => {
+    const key = payrollIdentityKey(row) || `row:${row.payrollRowId || index}`;
+    const prev = best.get(key);
+    if (!prev) {
+      best.set(key, row);
+      order.push(key);
+      return;
+    }
+    const prevLinked = prev.sheetLinked ? 1 : 0;
+    const nextLinked = row.sheetLinked ? 1 : 0;
+    const prevSheet = Number(prev.sheetRow || 9999);
+    const nextSheet = Number(row.sheetRow || 9999);
+    if (nextLinked > prevLinked || (nextLinked === prevLinked && nextSheet < prevSheet)) {
+      best.set(key, row);
+    }
+  });
+  return order.map((key) => best.get(key)!);
+}

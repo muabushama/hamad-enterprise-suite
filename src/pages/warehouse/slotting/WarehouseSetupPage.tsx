@@ -7,16 +7,25 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { loadWarehouses } from "@/lib/warehouses";
+import { filterWarehousesByScope } from "@/lib/accessScope";
+import { useAuth } from "@/hooks/useAuth";
 import {
   emptyLayout,
   generateRacks,
   layoutByWarehouse,
   loadLayouts,
+  replaceWarehouseLayouts,
   upsertLayout,
   type WarehouseLayout,
 } from "@/lib/slotting/layoutStorage";
 import { WarehouseViewer3D } from "@/components/slotting/WarehouseViewer3D";
-import { buildFloorLayout, planFloors, planSummary } from "@/lib/slotting/mokhzan1Plan";
+import {
+  WAREHOUSE_PLANS,
+  buildPlanLayouts,
+  guessWarehouseForPlan,
+  planSummary,
+  type WarehousePlan,
+} from "@/lib/slotting/warehousePlans";
 
 function toMm(value: number, unit: WarehouseLayout["unit"]): number {
   if (unit === "m") return Math.round(value * 1000);
@@ -25,7 +34,11 @@ function toMm(value: number, unit: WarehouseLayout["unit"]): number {
 }
 
 export default function WarehouseSetupPage() {
-  const warehouses = useMemo(() => loadWarehouses(), []);
+  const { isAdmin, accessScope } = useAuth();
+  const warehouses = useMemo(
+    () => filterWarehousesByScope(loadWarehouses(), accessScope, isAdmin),
+    [accessScope, isAdmin],
+  );
   const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id || "");
   const existing = warehouseId ? layoutByWarehouse(warehouseId) : undefined;
   const [unit, setUnit] = useState<WarehouseLayout["unit"]>("m");
@@ -38,43 +51,32 @@ export default function WarehouseSetupPage() {
   const [levels, setLevels] = useState("4");
   const [binsPerLevel, setBinsPerLevel] = useState("4");
   const [layout, setLayout] = useState<WarehouseLayout | null>(existing || null);
-  const [planFloorIndex, setPlanFloorIndex] = useState<number | null>(null);
-  const [planLevels, setPlanLevels] = useState("3");
-  const [planDepth, setPlanDepth] = useState("60");
-  const [planAisle, setPlanAisle] = useState("90");
+  const [planTargets, setPlanTargets] = useState<Record<string, string>>(() =>
+    Object.fromEntries(WAREHOUSE_PLANS.map((p) => [p.id, guessWarehouseForPlan(p, warehouses)?.id || ""])),
+  );
+  const [preview, setPreview] = useState<{ planId: string; layouts: WarehouseLayout[]; floor: number } | null>(null);
 
-  const planOptions = () => ({
-    levels: Math.max(1, Number(planLevels) || 3),
-    rackDepthMm: Math.max(200, (Number(planDepth) || 60) * 10),
-    aisleMm: Math.max(600, (Number(planAisle) || 90) * 10),
-  });
-
-  const importFloor = (index: number) => {
-    const wh = warehouses.find((w) => w.id === warehouseId);
-    if (!wh) {
-      toast.error("اختر مخزناً أولاً");
-      return;
-    }
-    const floor = planFloors().find((f) => f.index === index);
-    if (!floor) return;
-    const next = buildFloorLayout(wh.id, floor, planOptions());
-    upsertLayout(next);
-    setLayout(next);
-    setPlanFloorIndex(index);
-    toast.success(`تم استيراد الدور ${floor.name} — ${next.racks.length} رف`);
+  const previewPlan = (plan: WarehousePlan, floor: number) => {
+    const layouts = buildPlanLayouts(planTargets[plan.id] || "preview", plan);
+    setPreview({ planId: plan.id, layouts, floor });
+    setLayout(layouts[floor] || layouts[0]);
   };
 
-  const importAllFloors = () => {
-    const wh = warehouses.find((w) => w.id === warehouseId);
+  const replaceWithPlan = (plan: WarehousePlan) => {
+    const wh = warehouses.find((w) => w.id === planTargets[plan.id]);
     if (!wh) {
-      toast.error("اختر مخزناً أولاً");
+      toast.error(`اختر مخزن السيستم المقابل لـ ${plan.name}`);
       return;
     }
-    const built = planFloors().map((f) => buildFloorLayout(wh.id, f, planOptions()));
-    built.forEach((l) => upsertLayout(l));
+    const built = buildPlanLayouts(wh.id, plan);
+    const { kept, moved } = replaceWarehouseLayouts(wh.id, built);
+    setPreview({ planId: plan.id, layouts: built, floor: 0 });
     setLayout(built[0]);
-    setPlanFloorIndex(0);
-    toast.success(`تم استيراد ${built.length} أدوار — ${built.reduce((s, l) => s + l.racks.length, 0)} رف`);
+    const racks = built.reduce((s, l) => s + l.racks.length, 0);
+    toast.success(
+      `${wh.name}: تم الاستبدال بـ ${built.length} دور و${racks} رف` +
+        (kept || moved ? ` — ${kept} تسكين في مكانه و${moved} اتنقل لباكية فاضية` : ""),
+    );
   };
 
   const create = () => {
@@ -173,48 +175,56 @@ export default function WarehouseSetupPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>مخزن 1 — من الرسم الهندسي</CardTitle>
+            <CardTitle>المخازن من الرسومات الهندسية</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <p className="text-xs text-muted-foreground">
-              الأدوار الثلاثة بأبعادها الحقيقية من المخطط المعماري. الجدران والمنور والسلالم مستوردة كما هي،
-              والتسكين يتم داخل الغرف القابلة للتخزين فقط.
+              الحيطان والغرف والرفوف بأبعادها الحقيقية من المساقط والقطاعات. الاستبدال بيمسح تخطيطات المخزن المختار
+              بس، والمنتجات المتسكنة بتفضل في نفس كود الباكية أو بتتنقل لأول باكية فاضية.
             </p>
-            <div className="grid gap-2">
-              {planSummary().map((s) => (
-                <button
-                  key={s.index}
-                  type="button"
-                  onClick={() => importFloor(s.index)}
-                  className={`rounded-lg border px-3 py-2 text-right transition hover:border-primary/50 ${
-                    planFloorIndex === s.index ? "border-primary bg-primary/5" : ""
-                  }`}
-                >
-                  <p className="text-sm font-bold">الدور {s.floor}</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {s.widthM} × {s.depthM} م · مساحة {s.areaM2} م² · قابل للتخزين {s.usableM2} م² ·{" "}
-                    {s.storableRooms} من {s.rooms} غرف
-                  </p>
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <Label className="text-xs">مستويات الرف</Label>
-                <Input type="number" min={1} value={planLevels} onChange={(e) => setPlanLevels(e.target.value)} />
-              </div>
-              <div>
-                <Label className="text-xs">عمق الرف (سم)</Label>
-                <Input type="number" min={20} value={planDepth} onChange={(e) => setPlanDepth(e.target.value)} />
-              </div>
-              <div>
-                <Label className="text-xs">عرض الممر (سم)</Label>
-                <Input type="number" min={60} value={planAisle} onChange={(e) => setPlanAisle(e.target.value)} />
-              </div>
-            </div>
-            <Button variant="outline" onClick={() => importAllFloors()}>
-              استيراد الأدوار الثلاثة للذكاء الاصطناعي
-            </Button>
+            {WAREHOUSE_PLANS.map((plan) => {
+              const summary = planSummary(plan);
+              const racks = summary.reduce((s, f) => s + f.drawnRacks, 0);
+              return (
+                <div key={plan.id} className="space-y-2 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold">{plan.name}</p>
+                    <span className="text-[11px] text-muted-foreground">
+                      {plan.floors.length} دور · {racks ? `${racks} رف مرسوم` : "رفوف تلقائية"}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {summary.map((s) => (
+                      <button
+                        key={s.index}
+                        type="button"
+                        onClick={() => previewPlan(plan, s.index)}
+                        className={`rounded-md border px-2 py-1 text-right text-[11px] transition hover:border-primary/50 ${
+                          preview?.planId === plan.id && preview.floor === s.index ? "border-primary bg-primary/5" : ""
+                        }`}
+                        title={`${s.widthM} × ${s.depthM} م · قابل للتخزين ${s.usableM2} م²`}
+                      >
+                        {s.floor} · {s.storableRooms} غرف
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <Select
+                      value={planTargets[plan.id] || undefined}
+                      onValueChange={(v) => setPlanTargets((t) => ({ ...t, [plan.id]: v }))}
+                    >
+                      <SelectTrigger className="h-9 flex-1"><SelectValue placeholder="مخزن السيستم المقابل" /></SelectTrigger>
+                      <SelectContent>
+                        {warehouses.map((w) => (
+                          <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button size="sm" onClick={() => replaceWithPlan(plan)}>استبدال بالرسم الهندسي</Button>
+                  </div>
+                </div>
+              );
+            })}
           </CardContent>
         </Card>
         <Card className="lg:col-span-2">

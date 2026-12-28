@@ -30,6 +30,11 @@ import {
   addCategoryChild,
   updateCategoryNode,
   removeCategoryNode,
+  findCategoryNode,
+  findParentCategory,
+  composeCategoryCode,
+  categoryCodeSegment,
+  categoryCodeTaken,
   type CategoryNode,
   type CategoryNodeInput,
 } from "@/lib/categoriesStorage";
@@ -153,6 +158,7 @@ export default function ProductCategoriesPage() {
   const [parentId, setParentId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm());
+  const [codePrefix, setCodePrefix] = useState("");
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -162,23 +168,29 @@ export default function ProductCategoriesPage() {
   const openAddRoot = () => {
     setParentId(null);
     setEditId(null);
+    setCodePrefix("");
     setForm(emptyForm());
     setDialogOpen(true);
   };
 
   const openAddChild = (pid: string) => {
+    const parent = findCategoryNode(tree, pid);
     setParentId(pid);
     setEditId(null);
+    setCodePrefix(parent?.code?.trim() || "");
     setForm(emptyForm());
     setDialogOpen(true);
   };
 
   const openEdit = (node: CategoryNode) => {
+    const parent = findParentCategory(tree, node.id);
+    const prefix = parent?.code?.trim() || "";
     setEditId(node.id);
     setParentId(null);
+    setCodePrefix(prefix);
     setForm({
       name: node.name,
-      code: node.code ?? "",
+      code: categoryCodeSegment(prefix, node.code),
       symbol: node.symbol ?? "",
       description: node.description ?? "",
       allowSub: node.allowSubcategory === false ? "no" : "yes",
@@ -191,9 +203,18 @@ export default function ProductCategoriesPage() {
       toast.error("أدخل اسم الصنف");
       return;
     }
+    const fullCode = composeCategoryCode(codePrefix, form.code ?? "");
+    if (codePrefix && !categoryCodeSegment(codePrefix, fullCode)) {
+      toast.error("اكتب كود الفرع");
+      return;
+    }
+    if (fullCode && categoryCodeTaken(tree, fullCode, editId || undefined)) {
+      toast.error("كود الصنف مستخدم في تصنيف آخر");
+      return;
+    }
     const payload: CategoryNodeInput = {
       name: form.name.trim(),
-      code: form.code?.trim() || undefined,
+      code: fullCode || undefined,
       symbol: form.symbol?.trim() || undefined,
       description: form.description?.trim() || undefined,
       allowSubcategory: form.allowSub === "yes",
@@ -249,7 +270,7 @@ export default function ProductCategoriesPage() {
         <CardHeader>
           <CardTitle className="text-base">الشجرة</CardTitle>
           <p className="text-xs text-muted-foreground font-normal">
-            مثال: دراجه (10) ← دراجه 12 (1001) ← دراجه 12 كور (100101) · قطع غيار (12) · اكسسوار (15)
+            كود الأب ثابت. مثال: 01 ثم فرع 02 يصبح 0102، والفرع تحته يكمل على 0102
           </p>
         </CardHeader>
         <CardContent>
@@ -305,13 +326,38 @@ export default function ProductCategoriesPage() {
           </DialogHeader>
           <div className="space-y-3 py-2">
             <div>
-              <Label>كود الصنف</Label>
-              <Input
-                dir="ltr"
-                value={form.code ?? ""}
-                onChange={(e) => setForm({ ...form, code: e.target.value })}
-                placeholder="مثال: 10 أو 1001"
-              />
+              {codePrefix ? (
+                <>
+                  <Label>كود التصنيف الثابت</Label>
+                  <div className="mt-1 flex items-center gap-2" dir="ltr">
+                    <span className="shrink-0 rounded-lg border bg-muted px-3 py-2 font-mono text-sm">
+                      {codePrefix}
+                    </span>
+                    <Input
+                      dir="ltr"
+                      className="font-mono"
+                      value={form.code ?? ""}
+                      onChange={(e) => setForm({ ...form, code: e.target.value.trimStart() })}
+                      placeholder="كود الفرع، مثال: 02"
+                      aria-label="كود الفرع"
+                    />
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground" dir="ltr">
+                    الكود الكامل: {composeCategoryCode(codePrefix, form.code ?? "") || codePrefix}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <Label>كود الصنف</Label>
+                  <Input
+                    dir="ltr"
+                    className="font-mono"
+                    value={form.code ?? ""}
+                    onChange={(e) => setForm({ ...form, code: e.target.value })}
+                    placeholder="مثال: 01"
+                  />
+                </>
+              )}
             </div>
             <div>
               <Label>اسم الصنف</Label>

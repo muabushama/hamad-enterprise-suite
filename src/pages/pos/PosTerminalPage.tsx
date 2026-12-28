@@ -37,6 +37,10 @@ import {
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
 import { getJournalEntries, createCustomerAdvanceJournal } from "@/lib/journalEntries";
 import { commitPosSale } from "@/lib/posSaleCommit";
+import {
+  posDiscountNeedsApproval,
+  submitPosDiscountRequest,
+} from "@/lib/posDiscountRequestsStorage";
 import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
 import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
 import { assertSalesStockAvailable } from "@/lib/invoiceStockOps";
@@ -48,6 +52,7 @@ import {
   upsertLineHold,
   releaseLineHold,
   releaseSessionHolds,
+  rekeySessionHolds,
 } from "@/lib/salesHoldStorage";
 import { formatMoney, lineId, linesToStored } from "@/lib/invoiceFormUtils";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
@@ -499,6 +504,28 @@ export default function PosTerminalPage() {
       branch,
       warehouse,
     };
+    if (posDiscountNeedsApproval(totals.discount, auth.isAdmin)) {
+      const holdKey = `POSDISC-${newId}`;
+      rekeySessionHolds(holdSessionId, holdKey);
+      submitPosDiscountRequest({
+        invoice: newInv,
+        items: stockLines,
+        customer: { id: customer.id, name: customer.name },
+        holdSessionId: holdKey,
+        requestedBy: cashierName || "نقطة البيع",
+        overpayCredit,
+      });
+      setOverpayAsk(null);
+      setHoldSessionId(newHoldSessionId());
+      setLines([]);
+      setDiscountAmount(0);
+      setTendered("");
+      setNote("");
+      setPaymentMethod("cash");
+      setCustomerId(POS_WALK_IN_ID);
+      toast.success("الخصم بانتظار موافقة الأدمن — الفاتورة مش هتتقبل غير بعد الموافقة");
+      return;
+    }
     let remaining = [] as { sku: string; productId?: string; remaining: number }[];
     try {
       const committed = commitPosSale({
@@ -684,6 +711,11 @@ export default function PosTerminalPage() {
                       </div>
                     )}
                     <div className="line-clamp-2 text-sm font-semibold">{s.title}</div>
+                    {s.line.supplierName ? (
+                      <div className="mt-0.5 line-clamp-2 text-xs font-medium text-primary">
+                        المورد: {s.line.supplierName}
+                      </div>
+                    ) : null}
                     <div className="mt-1 text-xs text-muted-foreground">{s.line.sku}</div>
                     <div className="mt-1 flex items-center justify-between gap-1">
                       <span className="text-sm font-bold text-primary">
@@ -728,6 +760,9 @@ export default function PosTerminalPage() {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="text-sm font-semibold">{l.name}</div>
+                        {l.supplierName ? (
+                          <div className="text-xs font-medium text-primary">المورد: {l.supplierName}</div>
+                        ) : null}
                         <div className="text-xs text-muted-foreground">{l.sku} · {l.unit}</div>
                         {l.sku ? (
                           <div className="text-[11px] text-muted-foreground">
@@ -769,6 +804,11 @@ export default function PosTerminalPage() {
               <div>
                 <Label>خصم الفاتورة</Label>
                 <Input type="number" min={0} value={discountAmount || ""} onChange={(e) => setDiscountAmount(Math.max(0, Number(e.target.value) || 0))} />
+                {!auth.isAdmin ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    أي خصم يستنى موافقة الأدمن من صفحة «خصم طلبات نقطة بيع POS».
+                  </p>
+                ) : null}
               </div>
               <div className="flex justify-between text-lg font-bold">
                 <span>المطلوب</span>

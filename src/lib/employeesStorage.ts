@@ -1,6 +1,7 @@
 import { markSystemDataActive, hrResetAtMs } from "@/lib/systemDataBackup";
 import { parseTombstoneMap, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 import { loadPurgedEmployeeIds, normalizePurgedId } from "@/lib/hrPurgedEmployees";
+import type { WorkLocation } from "@/lib/workLocationsStorage";
 
 const KEY = "erp_employees_v1";
 export const ERP_EMPLOYEES_CHANGED_EVENT = "erp-employees-changed";
@@ -80,12 +81,16 @@ export type StoredEmployee = {
   hasDependents?: boolean;
   familyMembers?: FamilyMember[];
   shiftId?: string;
+  /** فرع النشاط المرتبط بالموظف (مكتب + مخازن الفرع) */
+  activityBranchId?: string;
   /** أماكن العمل المعتمدة للموظف (كل مكان بلوكيشن/بصمة مستقل) */
   workLocationIds?: string[];
   primaryWorkLocationId?: string;
   defaultAttendanceLocationId?: string;
   /** مخزن العمل الافتراضي (معرّف WH-xxx) */
   assignedWarehouseId?: string;
+  /** حضور ميداني: لا يُنهى الجلسة تلقائياً عند مغادرة نطاق GPS */
+  floatingAttendance?: boolean;
 
   // ─── بيانات الدخول والتواصل والبنك (صورة الموظف) ───
   title?: string;            // اللقب: سيد / سيدة
@@ -145,6 +150,8 @@ export type StoredEmployee = {
 
   /** موظف تجريبي لكشف المرتبات — لا يُحفظ مع بيانات النظام */
   isDemo?: boolean;
+  /** ختم محلي — يمنع شواهد الحذف القديمة من مسح الموظف بعد رجوعه من الشيت */
+  updatedAtMs?: number;
   notes?: string;
 
   /** حقول مخصصة فارغة (5 خانات فارغة) */
@@ -221,15 +228,29 @@ export function purgeDefaultSeedEmployeesFromStorage(): boolean {
   }
 }
 
+let employeesCacheRaw: string | null | undefined;
+let employeesCache: StoredEmployee[] = [];
+
 /** التخزين الفاضي = قائمة فاضية. الـ fallback التجريبي متعطل عشان ما يبوّظش البيانات أثناء التحميل */
 export function loadEmployees(_fallback: StoredEmployee[] = []): StoredEmployee[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
+    if (raw === employeesCacheRaw) return employeesCache;
+    employeesCacheRaw = raw;
+    if (!raw) {
+      employeesCache = [];
+      return employeesCache;
+    }
     const parsed = JSON.parse(raw) as StoredEmployee[];
-    if (!Array.isArray(parsed)) return [];
-    return withoutPurgedEmployees(parsed).map(normalizeSalaryField);
+    if (!Array.isArray(parsed)) {
+      employeesCache = [];
+      return employeesCache;
+    }
+    employeesCache = withoutPurgedEmployees(parsed).map(normalizeSalaryField);
+    return employeesCache;
   } catch {
+    employeesCacheRaw = undefined;
+    employeesCache = [];
     return [];
   }
 }
@@ -242,13 +263,16 @@ function withoutPurgedEmployees(list: StoredEmployee[]): StoredEmployee[] {
 }
 
 export function saveEmployees(data: StoredEmployee[]): boolean {
+  employeesCacheRaw = undefined;
   if (data.length > 0) markSystemDataActive();
   try {
+    const ts = Date.now();
+    const stamped = data.map((emp) => ({ ...emp, updatedAtMs: emp.updatedAtMs && emp.updatedAtMs > ts ? emp.updatedAtMs : ts }));
     unmarkTombstoneIds(
       KEY,
-      data.flatMap((emp) => [emp.id, emp.salaryCode || ""]),
+      stamped.flatMap((emp) => [emp.id, emp.salaryCode || ""]),
     );
-    localStorage.setItem(KEY, JSON.stringify(data));
+    localStorage.setItem(KEY, JSON.stringify(stamped));
     if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
     return true;
   } catch {
@@ -256,17 +280,95 @@ export function saveEmployees(data: StoredEmployee[]): boolean {
   }
 }
 
+function asLocationIdList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => asLocationIdList(item));
+  }
+  const text = String(value ?? "").trim();
+  if (!text) return [];
+  return text.split(/[|,]/).map((part) => part.trim()).filter(Boolean);
+}
+
 /** أماكن العمل المعتمدة — يدمج القائمة الجديدة مع الحقول القديمة */
 export function employeeWorkLocationIds(
-  emp: Pick<StoredEmployee, "workLocationIds" | "primaryWorkLocationId" | "defaultAttendanceLocationId"> | undefined,
+  emp:
+    | (Pick<StoredEmployee, "workLocationIds" | "primaryWorkLocationId" | "defaultAttendanceLocationId"> &
+        Record<string, unknown>)
+    | undefined,
 ): string[] {
   if (!emp) return [];
+  const extra = emp as Record<string, unknown>;
+  const explicit = asLocationIdList(emp.workLocationIds);
+  if (explicit.length) return [...new Set(explicit.map((id) => String(id).trim()))];
   const ids = [
-    ...(emp.workLocationIds ?? []),
+    ...asLocationIdList(extra.workLocationId),
+    ...asLocationIdList(extra.locationId),
     emp.primaryWorkLocationId,
     emp.defaultAttendanceLocationId,
-  ].filter((id): id is string => !!id && id.trim().length > 0);
-  return [...new Set(ids)];
+  ].filter((id): id is string => !!id && String(id).trim().length > 0);
+  return [...new Set(ids.map((id) => String(id).trim()))];
+}
+
+function findWorkLocation(locations: WorkLocation[], key: string): WorkLocation | undefined {
+  const needle = key.trim().toLowerCase();
+  if (!needle) return undefined;
+  return (
+    locations.find((loc) => loc.id.trim().toLowerCase() === needle) ||
+    locations.find((loc) => loc.name.trim().toLowerCase() === needle)
+  );
+}
+
+/** أماكن البصمة الخاصة بالموظف فقط — من غير الرجوع لأول موقع في الشركة */
+export function resolveEmployeePunchLocations(
+  emp: Pick<StoredEmployee, "workLocationIds" | "primaryWorkLocationId" | "defaultAttendanceLocationId"> | undefined,
+  locations: WorkLocation[],
+  existingLocId?: string,
+): WorkLocation[] {
+  const assigned = employeeWorkLocationIds(emp);
+  const pref = assigned.includes(String(emp?.defaultAttendanceLocationId || ""))
+    ? emp?.defaultAttendanceLocationId
+    : assigned[0];
+  const ordered = [
+    ...(pref ? [pref] : []),
+    ...assigned,
+    ...(existingLocId && assigned.includes(existingLocId) ? [existingLocId] : []),
+  ];
+  const seen = new Set<string>();
+  const out: WorkLocation[] = [];
+  for (const id of ordered) {
+    const key = String(id || "").trim();
+    if (!key) continue;
+    const hit = findWorkLocation(locations, key);
+    if (!hit || seen.has(hit.id)) continue;
+    seen.add(hit.id);
+    out.push(hit);
+  }
+  return out;
+}
+
+export function persistEmployeeWorkLocations(
+  employeeId: string,
+  workLocationIds: string[],
+  defaultAttendanceLocationId?: string,
+): StoredEmployee | null {
+  const ids = [...new Set(workLocationIds.map((id) => String(id || "").trim()).filter(Boolean))];
+  const list = loadEmployees([]);
+  const current = list.find((emp) => emp.id === employeeId);
+  if (!current) return null;
+  const defaultId = ids.includes(String(defaultAttendanceLocationId || ""))
+    ? String(defaultAttendanceLocationId)
+    : ids[0] || "";
+  const next: StoredEmployee = {
+    ...current,
+    workLocationIds: ids,
+    primaryWorkLocationId: ids[0] || undefined,
+    defaultAttendanceLocationId: defaultId || undefined,
+    updatedAtMs: Date.now(),
+  };
+  delete (next as Record<string, unknown>).workLocationId;
+  delete (next as Record<string, unknown>).locationId;
+  if (!saveEmployees(list.map((emp) => (emp.id === employeeId ? next : emp)))) return null;
+  return next;
 }
 
 /** كود الموظف اللي السيستم بيولّده — ده الظاهر في قسم الموظفين */

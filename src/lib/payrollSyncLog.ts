@@ -1,6 +1,6 @@
 export const PAYROLL_SYNC_LOG_KEY = "erp_payroll_sync_log_v1";
 export const ERP_PAYROLL_SYNC_LOG_EVENT = "erp-payroll-sync-log";
-const MAX_ENTRIES = 200;
+const MAX_ENTRIES = 40;
 
 export type PayrollSyncLogEntry = {
   at: string;

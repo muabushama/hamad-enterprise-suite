@@ -1,74 +1,114 @@
-/** ألوان واجهة هادئة — تمييز لوني خفيف بدون ألوان فاقعة */
+/** ألوان واجهة هادئة بطابع لوحة حديثة — بدون تلوين أعمدة مختلف */
 
 export const COL_HEAD = [
-  "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-100",
-  "bg-sky-50 text-sky-900 dark:bg-sky-950/40 dark:text-sky-100",
-  "bg-rose-50 text-rose-900 dark:bg-rose-950/40 dark:text-rose-100",
-  "bg-indigo-50 text-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-100",
-  "bg-stone-100 text-stone-700 dark:bg-stone-800 dark:text-stone-100",
-  "bg-teal-50 text-teal-900 dark:bg-teal-950/40 dark:text-teal-100",
-  "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100",
-  "bg-slate-50 text-slate-700 dark:bg-slate-800/80 dark:text-slate-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
+  "bg-sky-50 text-slate-600 dark:bg-sky-950/40 dark:text-sky-100",
 ] as const;
 
 export const COL_CELL = [
-  "bg-slate-500/[0.04]",
-  "bg-sky-500/[0.05]",
-  "bg-rose-500/[0.04]",
-  "bg-indigo-500/[0.05]",
-  "bg-stone-500/[0.04]",
-  "bg-teal-500/[0.05]",
-  "bg-amber-500/[0.05]",
-  "bg-slate-500/[0.03]",
+  "bg-transparent",
+  "bg-transparent",
+  "bg-transparent",
+  "bg-transparent",
+  "bg-transparent",
+  "bg-transparent",
+  "bg-transparent",
+  "bg-transparent",
 ] as const;
 
 export const TAB_TONES = [
   {
-    idle: "border-border bg-card text-foreground",
-    active: "border-primary bg-primary text-primary-foreground",
+    idle: "border-transparent bg-white text-slate-500 shadow-sm",
+    active: "border-transparent bg-primary text-primary-foreground shadow-sm",
   },
   {
-    idle: "border-border bg-card text-foreground",
-    active: "border-primary bg-primary text-primary-foreground",
+    idle: "border-transparent bg-white text-slate-500 shadow-sm",
+    active: "border-transparent bg-primary text-primary-foreground shadow-sm",
   },
   {
-    idle: "border-border bg-card text-foreground",
-    active: "border-primary bg-primary text-primary-foreground",
+    idle: "border-transparent bg-white text-slate-500 shadow-sm",
+    active: "border-transparent bg-primary text-primary-foreground shadow-sm",
   },
   {
-    idle: "border-border bg-card text-foreground",
-    active: "border-primary bg-primary text-primary-foreground",
+    idle: "border-transparent bg-white text-slate-500 shadow-sm",
+    active: "border-transparent bg-primary text-primary-foreground shadow-sm",
   },
   {
-    idle: "border-border bg-card text-foreground",
-    active: "border-primary bg-primary text-primary-foreground",
+    idle: "border-transparent bg-white text-slate-500 shadow-sm",
+    active: "border-transparent bg-primary text-primary-foreground shadow-sm",
   },
   {
-    idle: "border-border bg-card text-foreground",
-    active: "border-primary bg-primary text-primary-foreground",
+    idle: "border-transparent bg-white text-slate-500 shadow-sm",
+    active: "border-transparent bg-primary text-primary-foreground shadow-sm",
   },
 ] as const;
 
 export const CARD_TONES = [
-  "border-border bg-card",
-  "border-border bg-card",
-  "border-border bg-card",
-  "border-border bg-card",
-  "border-border bg-card",
-  "border-border bg-card",
-  "border-border bg-card",
-  "border-border bg-card",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
+  "border-border/70 bg-card shadow-[0_8px_30px_rgba(15,40,80,0.05)]",
 ] as const;
 
 export const STAT_TONES = [
-  { wrap: "border-border bg-card", icon: "bg-teal-500/10 text-teal-800 dark:text-teal-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-sky-500/10 text-sky-800 dark:text-sky-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-amber-500/10 text-amber-800 dark:text-amber-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-slate-500/10 text-slate-700 dark:text-slate-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-rose-500/10 text-rose-800 dark:text-rose-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-indigo-500/10 text-indigo-800 dark:text-indigo-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-stone-500/10 text-stone-700 dark:text-stone-300", title: "text-muted-foreground" },
-  { wrap: "border-border bg-card", icon: "bg-cyan-500/10 text-cyan-800 dark:text-cyan-300", title: "text-muted-foreground" },
+  {
+    wrap: "border-sky-100 bg-sky-50/90 dark:border-sky-900/40 dark:bg-sky-950/30",
+    icon: "bg-sky-100 text-sky-600 dark:bg-sky-900/60 dark:text-sky-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-sky-600 dark:text-sky-300",
+  },
+  {
+    wrap: "border-orange-100 bg-orange-50/90 dark:border-orange-900/40 dark:bg-orange-950/30",
+    icon: "bg-orange-100 text-orange-500 dark:bg-orange-900/60 dark:text-orange-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-orange-500 dark:text-orange-300",
+  },
+  {
+    wrap: "border-emerald-100 bg-emerald-50/90 dark:border-emerald-900/40 dark:bg-emerald-950/30",
+    icon: "bg-emerald-100 text-emerald-600 dark:bg-emerald-900/60 dark:text-emerald-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-emerald-600 dark:text-emerald-300",
+  },
+  {
+    wrap: "border-violet-100 bg-violet-50/90 dark:border-violet-900/40 dark:bg-violet-950/30",
+    icon: "bg-violet-100 text-violet-600 dark:bg-violet-900/60 dark:text-violet-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-violet-600 dark:text-violet-300",
+  },
+  {
+    wrap: "border-rose-100 bg-rose-50/90 dark:border-rose-900/40 dark:bg-rose-950/30",
+    icon: "bg-rose-100 text-rose-500 dark:bg-rose-900/60 dark:text-rose-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-rose-500 dark:text-rose-300",
+  },
+  {
+    wrap: "border-indigo-100 bg-indigo-50/90 dark:border-indigo-900/40 dark:bg-indigo-950/30",
+    icon: "bg-indigo-100 text-indigo-600 dark:bg-indigo-900/60 dark:text-indigo-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-indigo-600 dark:text-indigo-300",
+  },
+  {
+    wrap: "border-teal-100 bg-teal-50/90 dark:border-teal-900/40 dark:bg-teal-950/30",
+    icon: "bg-teal-100 text-teal-600 dark:bg-teal-900/60 dark:text-teal-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-teal-600 dark:text-teal-300",
+  },
+  {
+    wrap: "border-cyan-100 bg-cyan-50/90 dark:border-cyan-900/40 dark:bg-cyan-950/30",
+    icon: "bg-cyan-100 text-cyan-600 dark:bg-cyan-900/60 dark:text-cyan-300",
+    title: "text-slate-500 dark:text-slate-300",
+    value: "text-cyan-600 dark:text-cyan-300",
+  },
 ] as const;
 
 export const NAV_GROUP_TONE: Record<string, string> = {
@@ -83,6 +123,7 @@ export const NAV_GROUP_TONE: Record<string, string> = {
   الجرد: "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-teal-900",
   "الحسابات والخزينة": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-emerald-900",
   "الموارد البشرية": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-rose-900",
+  "الأقسام والهياكل": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-violet-900",
   "رفع شيت المرتبات": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-emerald-800",
   "الصيانة والدعم": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-orange-900",
   "إدارة أخرى": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-slate-600",
@@ -120,4 +161,60 @@ export function statToneFor(title: string) {
 
 export function formToneFor(title: string) {
   return CARD_TONES[hashToneIndex(title, CARD_TONES.length)];
+}
+
+/** أقسام القائمة — تدرج الأزرار الغامق يختلف حسب القسم */
+export type NavSection =
+  | "home"
+  | "sales"
+  | "parties"
+  | "products"
+  | "purchases"
+  | "containers"
+  | "ai"
+  | "warehouse"
+  | "stocktake"
+  | "finance"
+  | "hr"
+  | "org"
+  | "payroll"
+  | "maintenance"
+  | "other"
+  | "tools"
+  | "admin"
+  | "account";
+
+const NAV_SECTION_PREFIXES: { prefix: string; section: NavSection }[] = [
+  { prefix: "/sales", section: "sales" },
+  { prefix: "/parties", section: "parties" },
+  { prefix: "/products", section: "products" },
+  { prefix: "/purchases", section: "purchases" },
+  { prefix: "/containers", section: "containers" },
+  { prefix: "/ai", section: "ai" },
+  { prefix: "/warehouse", section: "warehouse" },
+  { prefix: "/stocktake", section: "stocktake" },
+  { prefix: "/finance", section: "finance" },
+  { prefix: "/hr/payroll", section: "payroll" },
+  { prefix: "/hr/google-sheets", section: "payroll" },
+  { prefix: "/hr/employees/departments", section: "org" },
+  { prefix: "/hr/locations", section: "org" },
+  { prefix: "/hr/task-categories", section: "org" },
+  { prefix: "/hr", section: "hr" },
+  { prefix: "/maintenance", section: "maintenance" },
+  { prefix: "/support", section: "maintenance" },
+  { prefix: "/legal", section: "other" },
+  { prefix: "/realestate", section: "other" },
+  { prefix: "/assets", section: "other" },
+  { prefix: "/messages", section: "other" },
+  { prefix: "/tools", section: "tools" },
+  { prefix: "/admin", section: "admin" },
+  { prefix: "/home", section: "home" },
+];
+
+export function navSectionFromPath(pathname: string): NavSection {
+  const path = pathname || "/";
+  const hit = NAV_SECTION_PREFIXES.filter(
+    (row) => path === row.prefix || path.startsWith(`${row.prefix}/`),
+  ).sort((a, b) => b.prefix.length - a.prefix.length)[0];
+  return hit?.section || "home";
 }

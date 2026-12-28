@@ -7,6 +7,7 @@ import {
   OFFLINE_CHECKOUT_NOTE,
   PRESENCE_STALE_MS,
   presenceWatch,
+  reopenInternetAutoCheckouts,
   type AttendancePresence,
 } from "@/lib/attendancePresence";
 import type { StoredAttendanceRow } from "@/lib/attendanceStorage";
@@ -90,6 +91,73 @@ describe("attendance offline checkout", () => {
       [presence({ heartbeatAtMs: 0 })],
       PRESENCE_STALE_MS + OFFLINE_AUTO_CHECKOUT_MS + 1,
     );
-    expect(due.map((row) => row.employeeId)).toEqual(["EMP-009"]);
+    expect(due).toEqual([]);
+  });
+
+  it("reopens today's internet auto-checkout without deleting the punch", () => {
+    const rows: StoredAttendanceRow[] = [
+      {
+        id: "ATT-1",
+        employeeId: "EMP-009",
+        name: "موظف",
+        department: "المبيعات",
+        checkIn: "08:00",
+        checkOut: "08:20",
+        checkOutLocation: OFFLINE_CHECKOUT_NOTE,
+        notes: OFFLINE_CHECKOUT_NOTE,
+        status: "active",
+        date: "2026-10-10",
+      },
+      {
+        id: "ATT-2",
+        employeeId: "EMP-010",
+        name: "زميل",
+        department: "المخازن",
+        checkIn: "08:00",
+        checkOut: "17:00",
+        checkOutLocation: "30.0, 31.0 (مغادرة تلقائية ~120م)",
+        status: "active",
+        date: "2026-10-10",
+      },
+    ];
+    const { rows: next, reopenedIds } = reopenInternetAutoCheckouts(rows, "2026-10-10");
+    expect(next).toHaveLength(2);
+    expect(reopenedIds).toEqual(["ATT-1"]);
+    expect(next[0].checkOut).toBe("-");
+    expect(next[0].checkOutLocation).toBeUndefined();
+    expect(next[0].status).toBe("pending");
+    expect(next[1].checkOut).toBe("17:00");
+  });
+
+  it("does not reopen an older auto-checkout when the employee already punched in again", () => {
+    const rows: StoredAttendanceRow[] = [
+      {
+        id: "ATT-old",
+        employeeId: "EMP-009",
+        name: "موظف",
+        department: "المبيعات",
+        checkIn: "08:00",
+        checkInAt: "2026-10-10T08:00:00.000Z",
+        checkOut: "08:20",
+        checkOutLocation: OFFLINE_CHECKOUT_NOTE,
+        status: "active",
+        date: "2026-10-10",
+      },
+      {
+        id: "ATT-new",
+        employeeId: "EMP-009",
+        name: "موظف",
+        department: "المبيعات",
+        checkIn: "08:25",
+        checkInAt: "2026-10-10T08:25:00.000Z",
+        checkOut: "-",
+        status: "pending",
+        date: "2026-10-10",
+      },
+    ];
+    const { rows: next, reopenedIds } = reopenInternetAutoCheckouts(rows, "2026-10-10");
+    expect(reopenedIds).toEqual([]);
+    expect(next[0].checkOut).toBe("08:20");
+    expect(next[1].checkOut).toBe("-");
   });
 });

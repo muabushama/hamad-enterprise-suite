@@ -21,9 +21,11 @@ import {
   loadCatalog,
   DEFAULT_CATALOG,
   namedPriceDisplayLabel,
+  resolveSaleUnits,
   sideLabels,
   type ProductSideKey,
 } from "@/lib/productCatalogStorage";
+import { lineAmountFromPiecePrice, qtyInBasePieces, resolvePiecesPerUnit, equivalentUnitLabels, unitShipmentVolume } from "@/lib/unitPricing";
 import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 
 /** مخزن مؤجل — مسؤول المخزن يسكّن لاحقاً */
@@ -35,7 +37,17 @@ function money(v?: number | string | null): string {
   return Number.isFinite(n) ? Math.round(n).toLocaleString("ar-EG") : String(v);
 }
 
-function lineNet(l: InvoiceLine): number {
+function saleUnitsOf(l: Pick<InvoiceLine, "productId" | "saleUnits">) {
+  if (l.saleUnits?.length) return l.saleUnits;
+  if (!l.productId) return undefined;
+  const cat = loadCatalog(DEFAULT_CATALOG).find((p) => p.id === l.productId);
+  return cat ? resolveSaleUnits(cat) : undefined;
+}
+
+function lineNet(l: InvoiceLine, priceIsPerPiece = false): number {
+  if (priceIsPerPiece) {
+    return lineAmountFromPiecePrice(l.qty, l.price, l.unit, saleUnitsOf(l), Number(l.discount) || 0);
+  }
   return Math.max(0, l.qty * l.price - (Number(l.discount) || 0));
 }
 
@@ -158,7 +170,7 @@ export type InvoiceFormOverviewProps = {
   onPickerChange: (v: string) => void;
   suggestions: InvoiceSuggestion[];
   onSelectSuggestion: (s: InvoiceSuggestion) => void;
-  /** اختيار من شبكة الصور — يضيف مباشرة للفاتورة */
+  /** اختيار من شبكة الصور — في المبيعات يضيف مباشرة؛ في الشراء يُستخدم تعبئة المسودة فقط */
   onQuickPickProduct?: (s: InvoiceSuggestion) => void;
 
   draft: InvoiceLine | null;
@@ -173,6 +185,7 @@ export type InvoiceFormOverviewProps = {
   onSupplierCodeChange: (v: string) => void;
   onDraftWarehouseChange: (v: string) => void;
   onDraftSideChange?: (side: ProductSideKey) => void;
+  onDraftColorChange?: (colorId: string) => void;
   onSelectSalePrice?: (priceId: string) => void;
   unitChoices: string[];
 
@@ -279,6 +292,7 @@ export function InvoiceFormOverview({
   onSupplierCodeChange,
   onDraftWarehouseChange: _onDraftWarehouseChange,
   onDraftSideChange,
+  onDraftColorChange,
   onSelectSalePrice,
   unitChoices,
   lastCustomerSale,
@@ -328,7 +342,13 @@ export function InvoiceFormOverview({
   const [discountMode, setDiscountMode] = useState<"amount" | "pct">("amount");
   const [expandedProductKey, setExpandedProductKey] = useState<string | null>(null);
 
-  const draftGross = draft ? draft.qty * draft.price : 0;
+  const draftSaleUnits = draft ? saleUnitsOf(draft) : undefined;
+  const draftPieces = draft ? Math.max(1, resolvePiecesPerUnit(draft.unit, draftSaleUnits)) : 1;
+  const draftGross = draft
+    ? isPurchase
+      ? qtyInBasePieces(draft.qty, draft.unit, draftSaleUnits) * (Number(draft.price) || 0)
+      : draft.qty * draft.price
+    : 0;
   const draftLineDisc = draft ? Math.max(0, Number(draft.discount) || 0) : 0;
   const draftNet = Math.max(0, draftGross - draftLineDisc);
   const netInvoice = Math.max(0, grandTotal);
@@ -373,6 +393,10 @@ export function InvoiceFormOverview({
   const gridProducts = suggestions.filter((s) => s.kind === "cat" || s.kind === "inv");
 
   const pickProduct = (s: InvoiceSuggestion) => {
+    if (isPurchase) {
+      onSelectSuggestion(s);
+      return;
+    }
     if (onQuickPickProduct) onQuickPickProduct(s);
     else onSelectSuggestion(s);
   };
@@ -820,7 +844,23 @@ export function InvoiceFormOverview({
                       : "اختار منتجاً له أسعار متعددة لإظهار قائمة المالتي هنا"}
                   </span>
                 )}
-                {draft?.sideKind && onDraftSideChange ? (
+                {draft?.colorOptions && draft.colorOptions.length > 0 && onDraftColorChange ? (
+                  <FitField label="اللون">
+                    <Select value={draft.colorId || draft.colorOptions[0]?.id} onValueChange={onDraftColorChange}>
+                      <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal sm:w-max sm:min-w-[9rem]">
+                        <SelectValue placeholder="اختر اللون" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {draft.colorOptions.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FitField>
+                ) : null}
+                {draft?.sideKind && onDraftSideChange && (!draft.sideUnit || draft.unit === draft.sideUnit) ? (
                   <FitField label="الجانب">
                     <Select
                       value={draft.side || "a"}
@@ -842,12 +882,19 @@ export function InvoiceFormOverview({
                   </FitField>
                 ) : null}
               </div>
-              {draft?.sideKind ? (
+              {draft?.sideKind && draft.sideUnit && draft.unit !== draft.sideUnit ? (
                 <p className="text-[11px] text-muted-foreground">
-                  متبقي {sideLabels(draft.sideKind).a}:{" "}
+                  نوع الجانب مربوط بوحدة «{draft.sideUnit}». غيّر الوحدة إليها ليظهر اختيار الجانب.
+                </p>
+              ) : null}
+              {draft?.sideKind && (!draft.sideUnit || draft.unit === draft.sideUnit) ? (
+                <p className="text-[11px] text-muted-foreground">
+                  متبقي {sideLabels(draft.sideKind).a}
+                  {draft.sideUnit ? ` (${draft.sideUnit})` : ""}:{" "}
                   <strong>{draft.sideStockA ?? 0}</strong>
                   {" · "}
-                  متبقي {sideLabels(draft.sideKind).b}:{" "}
+                  متبقي {sideLabels(draft.sideKind).b}
+                  {draft.sideUnit ? ` (${draft.sideUnit})` : ""}:{" "}
                   <strong>{draft.sideStockB ?? 0}</strong>
                   {draft.side === "a"
                     ? ` — بعد البيع يفضل يظهر رصيد ${sideLabels(draft.sideKind).b}`
@@ -946,7 +993,7 @@ export function InvoiceFormOverview({
                     minCh={Math.max(12, draft.name.length + 2)}
                   />
                 </FitField>
-                <FitField label={isPurchase ? "سعر الشراء" : "السعر"}>
+                <FitField label={isPurchase ? "سعر الشراء للقطعة" : "السعر"}>
                   <FitInput
                     type="number"
                     value={draft.price ?? ""}
@@ -970,10 +1017,30 @@ export function InvoiceFormOverview({
                       {unitChoices.map((u) => (
                         <SelectItem key={u} value={u}>
                           {u}
+                          {resolvePiecesPerUnit(u, draftSaleUnits) > 1
+                            ? ` (= ${resolvePiecesPerUnit(u, draftSaleUnits)} قطعة)`
+                            : ""}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {equivalentUnitLabels(draft.qty, draft.unit, draftSaleUnits).length ? (
+                    <p className="mt-1 max-w-[16rem] text-[11px] font-semibold leading-snug text-primary">
+                      {draft.qty} {draft.unit} = {equivalentUnitLabels(draft.qty, draft.unit, draftSaleUnits).join(" · ")}
+                    </p>
+                  ) : null}
+                  {(() => {
+                    const volume = unitShipmentVolume(draft.qty, draft.unit, draftSaleUnits);
+                    if (!volume) return null;
+                    const dims = volume.length && volume.width && volume.height
+                      ? `${volume.length} × ${volume.width} × ${volume.height} ÷ 1,000,000 × ${volume.cartons} كرتونة`
+                      : `${volume.cartons} كرتونة`;
+                    return (
+                      <p className="mt-1 max-w-[16rem] text-[11px] font-semibold leading-snug text-emerald-800">
+                        الحجم: {dims} = {volume.cbm} م³
+                      </p>
+                    );
+                  })()}
                 </FitField>
                 <FitField label="الاجمالي">
                   <FitInput value={money(draftNet)} readOnly minCh={8} />
@@ -1050,6 +1117,14 @@ export function InvoiceFormOverview({
                 />
               </FitField>
               <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                {isPurchase && draftPieces > 1 ? (
+                  <span className="font-semibold text-amber-900">
+                    {draft.qty || 0} {draft.unit} × {draftPieces} قطعة ={" "}
+                    {qtyInBasePieces(draft.qty, draft.unit, draftSaleUnits)} قطعة · الإجمالي{" "}
+                    {money(draftNet)}
+                    {moneySuffix}
+                  </span>
+                ) : null}
                 {isPurchase ? (
                   <>
                     <span>
@@ -1164,6 +1239,9 @@ export function InvoiceFormOverview({
                       <td className="border-b px-2 py-1.5 text-center">{i + 1}</td>
                       <td className="border-b px-2 py-1.5">
                         <div className="font-semibold">{l.name || "—"}</div>
+                        {l.colorName ? (
+                          <div className="text-[10px] text-primary">اللون: {l.colorName}</div>
+                        ) : null}
                         {l.sideKind && l.side ? (
                           <div className="text-[10px] text-primary">
                             {sideLabels(l.sideKind)[l.side]}
@@ -1198,9 +1276,21 @@ export function InvoiceFormOverview({
                           l.qty
                         )}
                       </td>
-                      <td className="border-b px-2 py-1.5 text-center">{l.unit}</td>
+                      <td className="border-b px-2 py-1.5 text-center">
+                        {l.unit}
+                        {equivalentUnitLabels(l.qty, l.unit, saleUnitsOf(l)).length ? (
+                          <div className="text-[10px] font-medium text-primary">
+                            = {equivalentUnitLabels(l.qty, l.unit, saleUnitsOf(l)).join(" · ")}
+                          </div>
+                        ) : null}
+                        {unitShipmentVolume(l.qty, l.unit, saleUnitsOf(l)) ? (
+                          <div className="text-[10px] font-medium text-emerald-800">
+                            الحجم {unitShipmentVolume(l.qty, l.unit, saleUnitsOf(l))?.cbm} م³
+                          </div>
+                        ) : null}
+                      </td>
                       <td className="border-b px-2 py-1.5 text-center font-semibold">
-                        {money(lineNet(l))}
+                        {money(lineNet(l, isPurchase))}
                       </td>
                       {showLineDiscount ? (
                         <td className="border-b px-2 py-1.5 text-center">

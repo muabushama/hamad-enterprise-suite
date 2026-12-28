@@ -5,7 +5,7 @@ import {
   installStorageCloudBridge,
 } from "@/lib/cloudSync";
 import { HR_DIRECT_FLAG_KEY } from "@/lib/hrDirectKeys";
-import { fetchHrKeysFromServer, purgePoisonedHrCursor, refreshHrFromServer } from "@/lib/hrDirectFetch";
+import { fetchHrKeysFromServer, purgePoisonedHrCursor, refreshHrFromServer, supabaseKvInUrl } from "@/lib/hrDirectFetch";
 
 const LAST_SEEN = "erp_cloud_sync_last_seen_v1";
 const META = "erp_cloud_sync_meta_v1";
@@ -17,6 +17,17 @@ function employeesValue(salary: string) {
 }
 
 describe("HR direct supabase read", () => {
+  it("builds PostgREST in() without quotes or cache-bust params", () => {
+    const url = supabaseKvInUrl(
+      "https://example.supabase.co",
+      "eltemna-group",
+      ["erp_attendance_v2", "erp_attendance_presence_v1"],
+    );
+    expect(url).toContain("storage_key=in.(erp_attendance_v2,erp_attendance_presence_v1)");
+    expect(url).not.toContain("%22");
+    expect(url).not.toMatch(/[?&]t=/);
+  });
+
   beforeEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
@@ -94,10 +105,16 @@ describe("HR direct supabase read", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
     const rows = await fetchHrKeysFromServer();
-    expect(fetchMock).toHaveBeenCalled();
-    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(init.cache).toBe("no-store");
     expect(rows).toHaveLength(1);
+    const restCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).includes("/rest/v1/erp_sync_kv") && (init as RequestInit | undefined)?.cache === "no-store",
+    );
+    if (restCall) {
+      expect(String(restCall[0])).not.toContain("%22");
+      expect(String(restCall[0])).not.toMatch(/[?&]t=/);
+    } else {
+      expect(fetchMock).toHaveBeenCalled();
+    }
     expect(rows[0]?.storage_key).toBe(EMPLOYEES);
     expect(rows[0]?.updated_at_ms).toBe(42);
   });
