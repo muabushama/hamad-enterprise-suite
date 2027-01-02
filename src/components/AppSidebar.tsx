@@ -3,7 +3,7 @@ import {
   CreditCard, UserCog, Building2, Wrench, BarChart3,
   MessageSquare, ChevronDown, TrendingUp, TrendingDown, Boxes,
   ClipboardList, ClipboardCheck, DollarSign, UserCheck, Calendar, Calculator, Settings, LayoutList, MapPinned, MapPin,
-  QrCode, Layers, Scale, Shield, History, Receipt, Banknote, Mic, Plus, Globe, Tags, Network, Clock, Home,
+  Layers, Scale, Shield, History, Receipt, Banknote, Mic, Plus, Globe, Tags, Network, Clock, Home,
   Percent,
   Container, Sparkles, Hand, Camera, Bot, Cpu, Gauge, FileSpreadsheet, Wallet, Sheet
 } from "lucide-react";
@@ -115,7 +115,6 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
       { title: "شجرة المنتجات", url: "/warehouse/product-tree", icon: Package },
       { title: "تسكين المنتجات", url: "/warehouse/placement", icon: MapPinned },
-      { title: "الأرقام التسلسلية", url: "/warehouse/serials", icon: QrCode },
       { title: "إذن فاتورة", url: "/warehouse/receipts", icon: ClipboardList },
       { title: "إذن استلام", url: "/warehouse/goods-receipts", icon: ClipboardCheck },
       { title: "أذون الصرف", url: "/warehouse/dispatch", icon: FileText },
@@ -153,6 +152,7 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "أنواع الإجازات/التأخير", url: "/hr/leave-policy", icon: ClipboardList },
       { title: "السياسات والعطل", url: "/hr/employees/holidays", icon: Calendar },
       { title: "رفع شيت المرتبات", url: "/hr/payroll-2", icon: FileSpreadsheet },
+      { title: "ربط Google Sheet", url: "/hr/google-sheets", icon: Sheet },
       { title: "المديونيات والسلف", url: "/hr/debts", icon: Wallet },
       { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
       { title: "مؤشر الأداء KPIs", url: "/hr/kpis", icon: Gauge },
@@ -166,13 +166,6 @@ export const menuGroups: NavMenuGroup[] = [
       { title: "أماكن العمل", url: "/hr/locations", icon: MapPinned },
       { title: "فروع النشاط", url: "/warehouse/branches", icon: MapPin },
       { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
-    ],
-  },
-  {
-    label: "رفع شيت المرتبات",
-    items: [
-      { title: "رفع شيت Excel", url: "/hr/payroll-2", icon: FileSpreadsheet },
-      { title: "ربط Google Sheet", url: "/hr/google-sheets", icon: Sheet },
     ],
   },
   {
@@ -245,6 +238,7 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
       { title: "أنواع الإجازات/التأخير", url: "/hr/leave-policy", icon: ClipboardList },
       { title: "السياسات والعطل", url: "/hr/employees/holidays", icon: Calendar },
       { title: "رفع شيت المرتبات", url: "/hr/payroll-2", icon: FileSpreadsheet },
+      { title: "ربط Google Sheet", url: "/hr/google-sheets", icon: Sheet },
       { title: "المديونيات والسلف", url: "/hr/debts", icon: Wallet },
       { title: "المهام", url: "/hr/tasks", icon: ClipboardList },
       { title: "مؤشر الأداء KPIs", url: "/hr/kpis", icon: Gauge },
@@ -258,13 +252,6 @@ export const hrPortalMenuGroups: NavMenuGroup[] = [
       { title: "أماكن العمل", url: "/hr/locations", icon: MapPinned },
       { title: "فروع النشاط", url: "/warehouse/branches", icon: MapPin },
       { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
-    ],
-  },
-  {
-    label: "رفع شيت المرتبات",
-    items: [
-      { title: "رفع شيت Excel", url: "/hr/payroll-2", icon: FileSpreadsheet },
-      { title: "ربط Google Sheet", url: "/hr/google-sheets", icon: Sheet },
     ],
   },
   {
@@ -314,7 +301,6 @@ export const mobileShellMenuGroups: NavMenuGroup[] = [
       { title: "إدارة المخازن", url: "/warehouse/management", icon: Boxes },
       { title: "شجرة المنتجات", url: "/warehouse/product-tree", icon: Package },
       { title: "تسكين المنتجات", url: "/warehouse/placement", icon: MapPinned },
-      { title: "الأرقام التسلسلية", url: "/warehouse/serials", icon: QrCode },
       { title: "إذن فاتورة", url: "/warehouse/receipts", icon: ClipboardList },
       { title: "إذن استلام", url: "/warehouse/goods-receipts", icon: ClipboardCheck },
       { title: "أذون الصرف", url: "/warehouse/dispatch", icon: FileText },
@@ -377,7 +363,7 @@ export function AppSidebar() {
 
       <SidebarContent className="px-2 py-2">
         {groups.map((group) => (
-          <Collapsible key={group.label} defaultOpen={group.label === "رفع شيت المرتبات"} className="group/collapsible">
+          <Collapsible key={group.label} className="group/collapsible">
             <SidebarGroup>
               <CollapsibleTrigger asChild>
                 <SidebarGroupLabel className={`mb-1 flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs font-bold ${NAV_GROUP_TONE[group.label] || "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground"}`}>

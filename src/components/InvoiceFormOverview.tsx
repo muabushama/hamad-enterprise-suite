@@ -31,10 +31,16 @@ import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 /** مخزن مؤجل — مسؤول المخزن يسكّن لاحقاً */
 export const DEFERRED_WAREHOUSE_LABEL = "شرطة";
 
-function money(v?: number | string | null): string {
+function money(v?: number | string | null, currency: string = "EGP"): string {
   if (v === undefined || v === null || v === "") return "0";
   const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
-  return Number.isFinite(n) ? Math.round(n).toLocaleString("ar-EG") : String(v);
+  if (!Number.isFinite(n)) return String(v);
+  const c = (currency || "EGP").toUpperCase();
+  if (c === "EGP") return Math.round(n).toLocaleString("ar-EG");
+  return n.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 4,
+  });
 }
 
 function saleUnitsOf(l: Pick<InvoiceLine, "productId" | "saleUnits">) {
@@ -337,7 +343,10 @@ export function InvoiceFormOverview({
   onSelectPurchasePrice,
 }: InvoiceFormOverviewProps) {
   const isPurchase = mode === "purchase";
-  const moneySuffix = isPurchase && currency !== "EGP" ? ` ${currency}` : " ج.م";
+  const currencyTag = (currency || "EGP").toUpperCase() === "EGP" ? "ج.م" : currency;
+  const moneySuffix = ` ${currencyTag}`;
+  const isForeignPurchase = isPurchase && (currency || "EGP").toUpperCase() !== "EGP";
+  const fx = (v?: number | string | null) => money(v, isForeignPurchase ? currency : "EGP");
   const [showLineDiscount, setShowLineDiscount] = useState(true);
   const [discountMode, setDiscountMode] = useState<"amount" | "pct">("amount");
   const [expandedProductKey, setExpandedProductKey] = useState<string | null>(null);
@@ -354,9 +363,11 @@ export function InvoiceFormOverview({
   const netInvoice = Math.max(0, grandTotal);
   const itemsCount = lines.reduce((s, l) => s + (Number(l.qty) || 0), 0);
   const paidNow = Math.max(0, Number(paidAmount) || 0);
-  const invoiceOutstanding = Math.max(0, netInvoice - paidNow);
+  const invoiceNetEgp =
+    isForeignPurchase && grandTotalEgp != null ? Math.max(0, grandTotalEgp) : netInvoice;
+  const invoiceOutstandingEgp = Math.max(0, invoiceNetEgp - paidNow);
   const customerTotal =
-    (customerAccount?.previousBalance ?? 0) + (isPurchase ? invoiceOutstanding : netInvoice);
+    (customerAccount?.previousBalance ?? 0) + (isPurchase ? invoiceOutstandingEgp : netInvoice);
   const purchasePrevView = isPurchase && customerAccount ? supplierBalanceView(customerAccount.previousBalance) : null;
   const purchaseTotalView = isPurchase && customerAccount ? supplierBalanceView(customerTotal) : null;
 
@@ -403,17 +414,17 @@ export function InvoiceFormOverview({
 
   const accountStrip = (
     <div className="flex flex-wrap items-end gap-3 rounded-md border border-primary/25 bg-primary/5 px-2 py-1.5 text-xs">
-      <FitField label="صافي الفاتورة">
+      <FitField label={`صافي الفاتورة (${currencyTag})`}>
         <span className="text-sm font-bold text-primary">
-          {money(netInvoice)}
+          {fx(netInvoice)}
           {moneySuffix}
-          {isPurchase && currency !== "EGP" && grandTotalEgp != null ? (
-            <span className="mr-1 text-[10px] font-normal text-muted-foreground">
-              ({money(grandTotalEgp)} ج.م)
-            </span>
-          ) : null}
         </span>
       </FitField>
+      {isForeignPurchase && grandTotalEgp != null ? (
+        <FitField label="المعادل بالجنيه">
+          <span className="text-sm font-bold text-emerald-800">{money(grandTotalEgp)} ج.م</span>
+        </FitField>
+      ) : null}
       <FitField label="الحساب السابق">
         <span className={purchasePrevView ? purchasePrevView.className : "font-semibold"}>
           {purchasePrevView
@@ -470,6 +481,9 @@ export function InvoiceFormOverview({
       {isPurchase ? (
         <>
           <FitField label="العملة" className="min-w-0 w-full">
+            {currencyOptions.length <= 1 && (currency || "EGP").toUpperCase() === "EGP" ? (
+              <FitInput value="جنيه مصري (ج.م)" readOnly fill />
+            ) : (
             <Select value={currency} onValueChange={(v) => onCurrencyChange?.(v)}>
               <SelectTrigger className="h-10 min-h-10 w-full min-w-0 px-3 text-sm leading-normal">
                 <SelectValue placeholder="العملة" />
@@ -482,6 +496,7 @@ export function InvoiceFormOverview({
                 ))}
               </SelectContent>
             </Select>
+            )}
           </FitField>
           {shippingTypeOptions.length > 0 ? (
           <FitField label="نوع الشحن" className="min-w-0 w-full">
@@ -512,15 +527,9 @@ export function InvoiceFormOverview({
               fill
             />
           </FitField>
-          <FitField label="آخر سعر شراء" className="min-w-0 w-full">
+          <FitField label="آخر سعر شراء (ج.م)" className="min-w-0 w-full">
             <FitInput
-              value={
-                lastPurchasePrice != null
-                  ? money(lastPurchasePrice)
-                  : draft?.costPerPiece != null
-                    ? money(draft.costPerPiece)
-                    : "—"
-              }
+              value={lastPurchasePrice != null ? `${money(lastPurchasePrice)} ج.م` : "—"}
               readOnly
               fill
             />
@@ -542,11 +551,11 @@ export function InvoiceFormOverview({
               </SelectContent>
             </Select>
           </FitField>
-          <FitField label="سعر الشراء" className="min-w-0 w-full">
+          <FitField label={`سعر الشراء (${currencyTag})`} className="min-w-0 w-full">
             <FitInput
               value={
                 draft?.costPrice != null || draft?.costPerPiece != null
-                  ? money(draft.costPrice ?? draft.costPerPiece)
+                  ? fx(draft.costPrice ?? draft.costPerPiece)
                   : "—"
               }
               readOnly
@@ -942,13 +951,9 @@ export function InvoiceFormOverview({
                 {isPurchase ? (
                   <>
                     <span>
-                      آخر سعر شراء:{" "}
+                      آخر سعر شراء (ج.م):{" "}
                       <strong className="text-foreground">
-                        {lastPurchasePrice != null
-                          ? money(lastPurchasePrice)
-                          : draft.costPerPiece != null
-                            ? money(draft.costPerPiece)
-                            : "—"}
+                        {lastPurchasePrice != null ? `${money(lastPurchasePrice)} ج.م` : "—"}
                       </strong>
                     </span>
                     <span>
@@ -993,7 +998,7 @@ export function InvoiceFormOverview({
                     minCh={Math.max(12, draft.name.length + 2)}
                   />
                 </FitField>
-                <FitField label={isPurchase ? "سعر الشراء للقطعة" : "السعر"}>
+                <FitField label={isPurchase ? `سعر الشراء للقطعة (${currencyTag})` : "السعر"}>
                   <FitInput
                     type="number"
                     value={draft.price ?? ""}
@@ -1042,8 +1047,8 @@ export function InvoiceFormOverview({
                     );
                   })()}
                 </FitField>
-                <FitField label="الاجمالي">
-                  <FitInput value={money(draftNet)} readOnly minCh={8} />
+                <FitField label={`الاجمالي (${currencyTag})`}>
+                  <FitInput value={isPurchase ? fx(draftNet) : money(draftNet)} readOnly minCh={8} />
                 </FitField>
                 <FitField label="كود المنتج عند المورد">
                   <FitInput
@@ -1121,20 +1126,16 @@ export function InvoiceFormOverview({
                   <span className="font-semibold text-amber-900">
                     {draft.qty || 0} {draft.unit} × {draftPieces} قطعة ={" "}
                     {qtyInBasePieces(draft.qty, draft.unit, draftSaleUnits)} قطعة · الإجمالي{" "}
-                    {money(draftNet)}
+                    {fx(draftNet)}
                     {moneySuffix}
                   </span>
                 ) : null}
                 {isPurchase ? (
                   <>
                     <span>
-                      آخر شراء:{" "}
+                      آخر شراء في الكتالوج:{" "}
                       <strong>
-                        {lastPurchasePrice != null
-                          ? money(lastPurchasePrice)
-                          : draft.costPerPiece != null
-                            ? money(draft.costPerPiece)
-                            : "—"}
+                        {lastPurchasePrice != null ? `${money(lastPurchasePrice)} ج.م` : "—"}
                       </strong>
                     </span>
                     <span>
@@ -1220,11 +1221,13 @@ export function InvoiceFormOverview({
                     {isPurchase ? "كود عند المورد" : "كود"}
                   </th>
                   <th className="border-b px-2 py-2 font-bold">
-                    {isPurchase ? "سعر الشراء" : "السعر"}
+                    {isPurchase ? `سعر الشراء (${currencyTag})` : "السعر"}
                   </th>
                   <th className="border-b px-2 py-2 font-bold">الكمية</th>
                   <th className="border-b px-2 py-2 font-bold">الوحدة</th>
-                  <th className="border-b px-2 py-2 font-bold">المجموع</th>
+                  <th className="border-b px-2 py-2 font-bold">
+                    {isPurchase ? `المجموع (${currencyTag})` : "المجموع"}
+                  </th>
                   {showLineDiscount ? (
                     <th className="border-b px-2 py-2 font-bold">خصم</th>
                   ) : null}
@@ -1264,7 +1267,7 @@ export function InvoiceFormOverview({
                       <td className="border-b px-2 py-1.5 text-center font-mono" dir="ltr">
                         {isPurchase ? l.supplierCode || l.sku || "—" : l.sku || "—"}
                       </td>
-                      <td className="border-b px-2 py-1.5 text-center">{money(l.price)}</td>
+                      <td className="border-b px-2 py-1.5 text-center">{isPurchase ? fx(l.price) : money(l.price)}</td>
                       <td className="border-b px-2 py-1.5 text-center">
                         {onPatchLine ? (
                           <QtyInput
@@ -1290,7 +1293,7 @@ export function InvoiceFormOverview({
                         ) : null}
                       </td>
                       <td className="border-b px-2 py-1.5 text-center font-semibold">
-                        {money(lineNet(l, isPurchase))}
+                        {isPurchase ? fx(lineNet(l, isPurchase)) : money(lineNet(l, isPurchase))}
                       </td>
                       {showLineDiscount ? (
                         <td className="border-b px-2 py-1.5 text-center">
@@ -1377,7 +1380,10 @@ export function InvoiceFormOverview({
                 </div>
                 <div>
                   <span className="text-muted-foreground">المجموع </span>
-                  <strong>{money(linesGross)}</strong>
+                  <strong>
+                    {isPurchase ? fx(linesGross) : money(linesGross)}
+                    {isPurchase ? moneySuffix : ""}
+                  </strong>
                 </div>
               </div>
               <div className="flex flex-wrap items-end gap-2">
@@ -1450,7 +1456,7 @@ export function InvoiceFormOverview({
           <p className="text-sm font-medium">
             {(() => {
               const paid = Math.max(0, Number(paidAmount) || 0);
-              if (paid <= 0) return `لم يُدفع شيء — الآجل ${money(netInvoice)} ج.م`;
+              if (paid <= 0) return `لم يُدفع شيء — الآجل ${money(isPurchase ? invoiceNetEgp : netInvoice)} ج.م`;
               if (paid + 0.001 >= netInvoice) {
                 const extra = paid - netInvoice;
                 return extra > 0
@@ -1474,15 +1480,19 @@ export function InvoiceFormOverview({
         dir="rtl"
       >
         <div className="rounded-md bg-black px-4 py-2 text-lg font-bold tracking-wide">
-          الاجمالي {money(netInvoice)}
+          الاجمالي {isPurchase ? fx(netInvoice) : money(netInvoice)}
           {isPurchase ? moneySuffix : ""}
         </div>
         <div className="text-xs text-slate-300">
           {isPurchase ? (
             <>
-              آخر سعر شراء: {lastPurchasePrice != null ? money(lastPurchasePrice) : "—"}
-              {currency !== "EGP" && grandTotalEgp != null ? ` · بالجنيه ${money(grandTotalEgp)}` : ""}
-              {` · ${shippingType} · ${currency}`}
+              {isForeignPurchase && grandTotalEgp != null
+                ? `المعادل ${money(grandTotalEgp)} ج.م`
+                : lastPurchasePrice != null
+                  ? `آخر سعر شراء ${money(lastPurchasePrice)} ج.م`
+                  : ""}
+              {shippingType ? ` · ${shippingType}` : ""}
+              {` · ${currencyTag}`}
             </>
           ) : (
             <>

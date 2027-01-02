@@ -34,6 +34,7 @@ import {
   upsertLineHold,
   releaseLineHold,
   releaseSessionHolds,
+  rekeySessionHolds,
   getSellableQty,
 } from "@/lib/salesHoldStorage";
 import { createLastCustomerSaleFinder, findLastProductSale } from "@/lib/lastCustomerPrice";
@@ -74,6 +75,10 @@ import {
   type SalesInvoiceRow,
 } from "@/lib/salesInvoicesStorage";
 import { loadPosInvoiceRows, savePosInvoiceRows, upsertPosInvoiceDoc, POS_PAYMENT_LABELS, POS_INVOICES_UPDATED_EVENT, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
+import {
+  posDiscountNeedsApproval,
+  submitPosDiscountRequest,
+} from "@/lib/posDiscountRequestsStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
 import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
@@ -221,6 +226,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   const [invoices, setInvoices] = useState<SalesInvoiceRow[]>(() =>
     isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows()
   );
+  const [visibleInvoices, setVisibleInvoices] = useState<SalesInvoiceRow[]>(invoices);
   const invoicesHydrated = useRef(false);
   const applyingCloudInvoices = useRef(false);
   const [open, setOpen] = useState(false);
@@ -822,6 +828,60 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       }
     } catch (err) {
       toast.error((err as Error).message);
+      return;
+    }
+
+    if (isPos && posDiscountNeedsApproval(discount, auth.isAdmin)) {
+      if (editItem) {
+        toast.error("خصم فاتورة نقطة البيع يحتاج موافقة الأدمن — لا يمكن تعديله من هنا");
+        return;
+      }
+      const newId = `POS-${String(invoices.length + 1).padStart(3, "0")}-${Date.now()
+        .toString()
+        .slice(-4)}`;
+      const pendingInv: SalesInvoiceRow = {
+        id: newId,
+        customerId: customer.id,
+        customer: customer.name,
+        type: form.type,
+        subtotal,
+        discount,
+        tax,
+        amount: amountStr,
+        date: form.date || new Date().toISOString().split("T")[0],
+        status: "pending_discount",
+        confirmed: false,
+        items: itemCount,
+        salesperson: form.salesperson || currentUserName || "نقطة البيع",
+        statement: form.statement,
+        invoiceItems,
+        channel: "pos",
+        ...meta,
+      };
+      const stockLines = (invoiceItems || []).map((it) => ({
+        sku: it.sku,
+        productId: it.productId,
+        name: it.name,
+        qty: it.qty,
+        unit: it.unit,
+        side: it.side,
+        sideKind: it.sideKind,
+        costPrice: it.costPrice,
+      }));
+      const holdKey = `POSDISC-${newId}`;
+      rekeySessionHolds(holdSessionId, holdKey);
+      submitPosDiscountRequest({
+        invoice: pendingInv,
+        items: stockLines,
+        customer: { id: customer.id, name: customer.name },
+        holdSessionId: holdKey,
+        requestedBy: form.salesperson || currentUserName || "نقطة البيع",
+        overpayCredit: overpay,
+      });
+      toast.success(
+        "الخصم بانتظار موافقة الأدمن — الفاتورة مش هتتقبل غير بعد الموافقة من «خصم طلبات نقطة بيع POS»",
+      );
+      closeForm();
       return;
     }
 
@@ -1584,7 +1644,11 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
         actionLabel={isPos ? "فتح نقطة البيع" : "فاتورة جديدة"}
         onAction={isPos ? () => navigate("/sales/pos") : openAdd}
         onPrint={() =>
-          printTable({ title: isPos ? "فواتير نقطة البيع" : "فواتير البيع", columns, data: invoices })
+          printTable({
+            title: isPos ? "فواتير نقطة البيع" : "فواتير البيع",
+            columns,
+            data: isPos ? visibleInvoices : invoices,
+          })
         }
       />
       {isPos && (
@@ -1597,6 +1661,11 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       <DataTable
         columns={columns}
         data={invoices}
+        exportTitle={isPos ? "فواتير نقطة البيع" : "فواتير البيع"}
+        enableColumnFilters={isPos}
+        defaultSortKey={isPos ? "date" : undefined}
+        defaultSortDir="desc"
+        onVisibleDataChange={isPos ? setVisibleInvoices : undefined}
         onRowClick={(row) => setReviewInvoice(row)}
       />
       <Dialog open={quickCustomerOpen} onOpenChange={setQuickCustomerOpen}>

@@ -1,5 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
-import { commitPosSale } from "@/lib/posSaleCommit";
+import { commitPosSaleAuthoritative, getOrCreatePosIdempotencyKey } from "@/lib/posCloudCheckout";
 import { createCustomerAdvanceJournal } from "@/lib/journalEntries";
 import { adjustCustomerWallet } from "@/lib/customersStorage";
 import { releaseSessionHolds } from "@/lib/salesHoldStorage";
@@ -85,7 +85,7 @@ export function submitPosDiscountRequest(params: {
   return row;
 }
 
-export function approvePosDiscountRequest(id: string, approvedBy: string) {
+export async function approvePosDiscountRequest(id: string, approvedBy: string) {
   const rows = loadPosDiscountRequests();
   const req = rows.find((r) => r.id === id);
   if (!req) throw new Error("طلب الخصم غير موجود");
@@ -95,15 +95,17 @@ export function approvePosDiscountRequest(id: string, approvedBy: string) {
   const total = Math.max(0, (Number(req.invoice.subtotal) || 0) - (Number(req.invoice.discount) || 0));
   const status = paid <= 0 ? "unpaid" : paid + 0.001 >= total ? "paid" : "partial";
 
-  const committed = commitPosSale({
-    invoice: {
-      ...req.invoice,
-      confirmed: true,
-      status,
-      channel: "pos",
-    },
+  const invoice = {
+    ...req.invoice,
+    confirmed: true,
+    status,
+    channel: "pos" as const,
+  };
+  const committed = await commitPosSaleAuthoritative({
+    invoice,
     items: req.items,
     customer: req.customer,
+    idempotencyKey: getOrCreatePosIdempotencyKey(invoice.id),
   });
 
   const credit = Math.max(0, Number(req.overpayCredit) || 0);

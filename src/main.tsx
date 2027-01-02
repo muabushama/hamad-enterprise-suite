@@ -113,11 +113,14 @@ function bootLocalData() {
 }
 
 // المزامنة قد تجلب نسخة تالفة من جهاز آخر بعد الإقلاع
-window.addEventListener("erp-cloud-data-updated", () => {
+window.addEventListener("erp-cloud-data-updated", (event) => {
   clearIslamSheetSeed();
   purgeRememberedLogin();
   purgeDefaultSeedCatalogFromStorage();
-  void migratePlaintextPasswords().catch(() => undefined);
+  const keys = (event as CustomEvent<{ keys?: string[] }>).detail?.keys;
+  if (keys?.includes("erp_employees_v1")) {
+    void migratePlaintextPasswords().catch(() => undefined);
+  }
 });
 
 bootLocalData();

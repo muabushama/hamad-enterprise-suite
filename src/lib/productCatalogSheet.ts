@@ -5,6 +5,7 @@ import {
   newNamedPriceId,
   normalizeNamedPrices,
   resolveSaleUnits,
+  resolveStockWarehouseIds,
   resolveSupplierLinks,
   type AssemblyLine,
   type CatalogProduct,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/productCatalogStorage";
 import { loadSuppliers } from "@/lib/suppliersStorage";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { loadWarehouses } from "@/lib/warehouses";
 import { loadSideKinds, sideLabels } from "@/lib/sideKindsStorage";
 import {
   activeSalesGroups,
@@ -415,12 +417,17 @@ function formatSideStock(p: CatalogProduct): string {
 
 function formatBranchStocks(p: CatalogProduct): string {
   const branches = loadActivityBranches();
+  const warehouses = loadWarehouses();
   return (p.branchStocks || [])
     .filter((s) => s.branchId)
     .map((s) => {
       const br = branches.find((b) => b.id === s.branchId);
       const name = br?.name || br?.code || s.branchId;
-      return s.warehouseName ? `${name}=${s.qty}|${s.warehouseName}` : `${name}=${s.qty}`;
+      const names = resolveStockWarehouseIds(s)
+        .map((id) => warehouses.find((w) => w.id === id)?.name || s.warehouseName)
+        .filter(Boolean);
+      const whLabel = names.length ? names.join(",") : s.warehouseName;
+      return whLabel ? `${name}=${s.qty}|${whLabel}` : `${name}=${s.qty}`;
     })
     .join(LIST_SEP);
 }

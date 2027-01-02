@@ -32,10 +32,10 @@ export default function PosDiscountRequestsPage() {
   const pending = rows.filter((r) => r.status === "pending");
   const done = rows.filter((r) => r.status !== "pending");
 
-  const decide = (row: PosDiscountRequest, ok: boolean) => {
+  const decide = async (row: PosDiscountRequest, ok: boolean) => {
     try {
       if (ok) {
-        approvePosDiscountRequest(row.id, actor || "أدمن");
+        await approvePosDiscountRequest(row.id, actor || "أدمن");
         toast.success(`تمت الموافقة — فاتورة ${row.id} اتسمّعت تلقائي`);
       } else {
         rejectPosDiscountRequest(row.id, actor || "أدمن");

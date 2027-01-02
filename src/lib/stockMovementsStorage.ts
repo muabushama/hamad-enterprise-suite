@@ -1,8 +1,9 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadInventory, saveInventory } from "@/lib/inventoryStorage";
-import { loadCatalog, saveCatalog } from "@/lib/productCatalogStorage";
+import { loadCatalog } from "@/lib/productCatalogStorage";
 import { recomputeWarehouseOccupancy } from "@/lib/warehouseOccupancy";
 import { isUnplacedLocation } from "@/lib/placementLocation";
+import { writeLocalWithoutCloudPush } from "@/lib/cloudSync";
 
 const KEY = "erp_stock_movements_v1";
 
@@ -61,7 +62,23 @@ function syncCatalogQtyAfterMove(sku: string) {
         openingQty: getItemQty(sku),
       };
     });
-    if (changed) saveCatalog(next);
+    if (changed) {
+      const json = JSON.stringify(next);
+      try {
+        writeLocalWithoutCloudPush("erp_product_catalog_v1", json);
+      } catch {
+        try {
+          localStorage.setItem("erp_product_catalog_v1", json);
+        } catch {
+          /* quota */
+        }
+      }
+      try {
+        window.dispatchEvent(new CustomEvent("erp-catalog-updated"));
+      } catch {
+        /* ignore */
+      }
+    }
   } catch {
     /* تجاهل أخطاء المزامنة حتى لا تُفشل الحركة */
   }
@@ -92,6 +109,7 @@ export type StockMovement = {
   shelfName?: string;
   salePrice?: number;
   note?: string;
+  updatedAtMs?: number;
 };
 
 export const STOCK_MOVEMENT_SEED: StockMovement[] = [
@@ -108,13 +126,22 @@ export const STOCK_MOVEMENT_SEED: StockMovement[] = [
   },
 ];
 
+let movementsMemo: { raw: string; rows: StockMovement[] } | null = null;
+
 export function loadStockMovements(): StockMovement[] {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
+    if (!raw) {
+      movementsMemo = null;
+      return [];
+    }
+    if (movementsMemo && movementsMemo.raw === raw) return movementsMemo.rows;
     const parsed = JSON.parse(raw) as StockMovement[];
-    return Array.isArray(parsed) ? parsed : [];
+    const rows = Array.isArray(parsed) ? parsed : [];
+    movementsMemo = { raw, rows };
+    return rows;
   } catch {
+    movementsMemo = null;
     return [];
   }
 }
@@ -128,22 +155,33 @@ function notifyStockUpdated() {
 
 export function saveStockMovements(rows: StockMovement[]) {
   if (rows.length > 0) markSystemDataActive();
+  movementsMemo = null;
   localStorage.setItem(KEY, JSON.stringify(rows));
   notifyStockUpdated();
 }
 
 function nextId(rows: StockMovement[]): string {
-  const max = rows.reduce((m, r) => {
-    const n = Number(r.id.replace(/[^\d]/g, ""));
-    return Number.isFinite(n) ? Math.max(m, n) : m;
-  }, 0);
-  return `SM-${String(max + 1).padStart(4, "0")}`;
+  const used = new Set(rows.map((r) => r.id));
+  let id = "";
+  do {
+    id = `SM-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  } while (used.has(id));
+  return id;
 }
 
 export function addStockMovement(m: Omit<StockMovement, "id">): StockMovement {
   const rows = loadStockMovements();
-  const row: StockMovement = { ...m, id: nextId(rows) };
+  const row: StockMovement = { ...m, id: nextId(rows), updatedAtMs: Date.now() };
   saveStockMovements([row, ...rows]);
+  if (!loadStockMovements().some((saved) => saved.id === row.id && saved.refId === row.refId)) {
+    const retry: StockMovement = {
+      ...row,
+      id: `SM-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      updatedAtMs: Date.now(),
+    };
+    saveStockMovements([retry, ...loadStockMovements()]);
+    return retry;
+  }
   return row;
 }
 

@@ -1,6 +1,10 @@
 import type { CSSProperties } from "react";
 import { loadCompanyProfile } from "@/lib/companyProfileStorage";
 import type { PurchaseInvoiceRow, StoredPurchaseItem } from "@/lib/purchaseInvoicesStorage";
+import {
+  invoiceCurrencyTag,
+  purchaseInvoiceMoneyView,
+} from "@/lib/purchaseInvoicesStorage";
 import { lineAmountFromPiecePrice } from "@/lib/unitPricing";
 
 function money(v: number | string | undefined): string {
@@ -80,15 +84,13 @@ function PrintablePurchaseInvoice({
 }) {
   const company = loadCompanyProfile();
   const items = invoice.items || [];
-  const currency = invoice.currency || "EGP";
-  const rate = Number(invoice.exchangeRate) || (currency === "EGP" ? 1 : 0);
+  const moneyView = purchaseInvoiceMoneyView(invoice);
+  const currency = moneyView.currency;
+  const currencyTag = invoiceCurrencyTag(currency);
+  const rate = moneyView.exchangeRate;
   const foreignTotal =
-    Number(String(invoice.amountForeign || "").replace(/,/g, "")) ||
-    items.reduce((s, it) => s + lineTotal(it), 0);
-  const egpTotal =
-    Number(String(invoice.amountEGP || "").replace(/,/g, "")) ||
-    Number(invoice.subtotalEGP) ||
-    0;
+    moneyView.invoiceAmount || items.reduce((s, it) => s + lineTotal(it), 0);
+  const egpTotal = moneyView.showFx ? moneyView.egpAmount : foreignTotal;
   const allSuppliers =
     supplierNames && supplierNames.length
       ? supplierNames
@@ -263,16 +265,18 @@ function PrintablePurchaseInvoice({
           >
             تفاصيل الشراء
           </div>
-          <MetaRow label="العملة" value={currency} ink={ink} muted={muted} />
-          {currency !== "EGP" ? (
+          <MetaRow label="العملة" value={currency === "EGP" ? "جنيه مصري" : currency} ink={ink} muted={muted} />
+          {moneyView.showFx ? (
             <MetaRow
               label="سعر الصرف"
-              value={rate ? `${moneyDec(rate, 4)} ج.م` : "—"}
+              value={rate ? `${moneyDec(rate, 4)} ج.م لكل 1 ${currency}` : "—"}
               ink={ink}
               muted={muted}
             />
           ) : null}
+          {moneyView.kind === "import" ? (
           <MetaRow label="نوع الشحن" value={invoice.shippingType || "—"} ink={ink} muted={muted} />
+          ) : null}
         </div>
       </div>
 
@@ -369,7 +373,7 @@ function PrintablePurchaseInvoice({
                       }}
                       dir="ltr"
                     >
-                      {moneyDec(item.unitPrice)} {currency}
+                      {moneyDec(item.unitPrice)} {currencyTag}
                     </td>
                     <td
                       style={{
@@ -380,7 +384,7 @@ function PrintablePurchaseInvoice({
                       }}
                       dir="ltr"
                     >
-                      {moneyDec(total)} {currency}
+                      {moneyDec(total)} {currencyTag}
                     </td>
                   </tr>
                 );
@@ -417,7 +421,9 @@ function PrintablePurchaseInvoice({
             </div>
           ) : null}
           <div style={{ fontSize: 11, lineHeight: 1.8 }}>
-            • الأسعار بعملة الفاتورة ({currency}) مع الإجمالي بالجنيه المصري
+            {moneyView.showFx
+              ? `• أسعار الأصناف بـ ${currency} — حساب المورد والإجمالي المحاسبي بالجنيه المصري`
+              : "• الأسعار والإجمالي بالجنيه المصري"}
             <br />
             • يُرجى الاحتفاظ بهذه الفاتورة للمراجعة
           </div>
@@ -431,12 +437,12 @@ function PrintablePurchaseInvoice({
           }}
         >
           <TotRow
-            label={`الإجمالي (${currency})`}
-            value={`${moneyDec(foreignTotal)} ${currency}`}
+            label={moneyView.showFx ? `إجمالي الفاتورة (${currency})` : "إجمالي الفاتورة"}
+            value={`${moneyDec(foreignTotal)} ${currencyTag}`}
             muted={muted}
             ink={ink}
           />
-          {currency !== "EGP" && rate ? (
+          {moneyView.showFx && rate ? (
             <TotRow
               label="سعر الصرف"
               value={`1 ${currency} = ${moneyDec(rate, 4)} ج.م`}
@@ -444,6 +450,7 @@ function PrintablePurchaseInvoice({
               ink={ink}
             />
           ) : null}
+          {moneyView.showFx ? (
           <div
             style={{
               display: "flex",
@@ -460,6 +467,24 @@ function PrintablePurchaseInvoice({
               {money(egpTotal)} ج.م
             </span>
           </div>
+          ) : (
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              padding: "12px 14px",
+              background: ink,
+              color: "#fff",
+              fontWeight: 800,
+            }}
+          >
+            <span>الإجمالي</span>
+            <span style={{ fontSize: 16 }} dir="ltr">
+              {money(foreignTotal)} ج.م
+            </span>
+          </div>
+          )}
         </div>
       </div>
 
@@ -578,7 +603,9 @@ function ScreenPurchaseInvoice({
 }) {
   const company = loadCompanyProfile();
   const items = invoice.items || [];
-  const currency = invoice.currency || "EGP";
+  const moneyView = purchaseInvoiceMoneyView(invoice);
+  const currency = moneyView.currency;
+  const currencyTag = invoiceCurrencyTag(currency);
   const allSuppliers =
     supplierNames && supplierNames.length
       ? supplierNames
@@ -624,19 +651,27 @@ function ScreenPurchaseInvoice({
           ) : null}
           <Field label="رقم الفاتورة" value={invoice.id} bold />
           <Field label="التاريخ" value={invoice.date} />
+          {moneyView.kind === "import" ? (
           <Field label="نوع الشحن" value={invoice.shippingType || "—"} />
+          ) : null}
         </div>
         <div className="rounded-xl border bg-muted/20 p-4 space-y-2" style={box}>
           <div className="text-xs font-semibold text-muted-foreground mb-1">العملة والمبالغ</div>
-          <Field label="العملة" value={currency} />
-          {currency !== "EGP" ? (
+          <Field label="العملة" value={currency === "EGP" ? "جنيه مصري" : currency} />
+          {moneyView.showFx ? (
             <Field
               label="سعر الصرف"
-              value={`${moneyDec(invoice.exchangeRate || 0, 4)} ج.م`}
+              value={`${moneyDec(moneyView.exchangeRate, 4)} ج.م لكل 1 ${currency}`}
             />
           ) : null}
-          <Field label="المبلغ بالعملة" value={`${invoice.amountForeign} ${currency}`} />
-          <Field label="الإجمالي بالجنيه" value={`${invoice.amountEGP} ج.م`} bold />
+          <Field
+            label="مبلغ الفاتورة"
+            value={`${moneyDec(moneyView.invoiceAmount || items.reduce((s, it) => s + lineTotal(it), 0))} ${currencyTag}`}
+            bold={!moneyView.showFx}
+          />
+          {moneyView.showFx ? (
+          <Field label="الإجمالي بالجنيه" value={`${money(moneyView.egpAmount)} ج.م`} bold />
+          ) : null}
         </div>
       </div>
 
@@ -667,10 +702,10 @@ function ScreenPurchaseInvoice({
                   <td className="px-3 py-2">{item.unit || item.unitPiece || "—"}</td>
                   <td className="px-3 py-2">{item.qty}</td>
                   <td className="px-3 py-2" dir="ltr">
-                    {moneyDec(item.unitPrice)}
+                    {moneyDec(item.unitPrice)} {currencyTag}
                   </td>
                   <td className="px-3 py-2 font-semibold" dir="ltr">
-                    {moneyDec(lineTotal(item))}
+                    {moneyDec(lineTotal(item))} {currencyTag}
                   </td>
                   <td className="px-3 py-2 text-xs text-muted-foreground">
                     {itemLocation(item) || "—"}

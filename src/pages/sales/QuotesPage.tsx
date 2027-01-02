@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
+import { PosSaleWorkspace } from "@/components/pos/PosSaleWorkspace";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -13,8 +14,12 @@ import { Eye, Edit, Trash2, Pause, Ban, RotateCcw, FileInput, RefreshCw } from "
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
-import { InvoiceLinesSection, getInvoiceTotalsFromLines } from "@/components/InvoiceLinesSection";
-import { SearchableSelect } from "@/components/SearchableSelect";
+import { getInvoiceTotalsFromLines } from "@/components/InvoiceLinesSection";
+import { usePosSaleWorkspace } from "@/hooks/usePosSaleWorkspace";
+import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { loadWarehouses } from "@/lib/warehouses";
+import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
+import { listSalesParties } from "@/lib/partyOptions";
 import {
   loadCustomers,
   saveCustomers,
@@ -64,6 +69,8 @@ type QuoteRow = {
   invoiceItems?: StoredInvoiceItem[];
   items: number;
   invoiceId?: string;
+  branch?: string;
+  warehouse?: string;
 };
 
 const EMPTY_QUOTES: QuoteRow[] = [];
@@ -79,6 +86,8 @@ const emptyForm = {
   validUntil: "",
   salesperson: "",
   statement: "",
+  branch: "",
+  warehouse: "",
 };
 
 function todayIso() {
@@ -171,10 +180,26 @@ export default function QuotesPage() {
     customerName: string;
   } | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
-  const [lines, setLines] = useState<InvoiceLine[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<QuoteRow | null>(null);
-  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
+  const [customers, setCustomers] = useState<Customer[]>(() => listSalesParties());
+  const saleTypes = activeSalesGroupNames();
+  const branchOptions = useMemo(
+    () => loadActivityBranches().filter((b) => b.isActive !== false).map((b) => b.name),
+    [],
+  );
+  const warehouseOptions = useMemo(() => loadWarehouses().map((w) => w.name), []);
+  const cart = usePosSaleWorkspace({
+    saleType: form.type,
+    branch: form.branch,
+    warehouse: form.warehouse,
+    enforceStock: false,
+    holdStock: false,
+    resetKey: open ? editItem?.id || "new" : "",
+    seedLines: editItem ? storedToLines(editItem.invoiceItems) : [],
+    seedDiscount: editItem?.discount || 0,
+    seedNote: editItem?.statement || "",
+  });
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
   const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "", category: "جملة" });
 
@@ -242,8 +267,9 @@ export default function QuotesPage() {
       validUntil: q.validUntil,
       salesperson: q.salesperson || "",
       statement: q.statement || "",
+      branch: q.branch || "",
+      warehouse: q.warehouse || "",
     });
-    setLines(storedToLines(q.invoiceItems));
     setOpen(true);
   };
 
@@ -417,9 +443,9 @@ export default function QuotesPage() {
   const handleSave = () => {
     const customer = customers.find((c) => c.id === form.customerId);
     if (!customer) { toast.error("اختر العميل"); return; }
-    const fromLines = lines.length > 0;
-    const { subtotal, discount, tax, total } = getInvoiceTotalsFromLines(lines, form.amount);
-    if (!subtotal) { toast.error("أضف أصنافاً أو أدخل مبلغ العرض"); return; }
+    if (!cart.lines.length) { toast.error("أضف أصنافاً إلى السلة"); return; }
+    const fromLines = true;
+    const { subtotal, discount, tax, total } = cart.totals;
     const date = form.date || todayIso();
     const days = form.validDays === "custom" ? daysBetween(date, form.validUntil || addDays(date, 15)) : Number(form.validDays) || 15;
     const validUntil = form.validUntil || addDays(date, days);
@@ -437,10 +463,12 @@ export default function QuotesPage() {
       validDays: days,
       status: editItem ? normalizeStatus(editItem.status) : "valid",
       salesperson: form.salesperson,
-      statement: form.statement,
-      invoiceItems: fromLines ? linesToStored(lines) : undefined,
-      items: fromLines ? lines.length : 1,
+      statement: cart.note || form.statement,
+      invoiceItems: fromLines ? linesToStored(cart.lines) : undefined,
+      items: fromLines ? cart.lines.length : 1,
       invoiceId: editItem?.invoiceId,
+      branch: form.branch || undefined,
+      warehouse: form.warehouse || undefined,
     };
     if (editItem) {
       setQuotes(quotes.map((q) => (q.id === editItem.id ? payload : q)));
@@ -451,7 +479,6 @@ export default function QuotesPage() {
     }
     setOpen(false);
     setEditItem(null);
-    setLines([]);
     setForm({ ...emptyForm });
   };
 
@@ -469,7 +496,7 @@ export default function QuotesPage() {
     };
     setQuotes((prev) => prev.map((q) => (q.id === row.id ? updated : q)));
     setReviewItem(updated);
-    setLines(nextLines);
+    cart.setLines(nextLines);
     toast.success("تم تحديث الأسعار من الكتالوج");
   };
 
@@ -477,7 +504,6 @@ export default function QuotesPage() {
     const date = todayIso();
     setEditItem(null);
     setForm({ ...emptyForm, date, validDays: "15", validUntil: addDays(date, 15) });
-    setLines([]);
     setOpen(true);
   };
 
@@ -498,8 +524,8 @@ export default function QuotesPage() {
       salesperson: form.salesperson || "غير محدد",
     };
     const next = [newCustomer, ...customers];
-    setCustomers(next);
     saveCustomers(next);
+    setCustomers(listSalesParties());
     setForm((f) => ({ ...f, customerId: newCustomer.id, customer: newCustomer.name }));
     setQuickCustomer({ name: "", phone: "", category: "جملة" });
     setQuickCustomerOpen(false);
@@ -617,116 +643,98 @@ export default function QuotesPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); setLines([]); } }}>
-        <DialogContent className="sm:max-w-5xl max-h-[92vh] overflow-y-auto">
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); } }}>
+        <DialogContent className="max-h-[94vh] w-full max-w-[96vw] overflow-y-auto sm:max-w-6xl">
           <DialogHeader>
             <DialogTitle>{editItem ? "تعديل عرض السعر" : "عرض سعر جديد"}</DialogTitle>
             <DialogDescription>اختر العميل والأصناف ومدة صلاحية العرض</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label>العميل</Label>
-                <SearchableSelect
-                  value={form.customerId}
-                  onChange={(v) => {
-                    const c = customers.find((x) => x.id === v);
-                    setForm({ ...form, customerId: v, customer: c?.name || "" });
-                  }}
-                  options={customers.map((c) => ({
-                    value: c.id,
-                    label: c.name,
-                    hint: c.phone || "",
-                  }))}
-                  placeholder="اختر العميل"
-                  emptyText="لا يوجد عميل"
-                  onQuickAdd={() => setQuickCustomerOpen(true)}
-                  quickAddLabel="إضافة عميل"
-                />
+          <PosSaleWorkspace
+            cart={cart}
+            branch={form.branch}
+            onBranchChange={(v) => setForm({ ...form, branch: v })}
+            warehouse={form.warehouse}
+            onWarehouseChange={(v) => setForm({ ...form, warehouse: v })}
+            saleType={form.type}
+            onSaleTypeChange={(v) => {
+              setForm({ ...form, type: v });
+              if (cart.lines.length) cart.setLines(repriceLines(cart.lines, v));
+            }}
+            saleTypes={saleTypes.length ? saleTypes : ["جملة", "نصف جملة", "جملة الجملة", "قطاعي", "ورش"]}
+            branchOptions={branchOptions}
+            warehouseOptions={warehouseOptions}
+            customers={customers}
+            customerId={form.customerId}
+            onCustomerChange={(v) => {
+              const c = customers.find((x) => x.id === v);
+              setForm({ ...form, customerId: v, customer: c?.name || "" });
+            }}
+            onQuickAddCustomer={() => setQuickCustomerOpen(true)}
+            salesperson={form.salesperson}
+            onSalespersonChange={(v) => setForm({ ...form, salesperson: v })}
+            extraHeader={
+              <div className="space-y-3">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <Label>تاريخ العرض</Label>
+                    <Input
+                      type="date"
+                      value={form.date}
+                      onChange={(e) => {
+                        const date = e.target.value;
+                        const next = applyDuration(date, form.validDays, form.validUntil);
+                        setForm({ ...form, date, ...next });
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <Label>مدة الصلاحية</Label>
+                    <Select
+                      value={form.validDays}
+                      onValueChange={(v) => {
+                        const next = applyDuration(form.date || todayIso(), v, form.validUntil);
+                        setForm({ ...form, ...next });
+                      }}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {DURATION_PRESETS.map((d) => (
+                          <SelectItem key={d} value={String(d)}>{d} يوماً</SelectItem>
+                        ))}
+                        <SelectItem value="custom">تاريخ محدد</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>صالح حتى</Label>
+                    <Input
+                      type="date"
+                      value={form.validUntil}
+                      onChange={(e) => setForm({
+                        ...form,
+                        validUntil: e.target.value,
+                        validDays: "custom",
+                      })}
+                    />
+                  </div>
+                </div>
+                {editItem && normalizeStatus(editItem.status) === "valid" && isExpired(form.validUntil) && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+                    <span>انتهت مدة العرض — حدّث الأسعار من الكتالوج قبل الحفظ إن تغيّرت.</span>
+                    <Button size="sm" variant="outline" className="gap-2" onClick={() => cart.setLines(repriceLines(cart.lines, form.type))}>
+                      <RefreshCw className="h-4 w-4" />
+                      تحديث الأسعار
+                    </Button>
+                  </div>
+                )}
               </div>
-              <div>
-                <Label>نوع البيع</Label>
-                <Select value={form.type} onValueChange={(v) => { setForm({ ...form, type: v }); if (lines.length) setLines(repriceLines(lines, v)); }}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="جملة">جملة</SelectItem>
-                    <SelectItem value="نصف جملة">نصف جملة</SelectItem>
-                    <SelectItem value="جملة الجملة">جملة الجملة</SelectItem>
-                    <SelectItem value="قطاعي">قطاعي</SelectItem>
-                    <SelectItem value="ورش">الورش</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <Label>البائع</Label>
-                <Input value={form.salesperson} onChange={(e) => setForm({ ...form, salesperson: e.target.value })} />
-              </div>
-              <div>
-                <Label>تاريخ العرض</Label>
-                <Input
-                  type="date"
-                  value={form.date}
-                  onChange={(e) => {
-                    const date = e.target.value;
-                    const next = applyDuration(date, form.validDays, form.validUntil);
-                    setForm({ ...form, date, ...next });
-                  }}
-                />
-              </div>
-              <div>
-                <Label>مدة الصلاحية</Label>
-                <Select
-                  value={form.validDays}
-                  onValueChange={(v) => {
-                    const next = applyDuration(form.date || todayIso(), v, form.validUntil);
-                    setForm({ ...form, ...next });
-                  }}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {DURATION_PRESETS.map((d) => (
-                      <SelectItem key={d} value={String(d)}>{d} يوماً</SelectItem>
-                    ))}
-                    <SelectItem value="custom">تاريخ محدد</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>صالح حتى</Label>
-                <Input
-                  type="date"
-                  value={form.validUntil}
-                  onChange={(e) => setForm({
-                    ...form,
-                    validUntil: e.target.value,
-                    validDays: "custom",
-                  })}
-                />
-              </div>
-            </div>
-            {editItem && normalizeStatus(editItem.status) === "valid" && isExpired(form.validUntil) && (
-              <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm flex flex-wrap items-center justify-between gap-2">
-                <span>انتهت مدة العرض — حدّث الأسعار من الكتالوج قبل الحفظ إن تغيّرت.</span>
-                <Button size="sm" variant="outline" className="gap-2" onClick={() => setLines(repriceLines(lines, form.type))}>
-                  <RefreshCw className="h-4 w-4" />
-                  تحديث الأسعار
-                </Button>
-              </div>
-            )}
-            <InvoiceLinesSection
-              saleType={form.type}
-              lines={lines}
-              onLinesChange={setLines}
-              fallbackAmount={form.amount}
-              onFallbackAmountChange={(v) => setForm({ ...form, amount: v })}
-              customerId={form.customerId}
-              customerName={form.customer}
-            />
-            <div><Label>بيان</Label><Input value={form.statement} onChange={(e) => setForm({ ...form, statement: e.target.value })} /></div>
-          </div>
-          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة العرض"}</Button></DialogFooter>
+            }
+            footer={
+              <Button className="h-12 w-full" onClick={handleSave} disabled={!cart.lines.length}>
+                {editItem ? "حفظ التعديلات" : "إضافة العرض"}
+              </Button>
+            }
+          />
         </DialogContent>
       </Dialog>
 

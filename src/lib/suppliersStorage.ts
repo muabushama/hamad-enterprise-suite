@@ -60,6 +60,8 @@ export type Supplier = {
   customFields?: SupplierCustomField[];
   /** معرفات العلامات التجارية المرتبطة بهذا المورد (تعدد مسموح) */
   brandIds?: string[];
+  /** معرفات وحدات المورد من صفحة الوحدات (تعدد مسموح) */
+  unitIds?: string[];
   /** مجموعة طريقة التوريد */
   supplierGroup?: string;
 };

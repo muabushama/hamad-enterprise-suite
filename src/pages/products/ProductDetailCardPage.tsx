@@ -10,6 +10,10 @@ import { ArrowRight, Edit, Package } from "lucide-react";
 import {
   loadCatalog,
   DEFAULT_CATALOG,
+  resolveSupplierLinks,
+  resolveSaleUnits,
+  resolveStockWarehouseIds,
+  branchStockRowKey,
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { getItemCard } from "@/lib/stockMovementsStorage";
@@ -20,6 +24,8 @@ import {
   getProductTierPurchasePrice,
 } from "@/lib/salesGroupsStorage";
 import { getBranchById } from "@/lib/activityBranchesStorage";
+import { loadUnits, unitLabelsForIds } from "@/lib/productMetaStorage";
+import { loadWarehouses } from "@/lib/warehouses";
 
 function Field({ label, value }: { label: string; value?: string | number | boolean | null }) {
   const display =
@@ -54,6 +60,8 @@ export default function ProductDetailCardPage() {
 
   const sku = product?.warehouseSku || product?.sku || "";
   const stockCard = useMemo(() => (sku ? getItemCard(sku) : null), [sku]);
+  const unitCatalog = useMemo(() => loadUnits(), [productId]);
+  const warehouses = useMemo(() => loadWarehouses(), [productId]);
 
   if (!product) {
     return (
@@ -179,10 +187,30 @@ export default function ProductDetailCardPage() {
           <div className="grid gap-4 mt-4 sm:grid-cols-2">
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-sm">أكواد الموردين</CardTitle>
+                <CardTitle className="text-sm">الموردون ووحدات المورد</CardTitle>
               </CardHeader>
               <CardContent>
-                {product.supplierCodes.length ? (
+                {resolveSupplierLinks(product).length ? (
+                  <ul className="text-sm space-y-2">
+                    {resolveSupplierLinks(product).map((l) => (
+                      <li key={l.supplierId}>
+                        <span className="font-medium">{l.supplierName || l.supplierId}</span>
+                        {l.productCode ? (
+                          <span className="font-mono text-xs text-muted-foreground mr-2" dir="ltr">
+                            {l.productCode}
+                          </span>
+                        ) : null}
+                        {unitLabelsForIds(l.unitIds, unitCatalog).length ? (
+                          <span className="block text-xs text-muted-foreground">
+                            وحدات المورد: {unitLabelsForIds(l.unitIds, unitCatalog).join(" · ")}
+                          </span>
+                        ) : (
+                          <span className="block text-xs text-muted-foreground">بدون وحدات مورد</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : product.supplierCodes.length ? (
                   <ul className="text-sm space-y-1">
                     {product.supplierCodes.map((c) => (
                       <li key={c} className="font-mono">{c}</li>
@@ -214,6 +242,14 @@ export default function ProductDetailCardPage() {
 
         <TabsContent value="units" className="pt-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Field
+              label="وحدات المنتج"
+              value={
+                resolveSaleUnits(product)
+                  .map((u) => `${u.unitName} (${u.piecesPerUnit})`)
+                  .join(" · ") || product.unitPiece
+              }
+            />
             <Field label="وحدة القطعة" value={product.unitPiece} />
             <Field label="وحدة الجوز" value={product.unitInner} />
             <Field label="وحدة الكرتونة" value={product.unitCarton} />
@@ -221,17 +257,33 @@ export default function ProductDetailCardPage() {
             <Field label="مسار التصنيف" value={product.categoryPath} />
             <Field label="تصنيف فرعي 1" value={product.subCategory} />
             <Field label="تصنيف فرعي 2" value={product.subCategory2} />
-            <Field label="فروع النشاط" value={product.activityBranches} />
+            <Field
+              label="فروع النشاط"
+              value={
+                product.branchIds?.length
+                  ? product.branchIds
+                      .map((id) => {
+                        const br = getBranchById(id);
+                        return br ? `${br.code} — ${br.name}` : id;
+                      })
+                      .join(" · ")
+                  : product.activityBranches
+              }
+            />
             {product.branchStocks && product.branchStocks.length > 0 ? (
               <div className="sm:col-span-2">
-                <p className="text-xs text-muted-foreground mb-1">كميات الفروع</p>
+                <p className="text-xs text-muted-foreground mb-1">فروع النشاط والمخازن</p>
                 <ul className="text-sm space-y-0.5">
                   {product.branchStocks.map((s) => {
                     const br = getBranchById(s.branchId);
+                    const names = resolveStockWarehouseIds(s)
+                      .map((id) => warehouses.find((w) => w.id === id)?.name || s.warehouseName || id)
+                      .filter(Boolean);
                     return (
-                      <li key={s.branchId}>
-                        {br ? `${br.code} — ${br.name}` : s.branchId}: <strong>{s.qty}</strong>
-                        {s.warehouseName ? ` · ${s.warehouseName}` : ""}
+                      <li key={branchStockRowKey(s)}>
+                        {br ? `${br.code} — ${br.name}` : s.branchId}
+                        {names.length ? ` · ${names.join("، ")}` : ""}
+                        : <strong>{s.qty}</strong>
                       </li>
                     );
                   })}

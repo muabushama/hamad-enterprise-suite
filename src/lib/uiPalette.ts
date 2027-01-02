@@ -124,7 +124,6 @@ export const NAV_GROUP_TONE: Record<string, string> = {
   "الحسابات والخزينة": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-emerald-900",
   "الموارد البشرية": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-rose-900",
   "الأقسام والهياكل": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-violet-900",
-  "رفع شيت المرتبات": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-emerald-800",
   "الصيانة والدعم": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-orange-900",
   "إدارة أخرى": "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-slate-600",
   الأدوات: "border-sidebar-border bg-sidebar-accent/30 text-sidebar-foreground border-l-[3px] border-l-sky-900",

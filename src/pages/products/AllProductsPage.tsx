@@ -10,6 +10,8 @@ import {
   DEFAULT_CATALOG,
   deleteCatalogProduct,
   CATALOG_UPDATED_EVENT,
+  resolveSupplierLinks,
+  resolveSaleUnits,
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { applyCatalogSheetBuffer, downloadCatalogXlsx } from "@/lib/productCatalogSheetIo";
@@ -21,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { loadWarehouses } from "@/lib/warehouses";
+import { loadUnits, unitLabelsForIds } from "@/lib/productMetaStorage";
 import {
   buildInventoryReport,
   inventoryByWarehouse,
@@ -94,6 +97,7 @@ export default function AllProductsPage() {
   );
   const warehouseTotals = useMemo(() => inventoryByWarehouse(report.rows), [report.rows]);
   const warehouseOptions = useMemo(() => loadWarehouses(), [tick]);
+  const unitCatalog = useMemo(() => loadUnits(), [tick]);
   const brandOptions = useMemo(() => {
     const set = new Set<string>();
     for (const p of catalog) {
@@ -239,7 +243,34 @@ export default function AllProductsPage() {
       render: (_: unknown, row: CatalogProduct) => row.brandPath || row.brand || "—",
     },
     { key: "originCountry", label: "بلد المنشأ" },
-    { key: "unitPiece", label: "الوحدة" },
+    {
+      key: "suppliers",
+      label: "المورد · وحدات المورد",
+      render: (_: unknown, row: CatalogProduct) => {
+        const links = resolveSupplierLinks(row);
+        if (!links.length) return "—";
+        return (
+          <span className="text-xs">
+            {links
+              .map((l) => {
+                const units = unitLabelsForIds(l.unitIds, unitCatalog);
+                return units.length
+                  ? `${l.supplierName || l.supplierId}: ${units.join("، ")}`
+                  : l.supplierName || l.supplierId;
+              })
+              .join(" · ")}
+          </span>
+        );
+      },
+    },
+    {
+      key: "unitPiece",
+      label: "وحدات المنتج",
+      render: (_: unknown, row: CatalogProduct) => {
+        const units = resolveSaleUnits(row);
+        return units.length ? units.map((u) => u.unitName).join(" · ") : row.unitPiece || "—";
+      },
+    },
     { key: "categoryPath", label: "التصنيف" },
     {
       key: "saleMode",

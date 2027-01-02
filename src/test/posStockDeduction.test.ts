@@ -5,7 +5,7 @@ import {
 } from "@/lib/invoiceStockOps";
 import { getAvailableQty, getItemQty, loadStockMovements } from "@/lib/stockMovementsStorage";
 import { loadCatalog, saveCatalog, type CatalogProduct } from "@/lib/productCatalogStorage";
-import { hydratePosLiveQty, patchPosLiveQty, readPosLiveQty } from "@/lib/posLiveStock";
+import { hydratePosLiveQty, patchPosLiveQty, readPosLiveQty, refreshPosLiveQtyFromStorage } from "@/lib/posLiveStock";
 import { saveInventory, type InventoryItem } from "@/lib/inventoryStorage";
 import { getSellableQty } from "@/lib/salesHoldStorage";
 import { adjustCustomerWallet } from "@/lib/customersStorage";
@@ -83,6 +83,16 @@ describe("POS first sale deducts inventory without prior movements", () => {
     const staleStorage = hydratePosLiveQty(patched, [{ sku: SKU, productId: "P-POS-1" }]);
     expect(readPosLiveQty(staleStorage, SKU, "P-POS-1")).toBe(8);
     expect(readPosLiveQty({ [SKU]: 8 }, SKU, "P-POS-1")).toBe(8);
+  });
+
+  it("refreshPosLiveQtyFromStorage overwrites sticky live qty from storage", () => {
+    const sticky = { [SKU]: 10 };
+    applySalesInvoiceStock({
+      invoiceId: "POS-INV-REMOTE",
+      items: [{ sku: SKU, productId: "P-POS-1", name: "صنف نقطة بيع", qty: 4 }],
+    });
+    const refreshed = refreshPosLiveQtyFromStorage(sticky, [{ sku: SKU, productId: "P-POS-1" }]);
+    expect(readPosLiveQty(refreshed, SKU, "P-POS-1")).toBe(6);
   });
 
   it("reaches zero after selling the remainder and blocks a further sale", () => {

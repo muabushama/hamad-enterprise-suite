@@ -4,7 +4,7 @@ import { StatCard } from "@/components/StatCard";
 import { useAuth } from "@/hooks/useAuth";
 import {
   DollarSign, ShoppingCart, Package, Users, TrendingUp, TrendingDown,
-  Warehouse, FileText, ArrowUpLeft, ArrowDownLeft, UserCog, Calendar, UserCheck, MessageSquare, FileSpreadsheet
+  Warehouse, FileText, ArrowUpLeft, ArrowDownLeft, UserCog, Calendar, UserCheck, MessageSquare
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable } from "@/components/DataTable";
@@ -119,13 +119,6 @@ export default function DashboardPage() {
             value="كشوف ومراجعة"
             icon={DollarSign}
             iconColor="bg-success/10 text-success"
-            onClick={() => navigate("/hr/payroll-2")}
-          />
-          <StatCard
-            title="رفع شيت المرتبات"
-            value="Excel و Google"
-            icon={FileSpreadsheet}
-            iconColor="bg-emerald-500/10 text-emerald-700"
             onClick={() => navigate("/hr/payroll-2")}
           />
           <StatCard

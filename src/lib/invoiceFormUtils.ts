@@ -36,6 +36,26 @@ export function localIsoDate(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
+/** وحدات المنتج فقط — بدون القائمة العامة دستة/كرتونة. تُبقي وحدة السطر الحالية إن وُجدت. */
+export function unitChoicesForProduct(draft: {
+  unit?: string;
+  unitPiece?: string;
+  availableUnits?: string[];
+  saleUnits?: { unitName?: string }[];
+} | null | undefined): string[] {
+  const names: string[] = [];
+  const add = (value?: string) => {
+    const name = String(value || "").trim();
+    if (name && !names.includes(name)) names.push(name);
+  };
+  for (const unit of draft?.availableUnits || []) add(unit);
+  for (const unit of draft?.saleUnits || []) add(unit?.unitName);
+  add(draft?.unit);
+  add(draft?.unitPiece);
+  if (!names.length) add("قطعة");
+  return names;
+}
+
 export function linesToStored(lines: InvoiceLine[]): StoredInvoiceItem[] {
   return lines.map((l) => {
     const disc = Math.max(0, Number(l.discount) || 0);

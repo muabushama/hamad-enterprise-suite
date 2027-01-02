@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useMatch, useNavigate } from "react-router-dom";
-import { ArrowRight, Plus, Trash2, Layers, ChevronDown, ChevronUp, Edit, Link2 } from "lucide-react";
+import { ArrowRight, Plus, Trash2, ChevronDown, ChevronUp, Edit } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,25 +25,23 @@ import {
   DEFAULT_CATALOG,
   nextCatalogId,
   deleteCatalogProduct,
-  PRODUCT_UNITS,
   BARCODE_TYPE_OPTIONS,
   resolveSupplierLinks,
   withSupplierLinks,
   resolveSaleUnits,
   applyCartonShippingFromSaleUnits,
-  applyPackKindToProduct,
-  resolvePackKind,
-  setInnerUnitsOf,
-  PACK_KIND_UNIT,
-  isCartonSaleUnit,
   syncScalarPricesFromLists,
   normalizeNamedPrices,
   normalizeColorVariants,
   withProductMultiPrices,
   resolveStockEntryMode,
+  isBranchStockSelected,
+  isWarehouseStockSelected,
+  toggleBranchStockBranch,
+  toggleBranchStockWarehouse,
+  setBranchStockQty,
+  resolveStockWarehouseIds,
   type CatalogProduct,
-  type ProductPackKind,
-  type SaleUnitInner,
   type AssemblyLine,
   type ProductSupplierLink,
   type ProductSaleUnit,
@@ -61,7 +59,7 @@ import {
   loadCategoryTree,
 } from "@/lib/categoriesStorage";
 import { CategoryCascadeSelect } from "@/components/CategoryCascadeSelect";
-import { loadUnits, saveUnits, loadBrands, metaId, formatInnerUnitsLabel, type ProductUnit } from "@/lib/productMetaStorage";
+import { loadUnits, loadBrands, unitLabelsForIds, type ProductUnit } from "@/lib/productMetaStorage";
 import {
   loadSuppliers,
   peekSupplierProductCode,
@@ -74,7 +72,6 @@ import {
   getProductTierPurchasePrice,
   withProductTierPrice,
   withProductTierPurchasePrice,
-  validateTierSaleVsPurchase,
   validateAllTierPrices,
   type SalesGroup,
 } from "@/lib/salesGroupsStorage";
@@ -128,14 +125,37 @@ function supplierOriginCountry(s?: Pick<Supplier, "country" | "nation"> | null):
   return String(s?.country || s?.nation || "").trim();
 }
 
-function syncUnitVolume<T extends { length: string; width: string; height: string; volume: string }>(next: T): T {
-  const length = Number(next.length);
-  const width = Number(next.width);
-  const height = Number(next.height);
-  if (length > 0 && width > 0 && height > 0) {
-    return { ...next, volume: String(Math.round(length * width * height * 1000) / 1000) };
+function mergeSupplierUnitsIntoProduct(
+  product: CatalogProduct,
+  unitIds: string[],
+  catalog: ProductUnit[],
+): CatalogProduct {
+  if (!unitIds.length) return product;
+  const existing = resolveSaleUnits(product);
+  const names = new Set(existing.map((u) => u.unitName));
+  const extra: ProductSaleUnit[] = [];
+  for (const id of unitIds) {
+    const unit = catalog.find((u) => u.id === id);
+    if (!unit || names.has(unit.name)) continue;
+    names.add(unit.name);
+    extra.push({ unitName: unit.name, piecesPerUnit: Math.max(1, unit.piecesPerUnit || 1) });
   }
-  return next;
+  if (!extra.length) return product;
+  const saleUnits = [...existing, ...extra];
+  return {
+    ...product,
+    saleUnits,
+    preferredUnit: product.preferredUnit || saleUnits[0]?.unitName,
+    unitPiece: product.unitPiece || saleUnits[0]?.unitName || product.unitPiece,
+  };
+}
+
+function branchIdForWarehouse(
+  warehouse: { id: string; branchId?: string },
+  branches: { id: string; warehouseIds: string[] }[],
+): string | undefined {
+  if (warehouse.branchId && branches.some((b) => b.id === warehouse.branchId)) return warehouse.branchId;
+  return branches.find((b) => b.warehouseIds.includes(warehouse.id))?.id;
 }
 
 export default function ProductFormPage() {
@@ -153,20 +173,7 @@ export default function ProductFormPage() {
   const [p, setP] = useState<CatalogProduct | null>(null);
   const [comboPick, setComboPick] = useState("");
   const [supplierPick, setSupplierPick] = useState("");
-  const [unitAddPick, setUnitAddPick] = useState("");
   const [unitRows, setUnitRows] = useState<ProductUnit[]>(() => loadUnits());
-  const [unitEdit, setUnitEdit] = useState<{
-    mode: "edit" | "create";
-    /** اسم الوحدة على المنتج قبل التعديل */
-    oldName?: string;
-    name: string;
-    piecesPerUnit: string;
-    length: string;
-    width: string;
-    height: string;
-    volume: string;
-    unitId?: string;
-  } | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>(() => loadSuppliers());
   const [showExtraDetails, setShowExtraDetails] = useState(false);
   const [priceStockOpen, setPriceStockOpen] = useState(false);
@@ -193,15 +200,23 @@ export default function ProductFormPage() {
     };
     reload();
     const reloadSides = () => setSideKinds(loadSideKinds());
+    const reloadUnits = () => {
+      setUnitRows(loadUnits());
+      setSuppliers(loadSuppliers());
+    };
     window.addEventListener("erp-activity-branches-updated", reload);
     window.addEventListener("erp-side-kinds-updated", reloadSides);
+    window.addEventListener("erp-units-changed", reloadUnits);
     window.addEventListener("erp-cloud-data-updated", reload);
     window.addEventListener("erp-cloud-data-updated", reloadSides);
+    window.addEventListener("erp-cloud-data-updated", reloadUnits);
     return () => {
       window.removeEventListener("erp-activity-branches-updated", reload);
       window.removeEventListener("erp-side-kinds-updated", reloadSides);
+      window.removeEventListener("erp-units-changed", reloadUnits);
       window.removeEventListener("erp-cloud-data-updated", reload);
       window.removeEventListener("erp-cloud-data-updated", reloadSides);
+      window.removeEventListener("erp-cloud-data-updated", reloadUnits);
     };
   }, [ready]);
   const [salesGroupsTick, setSalesGroupsTick] = useState(0);
@@ -220,86 +235,6 @@ export default function ProductFormPage() {
   useEffect(() => {
     setUnitRows(loadUnits());
   }, [ready]);
-
-  /** وحدات مخصّصة لهذا المنتج فقط — لا تُحفظ في قسم عام */
-  const saveUnitDialog = () => {
-    if (!p || !unitEdit) return;
-    const name = unitEdit.name.trim();
-    if (!name) {
-      toast.error("أدخل اسم الوحدة");
-      return;
-    }
-    const pieces = Math.max(1, Number(unitEdit.piecesPerUnit) || 1);
-    const dim = (value: string) => {
-      const n = Number(value);
-      return Number.isFinite(n) && n > 0 ? n : undefined;
-    };
-    const length = dim(unitEdit.length);
-    const width = dim(unitEdit.width);
-    const height = dim(unitEdit.height);
-    const computed = length && width && height ? Math.round(length * width * height * 1000) / 1000 : undefined;
-    const unit = {
-      unitName: name,
-      piecesPerUnit: pieces,
-      length,
-      width,
-      height,
-      volume: dim(unitEdit.volume) ?? computed,
-    };
-    const sale = resolveSaleUnits(p);
-    const cartonUnit = isCartonSaleUnit(unit);
-    const hasCartonDims = cartonUnit && !!unit.length && !!unit.width && !!unit.height;
-
-    if (unitEdit.mode === "create") {
-      if (sale.some((u) => u.unitName.trim() === name)) {
-        toast.error("هذه الوحدة مضافة على المنتج بالفعل");
-        return;
-      }
-      const next = [...sale, unit];
-      const patched = applyCartonShippingFromSaleUnits(
-        {
-          ...p,
-          saleUnits: next,
-          unitPiece: next[0].unitName,
-          piecesPerUnit: next[0].piecesPerUnit,
-          preferredUnit: p.preferredUnit || next[0].unitName,
-        },
-        next,
-        cartonUnit ? "overwrite" : "fill-empty",
-      );
-      setP(patched);
-      setUnitEdit(null);
-      toast.success(
-        hasCartonDims
-          ? `تمت إضافة وحدة «${name}» وتسجيل مقاساتها في بيانات الشحن والتحميل`
-          : `تمت إضافة وحدة «${name}» لهذا المنتج فقط`,
-      );
-      return;
-    }
-
-    const oldName = unitEdit.oldName || name;
-    if (sale.some((u) => u.unitName !== oldName && u.unitName.trim() === name)) {
-      toast.error("اسم الوحدة مستخدم على هذا المنتج");
-      return;
-    }
-    const next = sale.map((u) => (u.unitName === oldName ? unit : u));
-    const patched = applyCartonShippingFromSaleUnits(
-      {
-        ...p,
-        saleUnits: next,
-        unitPiece: p.unitPiece === oldName ? name : p.unitPiece,
-        preferredUnit: p.preferredUnit === oldName ? name : p.preferredUnit,
-        piecesPerUnit: next[0]?.piecesPerUnit || pieces,
-      },
-      next,
-      cartonUnit ? "overwrite" : "fill-empty",
-    );
-    setP(patched);
-    setUnitEdit(null);
-    toast.success(
-      hasCartonDims ? "تم تعديل وحدة المنتج وتحديث بيانات الشحن والتحميل" : "تم تعديل وحدة المنتج",
-    );
-  };
 
   const saveSideKindDialog = () => {
     if (!p || !sideKindEdit) return;
@@ -508,9 +443,10 @@ export default function ProductFormPage() {
       productCode: p.sku || suggested || undefined,
       originCountry,
       primary: current.length === 0,
+      unitIds: [...(sup.unitIds || [])],
     };
     const nextLinks = [...current, link];
-    const next = withSupplierLinks(p, nextLinks);
+    const next = mergeSupplierUnitsIntoProduct(withSupplierLinks(p, nextLinks), link.unitIds || [], unitRows);
     if (!next.originCountry || current.length === 0) {
       next.originCountry = originCountry;
     }
@@ -573,9 +509,17 @@ export default function ProductFormPage() {
       product,
       links.map((l) => {
         const sup = suppliers.find((s) => s.id === l.supplierId);
-        return { ...l, originCountry: supplierOriginCountry(sup) || l.originCountry };
+        return {
+          ...l,
+          originCountry: supplierOriginCountry(sup) || l.originCountry,
+          unitIds: [...(sup?.unitIds || [])],
+        };
       }),
     );
+    links = resolveSupplierLinks(product);
+    for (const l of links) {
+      product = mergeSupplierUnitsIntoProduct(product, l.unitIds || [], unitRows);
+    }
     const primarySup = suppliers.find((s) => s.id === product.supplierLinks?.[0]?.supplierId);
     product.originCountry =
       supplierOriginCountry(primarySup) || product.supplierLinks?.[0]?.originCountry || product.originCountry || undefined;
@@ -694,7 +638,7 @@ export default function ProductFormPage() {
         qty: Math.max(0, Number(s.qty) || 0),
       }));
     product.branchStocks = stocks;
-    product.branchIds = stocks.map((s) => s.branchId);
+    product.branchIds = [...new Set(stocks.map((s) => s.branchId))];
 
     const stockMode = resolveStockEntryMode(product);
     product.stockEntryMode = stockMode;
@@ -810,29 +754,13 @@ export default function ProductFormPage() {
 
   const setTierSalePrice = (group: SalesGroup, v: string) => {
     const sale = v ? Number(v) : undefined;
-    const next = withProductTierPrice(p, group, sale);
-    const check = validateTierSaleVsPurchase(next, group, sale);
-    if (!check.ok) {
-      toast.error(check.message);
-      return;
-    }
-    setP(next);
+    setP(withProductTierPrice(p, group, sale));
   };
 
   const setTierPurchasePrice = (group: SalesGroup, v: string) => {
     const purchase = v ? Number(v) : undefined;
-    const next = withProductTierPurchasePrice(p, group, purchase);
-    const check = validateTierSaleVsPurchase(next, group);
-    if (!check.ok) {
-      toast.error(check.message);
-      return;
-    }
-    setP(next);
+    setP(withProductTierPurchasePrice(p, group, purchase));
   };
-
-  const unitOptions = unitRows.length
-    ? unitRows
-    : PRODUCT_UNITS.map((name) => ({ id: name, name, piecesPerUnit: 1 } as ProductUnit));
 
   const categoryCode = p.categoryId
     ? (findCategoryNode(loadCategoryTree(), p.categoryId)?.code || "").trim()
@@ -925,10 +853,10 @@ export default function ProductFormPage() {
             <Label>فروع النشاط</Label>
             <p className="text-[11px] text-muted-foreground mb-1">
               {resolveStockEntryMode(p) === "on_hand"
-                ? "اختَر الفرع والكمية. بعد الحفظ هتسكن المنتج من صفحة تسكين المنتجات."
-                : "اختَر الفروع التي يتبعها المنتج. الكمية تُضاف لاحقاً بفاتورة شراء."}
+                ? "اختَر أكثر من فرع وأكثر من مخزن، وحدّد الكمية. بعد الحفظ هتسكن المنتج من صفحة تسكين المنتجات."
+                : "اختَر أكثر من فرع وأكثر من مخزن للمنتج. الكمية تُضاف لاحقاً بفاتورة شراء."}
             </p>
-            <div className="rounded-md border p-2 max-h-64 overflow-y-auto space-y-2">
+            <div className="rounded-md border p-3 max-h-80 overflow-y-auto">
               {activityBranches.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
                   لا توجد فروع —{" "}
@@ -937,111 +865,117 @@ export default function ProductFormPage() {
                   </Link>
                 </p>
               ) : (
-                activityBranches.map((b) => {
-                  const stock = (p.branchStocks || []).find((s) => s.branchId === b.id);
-                  const checked = !!stock;
-                  const whOptions = warehousesAll.filter(
-                    (w) => w.branchId === b.id || b.warehouseIds.includes(w.id)
-                  );
-                  return (
-                    <div
-                      key={b.id}
-                      className="flex flex-wrap items-center gap-2 text-sm border-b border-border/40 pb-2 last:border-0 last:pb-0"
-                    >
-                      <Checkbox
-                        checked={checked}
-                        onCheckedChange={(v) => {
-                          const cur = [...(p.branchStocks || [])];
-                          if (v) {
-                            if (!cur.some((s) => s.branchId === b.id)) {
-                              cur.push({
-                                branchId: b.id,
-                                qty: 0,
-                                warehouseId: whOptions[0]?.id,
-                                warehouseName: whOptions[0]?.name,
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold">المخازن</p>
+                    {warehousesAll.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">لا توجد مخازن</p>
+                    ) : (
+                      warehousesAll.map((w) => {
+                        const branchId = branchIdForWarehouse(w, activityBranches);
+                        const checked = isWarehouseStockSelected(p.branchStocks, w.id);
+                        const stock = (p.branchStocks || []).find((s) =>
+                          resolveStockWarehouseIds(s).includes(w.id),
+                        );
+                        return (
+                          <label key={w.id} className="flex flex-wrap items-center gap-2 text-sm">
+                            <Checkbox
+                              checked={checked}
+                              disabled={!branchId}
+                              onCheckedChange={(v) => {
+                                if (!branchId) return;
+                                const next = toggleBranchStockWarehouse(
+                                  p.branchStocks,
+                                  branchId,
+                                  { id: w.id, name: w.name },
+                                  v === true,
+                                );
+                                setP({
+                                  ...p,
+                                  branchStocks: next,
+                                  branchIds: [...new Set(next.map((s) => s.branchId))],
+                                });
+                              }}
+                            />
+                            <span className="flex-1 min-w-0">
+                              {w.name} : <span className="font-mono text-xs" dir="ltr">{w.code}</span>
+                            </span>
+                            {!branchId ? (
+                              <span className="text-[10px] text-destructive">اربط المخزن بفرع أولاً</span>
+                            ) : null}
+                            {resolveStockEntryMode(p) === "on_hand" && checked ? (
+                              <Input
+                                type="number"
+                                min={0}
+                                className="h-8 w-20"
+                                value={stock?.qty ?? 0}
+                                onChange={(e) => {
+                                  const next = setBranchStockQty(
+                                    p.branchStocks,
+                                    { branchId: stock?.branchId || branchId, warehouseId: w.id },
+                                    Number(e.target.value) || 0,
+                                  );
+                                  setP({ ...p, branchStocks: next });
+                                }}
+                              />
+                            ) : null}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold">فروع النشاط</p>
+                    {activityBranches.map((b) => {
+                      const checked = isBranchStockSelected(p.branchStocks, b.id);
+                      const branchOnly = (p.branchStocks || []).find(
+                        (s) => s.branchId === b.id && resolveStockWarehouseIds(s).length === 0,
+                      );
+                      return (
+                        <label key={b.id} className="flex flex-wrap items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(v) => {
+                              const next = toggleBranchStockBranch(p.branchStocks, b.id, v === true);
+                              setP({
+                                ...p,
+                                branchStocks: next,
+                                branchIds: [...new Set(next.map((s) => s.branchId))],
                               });
-                            }
-                          } else {
-                            const next = cur.filter((s) => s.branchId !== b.id);
-                            setP({
-                              ...p,
-                              branchStocks: next,
-                              branchIds: next.map((s) => s.branchId),
-                            });
-                            return;
-                          }
-                          setP({
-                            ...p,
-                            branchStocks: cur,
-                            branchIds: cur.map((s) => s.branchId),
-                          });
-                        }}
-                      />
-                      <span className="font-mono text-xs text-muted-foreground" dir="ltr">
-                        {b.code}
-                      </span>
-                      <span className="min-w-[7rem] flex-1 font-medium">{b.name}</span>
-                      {checked ? (
-                        <>
-                          {resolveStockEntryMode(p) === "on_hand" ? (
-                          <div className="flex items-center gap-1">
-                            <Label className="text-[10px] text-muted-foreground shrink-0">الكمية</Label>
+                            }}
+                          />
+                          <span className="font-mono text-xs text-muted-foreground" dir="ltr">
+                            {b.code}
+                          </span>
+                          <span className="min-w-[7rem] flex-1 font-medium">{b.name}</span>
+                          {resolveStockEntryMode(p) === "on_hand" && checked && branchOnly ? (
                             <Input
                               type="number"
                               min={0}
-                              className="h-8 w-24"
-                              value={stock?.qty ?? 0}
+                              className="h-8 w-20"
+                              value={branchOnly.qty ?? 0}
                               onChange={(e) => {
-                                const qty = Math.max(0, Number(e.target.value) || 0);
-                                const cur = (p.branchStocks || []).map((s) =>
-                                  s.branchId === b.id ? { ...s, qty } : s
-                                );
-                                setP({ ...p, branchStocks: cur });
+                                setP({
+                                  ...p,
+                                  branchStocks: setBranchStockQty(
+                                    p.branchStocks,
+                                    { branchId: b.id },
+                                    Number(e.target.value) || 0,
+                                  ),
+                                });
                               }}
                             />
-                          </div>
                           ) : null}
-                          {whOptions.length > 0 ? (
-                            <Select
-                              value={stock?.warehouseId || whOptions[0]?.id || "none"}
-                              onValueChange={(wid) => {
-                                const wh = whOptions.find((w) => w.id === wid);
-                                const cur = (p.branchStocks || []).map((s) =>
-                                  s.branchId === b.id
-                                    ? {
-                                        ...s,
-                                        warehouseId: wh?.id,
-                                        warehouseName: wh?.name,
-                                      }
-                                    : s
-                                );
-                                setP({ ...p, branchStocks: cur });
-                              }}
-                            >
-                              <SelectTrigger className="h-8 w-[10rem]">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {whOptions.map((w) => (
-                                  <SelectItem key={w.id} value={w.id}>
-                                    {w.code} · {w.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          ) : (
-                            <span className="text-[10px] text-destructive">لا مخزن في الفرع</span>
-                          )}
-                        </>
-                      ) : null}
-                    </div>
-                  );
-                })
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
             {resolveStockEntryMode(p) === "on_hand" && (p.branchStocks || []).some((s) => (s.qty || 0) > 0) ? (
               <p className="text-xs text-muted-foreground mt-1">
-                إجمالي الكميات على الفروع:{" "}
+                إجمالي الكميات على الفروع والمخازن:{" "}
                 <strong>
                   {(p.branchStocks || []).reduce((sum, s) => sum + (Number(s.qty) || 0), 0)}
                 </strong>
@@ -1393,6 +1327,44 @@ export default function ProductFormPage() {
                           placeholder=""
                         />
                       </div>
+                      <div>
+                        <Label className="text-xs">وحدات المورد</Label>
+                        <p className="text-[11px] text-muted-foreground mb-1">
+                          وحدات هذا المورد للعرض فقط — الإضافة والتعديل من صفحة المورد.
+                        </p>
+                        {(() => {
+                          const supplierUnitIds =
+                            suppliers.find((s) => s.id === l.supplierId)?.unitIds || l.unitIds || [];
+                          const labels = unitLabelsForIds(supplierUnitIds, unitRows);
+                          if (!labels.length) {
+                            return (
+                              <p className="text-xs text-muted-foreground rounded-md border bg-muted/20 px-2 py-2">
+                                لا توجد وحدات مربوطة بهذا المورد — أضفها من صفحة المورد.
+                              </p>
+                            );
+                          }
+                          return (
+                            <div className="flex flex-wrap gap-1.5">
+                              {labels.map((name) => {
+                                const unit = unitRows.find((u) => u.name === name);
+                                return (
+                                  <span
+                                    key={name}
+                                    className="inline-flex items-center gap-1 rounded-md border bg-muted/30 px-2 py-1 text-sm"
+                                  >
+                                    <span className="font-medium">{name}</span>
+                                    {unit ? (
+                                      <span className="text-[10px] text-muted-foreground">
+                                        (= {unit.piecesPerUnit} قطعة)
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
                     </div>
                   );
                 })}
@@ -1414,171 +1386,8 @@ export default function ProductFormPage() {
               title="العلامات التجارية (أكثر من علامة لنفس المنتج)"
             />
           </div>
+          {p.sideKind ? (
           <div className="rounded-lg border p-3 space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <Label className="text-base font-semibold">وحدات هذا المنتج</Label>
-              <span className="text-xs text-muted-foreground">علّم الوحدة الرئيسية لفواتير البيع والشراء</span>
-            </div>
-            <div>
-              <Label className="text-sm">
-                نوع الوحدة الأساسية <span className="text-destructive">*</span>
-              </Label>
-              <RadioGroup
-                dir="rtl"
-                className="grid gap-2 sm:grid-cols-3 mt-2"
-                value={resolvePackKind(p)}
-                onValueChange={(v) => {
-                  const kind = v as ProductPackKind;
-                  setP(applyPackKindToProduct(p, kind));
-                }}
-              >
-                {(["piece", "pair", "set"] as ProductPackKind[]).map((kind) => (
-                  <label
-                    key={kind}
-                    className={`flex items-center gap-2 rounded-md border p-2.5 cursor-pointer text-sm font-semibold ${
-                      resolvePackKind(p) === kind ? "border-primary bg-primary/5" : ""
-                    }`}
-                  >
-                    <RadioGroupItem value={kind} />
-                    {PACK_KIND_UNIT[kind]}
-                  </label>
-                ))}
-              </RadioGroup>
-            </div>
-            {resolvePackKind(p) !== "piece" ? (
-              <div className="space-y-2">
-                <label className="flex items-start gap-2 rounded-md border p-2 cursor-pointer text-sm">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={p.allowSplitSale !== false}
-                    onCheckedChange={(v) =>
-                      setP(
-                        applyPackKindToProduct(p, resolvePackKind(p), {
-                          allowSplit: v === true,
-                          setPieces: p.setPieces,
-                        }),
-                      )
-                    }
-                  />
-                  <span>
-                    <strong>يمكن تجزئته</strong>
-                    <span className="block text-xs text-muted-foreground">
-                      البيع {PACK_KIND_UNIT[resolvePackKind(p)]} كامل أو بالقطعة
-                    </span>
-                  </span>
-                </label>
-                {resolvePackKind(p) === "set" ? (
-                  <div className="space-y-2">
-                    <Label>محتويات الطقم</Label>
-                    {setInnerUnitsOf(p).map((inner) => (
-                      <div key={inner.unitName} className="flex items-center gap-2">
-                        <Input
-                          className="w-20"
-                          type="text"
-                          inputMode="numeric"
-                          dir="ltr"
-                          autoComplete="off"
-                          value={String(inner.qty)}
-                          onChange={(e) => {
-                            const raw = e.target.value.replace(/[^\d]/g, "");
-                            const qty = raw ? Math.max(1, Number(raw) || 1) : 1;
-                            const next = setInnerUnitsOf(p).map((row) =>
-                              row.unitName === inner.unitName ? { ...row, qty } : row,
-                            );
-                            setP(
-                              applyPackKindToProduct(p, "set", {
-                                allowSplit: p.allowSplitSale !== false,
-                                setInners: next,
-                              }),
-                            );
-                          }}
-                        />
-                        <span className="flex-1 text-sm font-medium">{inner.unitName}</span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 text-destructive"
-                          onClick={() =>
-                            setP(
-                              applyPackKindToProduct(p, "set", {
-                                allowSplit: p.allowSplitSale !== false,
-                                setInners: setInnerUnitsOf(p).filter((row) => row.unitName !== inner.unitName),
-                              }),
-                            )
-                          }
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                    ))}
-                    <Select
-                      value={unitAddPick || undefined}
-                      onValueChange={(name) => {
-                        const next: SaleUnitInner[] = [...setInnerUnitsOf(p), { unitName: name, qty: 1 }];
-                        setP(
-                          applyPackKindToProduct(p, "set", {
-                            allowSplit: p.allowSplitSale !== false,
-                            setInners: next,
-                          }),
-                        );
-                        setUnitAddPick("");
-                      }}
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="إضافة وحدة للطقم" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {[
-                          ...new Set([
-                            "قطعة",
-                            "جوز",
-                            "كرتونة",
-                            "دستة",
-                            ...resolveSaleUnits(p)
-                              .map((u) => u.unitName)
-                              .filter((n) => n !== "طقم"),
-                          ]),
-                        ]
-                          .filter((n) => !setInnerUnitsOf(p).some((row) => row.unitName === n))
-                          .map((n) => (
-                            <SelectItem key={n} value={n}>
-                              {n}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                    {setInnerUnitsOf(p).length ? (
-                      <p className="text-xs text-muted-foreground">
-                        الطقم = {p.piecesPerUnit || resolveSaleUnits(p).find((u) => u.unitName === "طقم")?.piecesPerUnit || 1} قطعة
-                      </p>
-                    ) : (
-                      <div>
-                        <Label>عدد القطع في الطقم</Label>
-                        <Input
-                          type="text"
-                          inputMode="numeric"
-                          dir="ltr"
-                          autoComplete="off"
-                          value={p.setPieces != null ? String(p.setPieces) : "3"}
-                          onChange={(e) => {
-                            const raw = e.target.value.replace(/[^\d]/g, "");
-                            const n = raw ? Math.max(2, Number(raw) || 2) : 2;
-                            setP(
-                              applyPackKindToProduct(p, "set", {
-                                allowSplit: p.allowSplitSale !== false,
-                                setPieces: raw ? n : p.setPieces || 3,
-                              }),
-                            );
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            {p.sideKind ? (
               <div className="rounded-md border border-dashed p-3 space-y-2 bg-muted/20">
                 <div className="grid sm:grid-cols-3 gap-2">
                   <div>
@@ -1657,7 +1466,7 @@ export default function ProductFormPage() {
                         </SelectContent>
                       </Select>
                     ) : (
-                      <p className="text-xs text-muted-foreground">أضف وحدة للمنتج أولاً ثم اربطها بنوع الجانب.</p>
+                      <p className="text-xs text-muted-foreground">اربط وحدات على المورد أولاً ثم اختر وحدة الجانب.</p>
                     )}
                   </div>
                   <div>
@@ -1705,129 +1514,8 @@ export default function ProductFormPage() {
                   </p>
                 </div>
               </div>
-            ) : null}
-            {resolveSaleUnits(p).length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {resolveSaleUnits(p).map((u) => {
-                  const units = resolveSaleUnits(p);
-                  const primaryName = p.preferredUnit || units[0]?.unitName || p.unitPiece;
-                  const isPrimary = u.unitName === primaryName;
-                  return (
-                    <div
-                      key={u.unitName}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-sm ${isPrimary ? "border-primary" : ""}`}
-                      title="اضغط لإضافة الطول والعرض والارتفاع والحجم"
-                      onClick={() =>
-                        setUnitEdit({
-                          mode: "edit",
-                          oldName: u.unitName,
-                          name: u.unitName,
-                          piecesPerUnit: String(u.piecesPerUnit || 1),
-                          length: u.length ? String(u.length) : "",
-                          width: u.width ? String(u.width) : "",
-                          height: u.height ? String(u.height) : "",
-                          volume: u.volume ? String(u.volume) : "",
-                        })
-                      }
-                    >
-                      <Checkbox
-                        checked={isPrimary}
-                        title="الوحدة الرئيسية لفواتير البيع والشراء"
-                        onCheckedChange={(v) => {
-                          if (!v) return;
-                          setP({
-                            ...p,
-                            preferredUnit: u.unitName,
-                            unitPiece: u.unitName,
-                            piecesPerUnit: u.piecesPerUnit || 1,
-                          });
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                      />
-                      <span className="font-medium">{u.unitName}</span>
-                      <span className="text-xs text-muted-foreground">(= {u.piecesPerUnit} قطعة)</span>
-                      {u.length || u.width || u.height || u.volume ? (
-                        <span className="text-[10px] text-muted-foreground" dir="ltr">
-                          {[u.length, u.width, u.height].filter(Boolean).join("×")}
-                          {u.volume ? ` · ${u.volume}` : ""}
-                        </span>
-                      ) : null}
-                      {isPrimary ? (
-                        <span className="text-[10px] text-primary">رئيسية</span>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6"
-                        title="تعديل وحدة المنتج"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setUnitEdit({
-                            mode: "edit",
-                            oldName: u.unitName,
-                            name: u.unitName,
-                            piecesPerUnit: String(u.piecesPerUnit || 1),
-                            length: u.length ? String(u.length) : "",
-                            width: u.width ? String(u.width) : "",
-                            height: u.height ? String(u.height) : "",
-                            volume: u.volume ? String(u.volume) : "",
-                          });
-                        }}
-                      >
-                        <Edit className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-destructive"
-                        title="إزالة من هذا المنتج"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (u.unitName === PACK_KIND_UNIT[resolvePackKind(p)]) {
-                            toast.error("لا يمكن حذف الوحدة الأساسية");
-                            return;
-                          }
-                          const next = units.filter((x) => x.unitName !== u.unitName);
-                          const nextPrimary = isPrimary ? next[0]?.unitName : p.preferredUnit;
-                          setP({
-                            ...p,
-                            saleUnits: next,
-                            preferredUnit: nextPrimary,
-                            unitPiece: nextPrimary || "قطعة",
-                            piecesPerUnit: next.find((x) => x.unitName === nextPrimary)?.piecesPerUnit || next[0]?.piecesPerUnit || 1,
-                          });
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full"
-              onClick={() =>
-                setUnitEdit({
-                  mode: "create",
-                  name: "",
-                  piecesPerUnit: "1",
-                  length: "",
-                  width: "",
-                  height: "",
-                  volume: "",
-                })
-              }
-            >
-              <Plus className="h-4 w-4 ml-1" />
-              وحدة جديدة لهذا المنتج
-            </Button>
           </div>
-
+          ) : null}
 
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
@@ -2332,7 +2020,7 @@ export default function ProductFormPage() {
                     </div>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    لكل مجموعة: سعر شراء وسعر بيع. لو سعر البيع أقل من الشراء السيستم يرفض.
+                    لكل مجموعة: سعر شراء وسعر بيع — تدخلهم بأي ترتيب. لو البيع أقل من الشراء عند الحفظ السيستم يرفض.
                   </p>
                   <div className="grid sm:grid-cols-2 gap-3">
                     {salesGroups.map((g) => {
@@ -2497,101 +2185,6 @@ export default function ProductFormPage() {
           setDeleteConfirmOpen(false);
         }}
       />
-
-      <Dialog open={!!unitEdit} onOpenChange={(v) => !v && setUnitEdit(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {unitEdit?.mode === "create" ? "وحدة جديدة" : "تعديل الوحدة"}
-            </DialogTitle>
-          </DialogHeader>
-          <p className="text-xs text-muted-foreground">
-            الوحدة تُحفظ على <strong>هذا المنتج فقط</strong> ولا تظهر في منتجات أخرى.
-          </p>
-          <div className="space-y-3 py-1">
-            <div>
-              <Label>اسم الوحدة</Label>
-              <Input
-                value={unitEdit?.name || ""}
-                onChange={(e) =>
-                  unitEdit && setUnitEdit({ ...unitEdit, name: e.target.value })
-                }
-                placeholder=""
-                onKeyDown={(e) => e.key === "Enter" && saveUnitDialog()}
-              />
-            </div>
-            <div>
-              <Label>تحتوي على كام قطعة؟</Label>
-              <Input
-                type="text"
-                inputMode="numeric"
-                dir="ltr"
-                autoComplete="off"
-                value={unitEdit?.piecesPerUnit ?? ""}
-                onChange={(e) =>
-                  unitEdit && setUnitEdit({ ...unitEdit, piecesPerUnit: e.target.value.replace(/[^\d]/g, "") })
-                }
-                placeholder=""
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <Label>الطول (سم)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  dir="ltr"
-                  value={unitEdit?.length || ""}
-                  onChange={(e) => unitEdit && setUnitEdit(syncUnitVolume({ ...unitEdit, length: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label>العرض (سم)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  dir="ltr"
-                  value={unitEdit?.width || ""}
-                  onChange={(e) => unitEdit && setUnitEdit(syncUnitVolume({ ...unitEdit, width: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label>الارتفاع (سم)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  dir="ltr"
-                  value={unitEdit?.height || ""}
-                  onChange={(e) => unitEdit && setUnitEdit(syncUnitVolume({ ...unitEdit, height: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label>الحجم (سم³)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  dir="ltr"
-                  value={unitEdit?.volume || ""}
-                  onChange={(e) => unitEdit && setUnitEdit({ ...unitEdit, volume: e.target.value })}
-                  placeholder=""
-                />
-              </div>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setUnitEdit(null)}>
-              إلغاء
-            </Button>
-            <Button type="button" onClick={saveUnitDialog}>
-              حفظ ومزامنة
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={!!sideKindEdit} onOpenChange={(v) => !v && setSideKindEdit(null)}>
         <DialogContent className="sm:max-w-md">

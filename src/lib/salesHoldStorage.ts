@@ -2,6 +2,7 @@ import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { getItemQty } from "@/lib/stockMovementsStorage";
 
 const KEY = "erp_sales_stock_holds_v1";
+export const DISCOUNT_HOLD_PREFIX = "POSDISC-";
 
 export type StockHold = {
   id: string;
@@ -12,6 +13,34 @@ export type StockHold = {
   qty: number;
   createdAt: string;
 };
+
+export function isDiscountHoldSession(sessionId: string): boolean {
+  return String(sessionId || "").startsWith(DISCOUNT_HOLD_PREFIX);
+}
+
+export function cloudHoldsPayload(rows: StockHold[]): StockHold[] {
+  return rows.filter((row) => isDiscountHoldSession(row.sessionId));
+}
+
+export function mergeStockHoldsPreferLocalCart(localRaw: string | null, remoteRaw: string | null): string {
+  const parse = (raw: string | null): StockHold[] => {
+    try {
+      const rows = raw ? (JSON.parse(raw) as StockHold[]) : [];
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  };
+  const local = parse(localRaw);
+  const remote = parse(remoteRaw);
+  const discount = new Map<string, StockHold>();
+  for (const row of remote.filter((h) => isDiscountHoldSession(h.sessionId))) discount.set(row.id, row);
+  for (const row of local.filter((h) => isDiscountHoldSession(h.sessionId))) {
+    if (!discount.has(row.id)) discount.set(row.id, row);
+  }
+  const localCart = local.filter((h) => !isDiscountHoldSession(h.sessionId));
+  return JSON.stringify([...discount.values(), ...localCart]);
+}
 
 function loadHolds(): StockHold[] {
   try {

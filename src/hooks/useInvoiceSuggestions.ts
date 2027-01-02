@@ -28,7 +28,7 @@ import {
 import { priceForUnit, ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { loadCategoryTree, productMatchesCategory } from "@/lib/categoriesStorage";
 import { resolveProductWarehouseName } from "@/lib/productWarehouse";
-import { STOCK_UPDATED_EVENT } from "@/lib/stockMovementsStorage";
+import { coalesceCallback } from "@/lib/posLiveStock";
 import { loadSuppliers } from "@/lib/suppliersStorage";
 import { salesGroupByName } from "@/lib/salesGroupsStorage";
 
@@ -165,14 +165,10 @@ export function useInvoiceSuggestions(
   const [catalogTick, setCatalogTick] = useState(0);
 
   useEffect(() => {
-    const bump = () => setCatalogTick((n) => n + 1);
+    const bump = coalesceCallback(() => setCatalogTick((n) => n + 1), 200);
     window.addEventListener(CATALOG_UPDATED_EVENT, bump);
-    window.addEventListener(STOCK_UPDATED_EVENT, bump);
-    window.addEventListener("erp-cloud-data-updated", bump);
     return () => {
       window.removeEventListener(CATALOG_UPDATED_EVENT, bump);
-      window.removeEventListener(STOCK_UPDATED_EVENT, bump);
-      window.removeEventListener("erp-cloud-data-updated", bump);
     };
   }, []);
 
@@ -334,7 +330,11 @@ export function useInvoiceSuggestions(
           serial: "",
           qty: 1,
           unit,
-          availableUnits: unitNames.length ? unitNames : ["قطعة", "دستة", "نص دستة", "أروسة"],
+          availableUnits: unitNames.length
+            ? unitNames
+            : purchaseMode
+              ? [unit]
+              : ["قطعة", "دستة", "نص دستة", "أروسة"],
           tierPricePerPiece: effectiveSalePerPiece || undefined,
           tierMinPrice: tierMin > 0 ? tierMin : undefined,
           priceHints: {
@@ -418,7 +418,9 @@ export function useInvoiceSuggestions(
           unit,
           availableUnits: unitNames.length
             ? unitNames
-            : [i.unit || "قطعة", "دستة", "نص دستة", "أروسة"].filter(Boolean),
+            : purchaseMode
+              ? [unit || i.unit || "قطعة"]
+              : [i.unit || "قطعة", "دستة", "نص دستة", "أروسة"].filter(Boolean),
           costPerPiece: named.costPrice ?? costPerPiece,
           tierPricePerPiece: effectiveSalePerPiece || undefined,
           tierMinPrice: cat ? priceForUnit(effectiveSalePerPiece, unit, saleUnits) : undefined,

@@ -32,7 +32,7 @@ import { currencySelectOptions, fromEGP, getExchangeRate } from "@/lib/currencyR
 import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 import { openGoogleMaps, toGoogleMapsUrl } from "@/lib/mapsLocation";
 import { MapLocationPicker } from "@/components/MapLocationPicker";
-import { loadBrands } from "@/lib/productMetaStorage";
+import { loadBrands, loadUnits, saveUnits, metaId, unitLabelsForIds } from "@/lib/productMetaStorage";
 import { Checkbox } from "@/components/ui/checkbox";
 import { activeSupplierGroupNames } from "@/lib/supplierGroupsStorage";
 import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
@@ -63,6 +63,7 @@ const emptyForm = {
   bankAccount1: "", bankName1: "", bankBranch1: "",
   bankAccount2: "", bankName2: "", bankBranch2: "",
   brandIds: [] as string[],
+  unitIds: [] as string[],
   supplierGroup: "",
 };
 
@@ -89,6 +90,9 @@ export default function SuppliersPage() {
   const [mergeSecondary, setMergeSecondary] = useState("");
   const [ledgerTick, setLedgerTick] = useState(0);
   const brands = useMemo(() => loadBrands(), []);
+  const [units, setUnits] = useState(() => loadUnits());
+  const [newUnitName, setNewUnitName] = useState("");
+  const [newUnitPieces, setNewUnitPieces] = useState("1");
 
   useEffect(() => {
     saveSuppliers(suppliers);
@@ -96,11 +100,16 @@ export default function SuppliersPage() {
 
   useEffect(() => {
     const bump = () => setLedgerTick((n) => n + 1);
+    const reloadUnits = () => setUnits(loadUnits());
     window.addEventListener(JOURNAL_UPDATED_EVENT, bump);
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, bump);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, reloadUnits);
+    window.addEventListener("erp-units-changed", reloadUnits);
     return () => {
       window.removeEventListener(JOURNAL_UPDATED_EVENT, bump);
       window.removeEventListener(ERP_CLOUD_SYNC_EVENT, bump);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, reloadUnits);
+      window.removeEventListener("erp-units-changed", reloadUnits);
     };
   }, []);
 
@@ -136,13 +145,55 @@ export default function SuppliersPage() {
 
   const set = (k: string, v: string) => setForm((f) => ({ ...f, [k]: v }));
 
+  const resetNewUnit = () => {
+    setNewUnitName("");
+    setNewUnitPieces("1");
+  };
+
+  const createAndLinkUnit = () => {
+    const name = newUnitName.trim();
+    if (!name) {
+      toast.error("أدخل اسم الوحدة");
+      return;
+    }
+    const pieces = Math.max(1, Number(newUnitPieces.replace(/[^\d]/g, "")) || 1);
+    const existing = units.find((u) => u.name === name);
+    if (existing) {
+      setForm((f) =>
+        (f.unitIds || []).includes(existing.id)
+          ? f
+          : { ...f, unitIds: [...(f.unitIds || []), existing.id] },
+      );
+      resetNewUnit();
+      toast.success(`تم ربط وحدة «${name}» بالمورد`);
+      return;
+    }
+    const unit = {
+      id: metaId("U"),
+      name,
+      shortName: name,
+      piecesPerUnit: pieces,
+    };
+    saveUnits([...units, unit]);
+    const fresh = loadUnits();
+    const saved = fresh.find((u) => u.id === unit.id) || fresh.find((u) => u.name === name);
+    setUnits(fresh);
+    if (saved) {
+      setForm((f) => ({ ...f, unitIds: [...new Set([...(f.unitIds || []), saved.id])] }));
+    }
+    resetNewUnit();
+    toast.success(`تمت إضافة «${name}» وربطها بالمورد`);
+  };
+
   const openEdit = (row: Supplier) => {
+    resetNewUnit();
     setEditItem(row);
     setForm({
       ...emptyForm,
       name: row.name,
       codePrefix: row.codePrefix ?? "",
       brandIds: row.brandIds ?? [],
+      unitIds: row.unitIds ?? [],
       country: row.country,
       phone: row.phone,
       currency: row.currency,
@@ -188,7 +239,12 @@ export default function SuppliersPage() {
       label: "كود المورد",
       render: (v: string) => v || "—",
     },
-    { key: "name", label: "الاسم" },
+    { key: "name", label: "اسم المورد" },
+    {
+      key: "unitIds",
+      label: "وحدات المورد",
+      render: (_: unknown, row: Supplier) => unitLabelsForIds(row.unitIds, units).join(" · ") || "—",
+    },
     { key: "country", label: "البلد" },
     { key: "phone", label: "الهاتف" },
     { key: "currency", label: "العملة" },
@@ -279,6 +335,7 @@ export default function SuppliersPage() {
       ...form,
       codePrefix,
       brandIds: form.brandIds || [],
+      unitIds: form.unitIds || [],
       openingBalance,
       balance: "0",
       customFields: cleanCustom,
@@ -317,12 +374,14 @@ export default function SuppliersPage() {
     setEditItem(null);
     setForm({ ...emptyForm });
     setCustomFields([]);
+    resetNewUnit();
   };
 
   const openAdd = () => {
     setEditItem(null);
     setForm({ ...emptyForm });
     setCustomFields(emptySupplierCustomSlots(10).map((c) => ({ ...c, id: fid() })));
+    resetNewUnit();
     setOpen(true);
   };
 
@@ -375,7 +434,8 @@ export default function SuppliersPage() {
                       })()
                     : undefined,
                 },
-                { label: "الاسم", value: reviewItem.name },
+                { label: "اسم المورد", value: reviewItem.name },
+                { label: "وحدات المورد", value: unitLabelsForIds(reviewItem.unitIds, units).join(" · ") },
                 { label: "اسم النشاط", value: reviewItem.activityName },
                 { label: "البلد", value: reviewItem.country },
                 { label: "الهاتف", value: reviewItem.phone },
@@ -444,7 +504,7 @@ export default function SuppliersPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setEditItem(null); }}>
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); resetNewUnit(); } }}>
         <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{editItem ? "تعديل بيانات المورد" : "إضافة مورد جديد"}</DialogTitle></DialogHeader>
           <div className="space-y-4 py-2">
@@ -495,6 +555,61 @@ export default function SuppliersPage() {
                       );
                     })
                   )}
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <Label>وحدات المورد (تعدد)</Label>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  أنشئ وحدة الآن أو علّم وحدة موجودة لربطها بالمورد. تظهر في إضافة المنتج للعرض فقط.
+                </p>
+                <div className="rounded-md border p-2 max-h-36 overflow-y-auto space-y-1 mt-1">
+                  {units.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">لا توجد وحدات بعد — أضف واحدة من الحقل بالأسفل</p>
+                  ) : (
+                    units.map((u) => {
+                      const checked = (form.unitIds || []).includes(u.id);
+                      return (
+                        <label key={u.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(v) => {
+                              const setIds = new Set(form.unitIds || []);
+                              if (v) setIds.add(u.id);
+                              else setIds.delete(u.id);
+                              setForm((f) => ({ ...f, unitIds: Array.from(setIds) }));
+                            }}
+                          />
+                          {u.name}
+                          <span className="text-[10px] text-muted-foreground">(= {u.piecesPerUnit} قطعة)</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="mt-2 rounded-md border border-dashed p-2 space-y-2">
+                  <p className="text-[11px] text-muted-foreground">وحدة جديدة — تُحفظ ثم تُربط بالمورد مباشرة</p>
+                  <div className="grid gap-2 sm:grid-cols-[1fr_7rem_auto]">
+                    <Input
+                      value={newUnitName}
+                      onChange={(e) => setNewUnitName(e.target.value)}
+                      placeholder="اسم الوحدة"
+                      onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), createAndLinkUnit())}
+                    />
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      dir="ltr"
+                      autoComplete="off"
+                      value={newUnitPieces}
+                      onChange={(e) => setNewUnitPieces(e.target.value.replace(/[^\d]/g, "") || "")}
+                      placeholder="قطع"
+                      onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), createAndLinkUnit())}
+                    />
+                    <Button type="button" variant="secondary" onClick={createAndLinkUnit}>
+                      <Plus className="h-4 w-4 ml-1" />
+                      إضافة وربط
+                    </Button>
+                  </div>
                 </div>
               </div>
               <div className="sm:col-span-2"><Label>اسم المورد</Label><Input value={form.name} onChange={e => set("name", e.target.value)} /></div>

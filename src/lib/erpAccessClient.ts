@@ -1,4 +1,4 @@
-import { setErpAccessToken } from "@/integrations/supabase/client";
+import { getErpAccessToken, setErpAccessToken } from "@/integrations/supabase/client";
 import { canonicalDevicePayloadJson } from "@/lib/employeeDeviceAccess";
 import { ensureDeviceKey, getDeviceMeta, hasSecureDeviceBridge, signDevicePayload } from "@/lib/appDeviceBridge";
 import { isDeviceBindEnforced } from "@/lib/deviceBindSettings";

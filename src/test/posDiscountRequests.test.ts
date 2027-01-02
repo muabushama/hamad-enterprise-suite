@@ -84,7 +84,7 @@ describe("pos discount approval", () => {
     expect(posDiscountNeedsApproval(15, true)).toBe(false);
   });
 
-  it("does not accept the invoice until admin approves", () => {
+  it("does not accept the invoice until admin approves", async () => {
     upsertLineHold({ sessionId: "POSDISC-POS-DISC-1", lineId: "l1", sku: SKU, productName: "صنف خصم", qty: 2 });
     submitPosDiscountRequest({
       invoice: invoice(),
@@ -97,7 +97,7 @@ describe("pos discount approval", () => {
     expect(getItemQty(SKU)).toBe(10);
     expect(getSessionHolds("POSDISC-POS-DISC-1")).toHaveLength(1);
 
-    approvePosDiscountRequest("POS-DISC-1", "أدمن");
+    await approvePosDiscountRequest("POS-DISC-1", "أدمن");
     expect(loadPosInvoiceRows().some((r) => r.id === "POS-DISC-1" && r.confirmed)).toBe(true);
     expect(getItemQty(SKU)).toBe(8);
     expect(loadPosDiscountRequests()[0]?.status).toBe("approved");

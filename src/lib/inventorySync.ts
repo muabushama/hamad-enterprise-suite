@@ -1,5 +1,5 @@
 import { loadInventory, saveInventory, type InventoryItem } from "@/lib/inventoryStorage";
-import { loadCatalog, DEFAULT_CATALOG, type CatalogProduct, type ProductBranchStock } from "@/lib/productCatalogStorage";
+import { loadCatalog, DEFAULT_CATALOG, type CatalogProduct, type ProductBranchStock, branchStockRowKey, resolveStockWarehouseIds } from "@/lib/productCatalogStorage";
 import { dispenseStock, receiveStock } from "@/lib/stockMovementsStorage";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { loadWarehouses, DEFAULT_COLUMN_NAME } from "@/lib/warehouses";
@@ -52,8 +52,8 @@ export function applyProductBranchStocks(
 ): CatalogProduct {
   const sku = resolveProductSku(product);
   const next = (product.branchStocks || []).filter((s) => s.branchId && (s.qty || 0) >= 0);
-  const prevMap = new Map(previous.map((s) => [s.branchId, s]));
-  const nextIds = new Set(next.map((s) => s.branchId));
+  const prevMap = new Map(previous.map((s) => [branchStockRowKey(s), s]));
+  const nextIds = new Set(next.map((s) => branchStockRowKey(s)));
   const stockByWarehouse = { ...(product.stockByWarehouse || {}) };
   const salePrice = product.priceRetail ?? product.defaultSalePrice;
   const unit = product.unitPiece || product.preferredUnit || "قطعة";
@@ -116,17 +116,18 @@ export function applyProductBranchStocks(
   };
 
   for (const row of next) {
-    const old = prevMap.get(row.branchId)?.qty || 0;
+    const old = prevMap.get(branchStockRowKey(row))?.qty || 0;
     const qty = Math.max(0, Number(row.qty) || 0);
-    applyDelta(row.branchId, qty - old, row.warehouseId);
+    const warehouseId = resolveStockWarehouseIds(row)[0] || row.warehouseId;
+    applyDelta(row.branchId, qty - old, warehouseId);
   }
-  for (const [branchId, old] of prevMap) {
-    if (nextIds.has(branchId)) continue;
-    applyDelta(branchId, -(old.qty || 0), old.warehouseId);
+  for (const [key, old] of prevMap) {
+    if (nextIds.has(key)) continue;
+    applyDelta(old.branchId, -(old.qty || 0), resolveStockWarehouseIds(old)[0] || old.warehouseId);
   }
 
   const openingQty = next.reduce((s, r) => s + Math.max(0, Number(r.qty) || 0), 0);
-  const branchIds = next.map((r) => r.branchId);
+  const branchIds = [...new Set(next.map((r) => r.branchId))];
 
   recomputeWarehouseOccupancy();
 

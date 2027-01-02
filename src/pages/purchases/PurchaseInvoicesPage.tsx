@@ -76,7 +76,6 @@ import {
   getProductTierPurchasePrice,
   withProductTierPrice,
   withProductTierPurchasePrice,
-  validateTierSaleVsPurchase,
   type SalesGroup,
 } from "@/lib/salesGroupsStorage";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -87,6 +86,11 @@ import {
   addPurchaseReturnRow,
   savePurchaseInvoiceRows,
   upsertPurchaseInvoiceDoc,
+  purchaseInvoiceKindOf,
+  resolvePurchaseInvoiceCurrency,
+  purchaseInvoiceMoneyView,
+  formatInvoiceAmount,
+  invoiceCurrencyTag,
   type PurchaseInvoiceRow,
   type StoredPurchaseItem,
 } from "@/lib/purchaseInvoicesStorage";
@@ -96,7 +100,10 @@ import {
   currencySelectOptions,
   formatFxHint,
   findCurrency,
+  egpToInvoiceAmount,
+  invoiceAmountToEgp,
 } from "@/lib/currencyRatesStorage";
+import { unitChoicesForProduct } from "@/lib/invoiceFormUtils";
 
 type ItemLine = StoredPurchaseItem & { id: string };
 
@@ -132,7 +139,11 @@ function readFileAsDataUrl(file: File, kind: "image" | "pdf"): Promise<string> {
 }
 
 /** تطبيق حقول المنتج الإضافية من سطر الشراء على منتج الكتالوج */
-function applyExtraProductFields(row: CatalogProduct, it: StoredPurchaseItem): CatalogProduct {
+function applyExtraProductFields(
+  row: CatalogProduct,
+  it: StoredPurchaseItem,
+  invoiceCurrency = "EGP",
+): CatalogProduct {
   let next: CatalogProduct = { ...row };
   if (it.nameEn !== undefined) next.nameEn = it.nameEn || undefined;
   if (it.barcode !== undefined) {
@@ -180,25 +191,39 @@ function applyExtraProductFields(row: CatalogProduct, it: StoredPurchaseItem): C
   }
   if (it.multiSalePrices != null) next.multiSalePrices = it.multiSalePrices;
   if (it.multiPurchasePrices != null) next.multiPurchasePrices = it.multiPurchasePrices;
-  if (it.salePrices?.length) next.salePrices = normalizeNamedPrices(it.salePrices);
-  if (it.purchasePrices?.length) next.purchasePrices = normalizeNamedPrices(it.purchasePrices);
+  if (it.salePrices?.length) {
+    next.salePrices = normalizeNamedPrices(namedPricesToCatalogEgp(it.salePrices, invoiceCurrency) || it.salePrices);
+  }
+  if (it.purchasePrices?.length) {
+    next.purchasePrices = normalizeNamedPrices(
+      namedPricesToCatalogEgp(it.purchasePrices, invoiceCurrency) || it.purchasePrices,
+    );
+  }
   const defaultSale =
     it.defaultSalePrice ?? (it.salePrice != null && it.salePrice > 0 ? it.salePrice : undefined);
   if (defaultSale != null) {
-    next.defaultSalePrice = defaultSale;
-    next.priceRetail = defaultSale;
+    const egpSale = moneyToCatalogEgp(defaultSale, invoiceCurrency) ?? defaultSale;
+    next.defaultSalePrice = egpSale;
+    next.priceRetail = egpSale;
   }
   const defaultPurchase =
     it.defaultPurchasePrice ?? (it.unitPrice != null && it.unitPrice > 0 ? it.unitPrice : undefined);
   if (defaultPurchase != null) {
-    next.defaultPurchasePrice = defaultPurchase;
-    next.lastPurchasePrice = defaultPurchase;
+    const egpBuy = moneyToCatalogEgp(defaultPurchase, invoiceCurrency) ?? defaultPurchase;
+    next.defaultPurchasePrice = egpBuy;
+    next.lastPurchasePrice = egpBuy;
   }
   if (it.tierPrices && Object.keys(it.tierPrices).length) {
-    next.tierPrices = { ...(next.tierPrices || {}), ...it.tierPrices };
+    next.tierPrices = {
+      ...(next.tierPrices || {}),
+      ...(recordToCatalogEgp(it.tierPrices, invoiceCurrency) || it.tierPrices),
+    };
   }
   if (it.tierPurchasePrices && Object.keys(it.tierPurchasePrices).length) {
-    next.tierPurchasePrices = { ...(next.tierPurchasePrices || {}), ...it.tierPurchasePrices };
+    next.tierPurchasePrices = {
+      ...(next.tierPurchasePrices || {}),
+      ...(recordToCatalogEgp(it.tierPurchasePrices, invoiceCurrency) || it.tierPurchasePrices),
+    };
   }
   return syncScalarPricesFromLists(next);
 }
@@ -248,7 +273,7 @@ export function purchaseKindLabel(kind: PurchaseInvoiceKind) {
 export function PurchaseInvoiceKindRedirect() {
   const { invoiceId } = useParams<{ invoiceId?: string }>();
   const row = loadPurchaseInvoiceRows().find((r) => r.id === invoiceId);
-  const kind: PurchaseInvoiceKind = row?.invoiceKind || (row?.shippingType ? "import" : "local");
+  const kind: PurchaseInvoiceKind = row ? purchaseInvoiceKindOf(row) : "local";
   if (!invoiceId) return <Navigate to={purchaseInvoicesListPath("local")} replace />;
   return <Navigate to={purchaseInvoiceEditPath(kind, invoiceId)} replace />;
 }
@@ -357,8 +382,31 @@ function itemToInvoiceLine(l: ItemLine): InvoiceLine {
   };
 }
 
+function moneyToCatalogEgp(n: number | undefined, currency: string): number | undefined {
+  if (n == null || !Number(n)) return n;
+  return invoiceAmountToEgp(Number(n), currency) || Number(n);
+}
+
+function namedPricesToCatalogEgp(
+  rows: { id: string; label: string; amount: number; isDefault?: boolean; color?: string; description?: string }[] | undefined,
+  currency: string,
+) {
+  if (!rows?.length || (currency || "EGP").toUpperCase() === "EGP") return rows;
+  return rows.map((r) => ({ ...r, amount: invoiceAmountToEgp(r.amount, currency) }));
+}
+
+function recordToCatalogEgp(rec: Record<string, number> | undefined, currency: string) {
+  if (!rec || (currency || "EGP").toUpperCase() === "EGP") return rec;
+  const next: Record<string, number> = {};
+  for (const [k, v] of Object.entries(rec)) next[k] = invoiceAmountToEgp(v, currency);
+  return next;
+}
+
 /** تحديث/إنشاء منتجات الكتالوج من أسطر فاتورة الشراء → تظهر في شجرة المنتجات */
-function syncCatalogFromPurchaseLines(items: StoredPurchaseItem[]): StoredPurchaseItem[] {
+function syncCatalogFromPurchaseLines(
+  items: StoredPurchaseItem[],
+  invoiceCurrency = "EGP",
+): StoredPurchaseItem[] {
   let catalog = loadCatalog(DEFAULT_CATALOG);
   let changed = false;
   const today = new Date().toISOString().slice(0, 10);
@@ -424,7 +472,7 @@ function syncCatalogFromPurchaseLines(items: StoredPurchaseItem[]): StoredPurcha
       nameAr: it.name?.trim() || next.nameAr,
       sku: next.sku || it.sku || it.supplierProductCode || next.id,
       warehouseSku: next.warehouseSku || it.sku || it.supplierProductCode,
-      lastPurchasePrice: it.unitPrice || next.lastPurchasePrice,
+      lastPurchasePrice: moneyToCatalogEgp(it.unitPrice, invoiceCurrency) || next.lastPurchasePrice,
       lastPurchaseDate: today,
       cartonDetails: it.cartonDetails || next.cartonDetails,
       cbm: it.cbm ?? next.cbm,
@@ -436,7 +484,7 @@ function syncCatalogFromPurchaseLines(items: StoredPurchaseItem[]): StoredPurcha
       originCountry: it.originCountry || next.originCountry,
       showInSales: next.showInSales !== false,
     };
-    next = applyExtraProductFields(next, it);
+    next = applyExtraProductFields(next, it, invoiceCurrency);
     const bay = it.bayName || "غير محدد";
     const shelf = it.shelfName || "غير محدد";
     if (
@@ -483,7 +531,7 @@ function syncCatalogFromPurchaseLines(items: StoredPurchaseItem[]): StoredPurcha
         showInSales: it.notForSale ? false : it.showInSales !== false,
         notForSale: it.notForSale,
         pendingPlacement: true,
-        lastPurchasePrice: it.unitPrice || undefined,
+        lastPurchasePrice: moneyToCatalogEgp(it.unitPrice, invoiceCurrency) || undefined,
         lastPurchaseDate: today,
         cartonDetails: it.cartonDetails,
         cbm: it.cbm,
@@ -494,7 +542,7 @@ function syncCatalogFromPurchaseLines(items: StoredPurchaseItem[]): StoredPurcha
         brandLinks: resolveBrandLinks(it),
         originCountry: it.originCountry,
       };
-      created = applyExtraProductFields(created, it);
+      created = applyExtraProductFields(created, it, invoiceCurrency);
       if (it.lineSupplierId) {
         created = withSupplierLinks(created, [
           {
@@ -522,11 +570,23 @@ function syncCatalogFromPurchaseLines(items: StoredPurchaseItem[]): StoredPurcha
 function fillLineFromProduct(
   p: CatalogProduct,
   supplierId: string,
-  suppliers: { id: string; name: string; codePrefix?: string }[]
+  suppliers: { id: string; name: string; codePrefix?: string }[],
+  invoiceCurrency = "EGP",
 ): Partial<StoredPurchaseItem> {
   const link = resolveSupplierLinks(p).find((l) => l.supplierId === supplierId);
   const sup = suppliers.find((s) => s.id === supplierId);
   const saleUnits = resolveSaleUnits(p);
+  const fx = (n?: number) => egpToInvoiceAmount(Number(n) || 0, invoiceCurrency);
+  const mapNamed = (rows?: { id: string; label: string; amount: number; isDefault?: boolean; color?: string; description?: string }[]) =>
+    rows?.map((r) => ({ ...r, amount: fx(r.amount) }));
+  const mapRecord = (rec?: Record<string, number>) => {
+    if (!rec) return rec;
+    const next: Record<string, number> = {};
+    for (const [k, v] of Object.entries(rec)) next[k] = fx(v);
+    return next;
+  };
+  const egpPurchase = getDefaultPurchaseAmount(p) || p.lastPurchasePrice || p.defaultPurchasePrice || 0;
+  const egpSale = getDefaultSaleAmount(p) || p.priceRetail || p.defaultSalePrice || 0;
   return {
     productId: p.id,
     sku: p.warehouseSku || p.sku || p.id,
@@ -546,8 +606,8 @@ function fillLineFromProduct(
     originCountry: link?.originCountry || p.originCountry,
     cartonDetails: p.cartonDetails,
     cbm: p.cbm,
-    unitPrice: getDefaultPurchaseAmount(p) || p.lastPurchasePrice || p.defaultPurchasePrice || 0,
-    salePrice: getDefaultSaleAmount(p) || p.priceRetail || p.defaultSalePrice || 0,
+    unitPrice: fx(egpPurchase),
+    salePrice: fx(egpSale),
     nameEn: p.nameEn || "",
     barcode: p.barcodes?.[0] || "",
     barcodeType: p.barcodeType || "code128",
@@ -569,14 +629,14 @@ function fillLineFromProduct(
     notForSale: !!p.notForSale,
     productType: p.productType || "single",
     comboLines: p.comboLines || p.assemblyLines || [],
-    defaultSalePrice: getDefaultSaleAmount(p) || p.defaultSalePrice || p.priceRetail,
-    defaultPurchasePrice: getDefaultPurchaseAmount(p) || p.defaultPurchasePrice || p.lastPurchasePrice,
-    tierPrices: p.tierPrices ? { ...p.tierPrices } : undefined,
-    tierPurchasePrices: p.tierPurchasePrices ? { ...p.tierPurchasePrices } : undefined,
+    defaultSalePrice: fx(getDefaultSaleAmount(p) || p.defaultSalePrice || p.priceRetail),
+    defaultPurchasePrice: fx(getDefaultPurchaseAmount(p) || p.defaultPurchasePrice || p.lastPurchasePrice),
+    tierPrices: mapRecord(p.tierPrices),
+    tierPurchasePrices: mapRecord(p.tierPurchasePrices),
     multiPurchasePrices: !!p.multiPurchasePrices,
     multiSalePrices: !!p.multiSalePrices,
-    purchasePrices: p.purchasePrices ? normalizeNamedPrices(p.purchasePrices) : undefined,
-    salePrices: p.salePrices ? normalizeNamedPrices(p.salePrices) : undefined,
+    purchasePrices: p.purchasePrices ? mapNamed(normalizeNamedPrices(p.purchasePrices)) : undefined,
+    salePrices: p.salePrices ? mapNamed(normalizeNamedPrices(p.salePrices)) : undefined,
     selectedPurchasePriceId: getDefaultNamedPrice(p.purchasePrices)?.id,
     selectedSalePriceId: getDefaultNamedPrice(p.salePrices)?.id,
   };
@@ -747,10 +807,12 @@ export default function PurchaseInvoicesPage() {
   }, [form.supplierIds, form.supplierId, suppliers]);
 
   const linesSubtotalForeign = useMemo(() => lines.reduce((s, l) => s + purchaseLineAmount(l), 0), [lines]);
-  const exchangeRate = getExchangeRate(form.currency, "central");
-  const linesSubtotalEGP = toEGP(linesSubtotalForeign, form.currency, "central");
+  const invoiceCurrency = resolvePurchaseInvoiceCurrency(form.invoiceKind, form.currency);
+  const invoiceCurLabel = invoiceCurrencyTag(invoiceCurrency);
+  const exchangeRate = getExchangeRate(invoiceCurrency, "central");
+  const linesSubtotalEGP = toEGP(linesSubtotalForeign, invoiceCurrency, "central");
   const discountForeign = Math.max(0, parseAmount(form.discount));
-  const discountEGP = toEGP(discountForeign, form.currency, "central");
+  const discountEGP = toEGP(discountForeign, invoiceCurrency, "central");
   const linesNetForeign = Math.max(0, linesSubtotalForeign - discountForeign);
   const linesNetEGP = Math.max(0, linesSubtotalEGP - discountEGP);
   const currencyOptions = useMemo(() => currencySelectOptions(true), [open]);
@@ -790,7 +852,7 @@ export default function PurchaseInvoicesPage() {
     }
     const supplierName = suppliers.find((s) => s.id === sid)?.name || fromProduct?.name || "";
     const fromCat = i.product
-      ? fillLineFromProduct(i.product, sid, suppliers)
+      ? fillLineFromProduct(i.product, sid, suppliers, invoiceCurrency)
       : {
           sku: i.sku,
           name: i.name,
@@ -847,18 +909,19 @@ export default function PurchaseInvoicesPage() {
         : row.supplierId
           ? [row.supplierId]
           : [];
+    const editKind = purchaseInvoiceKindOf(row);
     setForm({
       supplierId: row.supplierId || supplierIds[0] || "",
       supplier: row.supplier,
       supplierIds,
-      currency: row.currency,
+      currency: resolvePurchaseInvoiceCurrency(editKind, row.currency),
       amount: String(parseAmount(row.amountForeign)),
       tax: row.tax ? String(row.tax) : "",
       shippingType: row.shippingType,
       statement: row.statement || "",
       discount: row.discount ? String(row.discount) : "",
       date: row.date || new Date().toISOString().split("T")[0],
-      invoiceKind: row.invoiceKind || (row.shippingType ? "import" : "local"),
+      invoiceKind: editKind,
       branchId: row.branchId || "",
       branchName: row.branchName || "",
       mapsUrl: row.mapsUrl || "",
@@ -910,17 +973,37 @@ export default function PurchaseInvoicesPage() {
   const columns = [
     { key: "id", label: "رقم الفاتورة" },
     { key: "supplier", label: "المورد" },
-    { key: "currency", label: "العملة" },
+    {
+      key: "currency",
+      label: "العملة",
+      render: (_: unknown, row: PurchaseInvoiceRow) => purchaseInvoiceMoneyView(row).currency,
+    },
     {
       key: "exchangeRate",
       label: "سعر الصرف",
-      render: (_: unknown, row: PurchaseInvoiceRow) =>
-        row.currency === "EGP"
-          ? "—"
-          : `${(row.exchangeRate ?? getExchangeRate(row.currency)).toFixed(2)} ج.م`,
+      render: (_: unknown, row: PurchaseInvoiceRow) => {
+        const v = purchaseInvoiceMoneyView(row);
+        return v.showFx
+          ? `${(row.exchangeRate ?? getExchangeRate(v.currency)).toFixed(2)} ج.م`
+          : "—";
+      },
     },
-    { key: "amountForeign", label: "المبلغ بالعملة" },
-    { key: "amountEGP", label: "بالجنيه المصري" },
+    {
+      key: "amountForeign",
+      label: "مبلغ الفاتورة",
+      render: (_: unknown, row: PurchaseInvoiceRow) => {
+        const v = purchaseInvoiceMoneyView(row);
+        return formatInvoiceAmount(v.invoiceAmount, v.currency);
+      },
+    },
+    {
+      key: "amountEGP",
+      label: "بالجنيه المصري",
+      render: (_: unknown, row: PurchaseInvoiceRow) => {
+        const v = purchaseInvoiceMoneyView(row);
+        return v.showFx ? formatInvoiceAmount(v.egpAmount, "EGP") : "—";
+      },
+    },
     { key: "shippingType", label: "نوع الشحن" },
     { key: "date", label: "التاريخ" },
     { key: "status", label: "الحالة", render: (v: string) => <StatusBadge status={v} /> },
@@ -965,9 +1048,10 @@ export default function PurchaseInvoicesPage() {
         return;
       }
     }
-    const rate = getExchangeRate(form.currency, "central");
-    if (form.currency !== "EGP" && !findCurrency(form.currency)) {
-      toast.error(`عرّف سعر صرف ${form.currency} من «أسعار العملات» أولاً`);
+    const currency = resolvePurchaseInvoiceCurrency(form.invoiceKind, form.currency);
+    const rate = currency === "EGP" ? 1 : getExchangeRate(currency, "central");
+    if (currency !== "EGP" && !findCurrency(currency)) {
+      toast.error(`عرّف سعر صرف ${currency} من «أسعار العملات» أولاً`);
       return;
     }
     const foreign = parseAmount(form.amount);
@@ -975,10 +1059,10 @@ export default function PurchaseInvoicesPage() {
     const foreignSubtotal = fromLines ? linesSubtotalForeign : foreign;
     const discountF = Math.min(foreignSubtotal, Math.max(0, parseAmount(form.discount)));
     const foreignTotal = Math.max(0, foreignSubtotal - discountF);
-    const subtotalEGP = fromLines ? linesSubtotalEGP : toEGP(foreign, form.currency, "central");
+    const subtotalEGP = fromLines ? linesSubtotalEGP : toEGP(foreign, currency, "central");
     const discountEGPVal = fromLines
-      ? toEGP(discountF, form.currency, "central")
-      : toEGP(discountF, form.currency, "central");
+      ? toEGP(discountF, currency, "central")
+      : toEGP(discountF, currency, "central");
     const netEGP = Math.max(0, subtotalEGP - discountEGPVal);
     if (!subtotalEGP) { toast.error("أدخل المبلغ أو أضف أصنافاً"); return; }
     const tax = 0;
@@ -991,14 +1075,17 @@ export default function PurchaseInvoicesPage() {
         suppliers.find((s) => s.id === (line.lineSupplierId || supplier.id))?.name ||
         supplier.name,
     }));
-    const amountForeignStr = fmt(foreignTotal);
+    const amountForeignStr =
+      currency === "EGP"
+        ? fmt(foreignTotal)
+        : foreignTotal.toLocaleString("en-US", { maximumFractionDigits: 4 });
     // تسميع/إنشاء المنتجات في الكتالوج وشجرة المنتجات قبل حفظ الفاتورة
-    const syncedItems = syncCatalogFromPurchaseLines(items);
+    const syncedItems = syncCatalogFromPurchaseLines(items, currency);
 
     const journalFx = {
-      currency: form.currency,
+      currency,
       exchangeRate: rate,
-      amountForeign: foreignTotal,
+      amountForeign: currency === "EGP" ? undefined : foreignTotal,
     };
 
     const extraMeta = {
@@ -1015,7 +1102,7 @@ export default function PurchaseInvoicesPage() {
         supplierId: supplier.id,
         supplier: supplier.name,
         supplierIds,
-        currency: form.currency,
+        currency,
         exchangeRate: rate,
         amountForeign: amountForeignStr,
         subtotalEGP,
@@ -1055,7 +1142,7 @@ export default function PurchaseInvoicesPage() {
         supplierId: supplier.id,
         supplier: supplier.name,
         supplierIds,
-        currency: form.currency,
+        currency,
         exchangeRate: rate,
         amountForeign: amountForeignStr,
         subtotalEGP,
@@ -1314,7 +1401,7 @@ export default function PurchaseInvoicesPage() {
     const cat = line.productId
       ? loadCatalog(DEFAULT_CATALOG).find((p) => p.id === line.productId)
       : undefined;
-    const filled = cat ? fillLineFromProduct(cat, sid, suppliers) : {};
+    const filled = cat ? fillLineFromProduct(cat, sid, suppliers, invoiceCurrency) : {};
     const item: ItemLine = {
       ...filled,
       id: line.id || lid(),
@@ -1358,13 +1445,15 @@ export default function PurchaseInvoicesPage() {
         p.sku === s.line.sku ||
         p.warehouseSku === s.line.sku,
     );
-    const filled = cat && sid ? fillLineFromProduct(cat, sid, suppliers) : {};
+    const filled = cat && sid ? fillLineFromProduct(cat, sid, suppliers, invoiceCurrency) : {};
     const tempItem: ItemLine = {
       ...filled,
       id: lid(),
       name: s.line.name || filled.name || "",
       qty: s.line.qty || 1,
-      unitPrice: hasPriceValue(s.line.price) ? Number(s.line.price) : filled.unitPrice ?? 0,
+      unitPrice: hasPriceValue(filled.unitPrice)
+        ? Number(filled.unitPrice)
+        : egpToInvoiceAmount(Number(s.line.price) || 0, invoiceCurrency),
       sku: s.line.sku || filled.sku,
       productId: s.line.productId || filled.productId,
       unit: s.line.unit || filled.unit,
@@ -1465,6 +1554,7 @@ export default function PurchaseInvoicesPage() {
               supplierId: id,
               supplier: s?.name || "",
               supplierIds: id ? [id] : [],
+              currency: resolvePurchaseInvoiceCurrency(form.invoiceKind, s?.currency || form.currency),
             });
             setPickerSupplierId(id);
           }}
@@ -1532,18 +1622,7 @@ export default function PurchaseInvoicesPage() {
           onLineDiscountPctChange={(v) => setDraft((d) => (d ? { ...d, discountPct: v } : d))}
           onSupplierCodeChange={(v) => setDraft((d) => (d ? { ...d, supplierCode: v } : d))}
           onDraftWarehouseChange={() => undefined}
-          unitChoices={Array.from(
-            new Set([
-              ...(draft?.availableUnits || []),
-              ...(draft?.saleUnits?.map((u) => u.unitName) || []),
-              "قطعة",
-              "دستة",
-              "نص دستة",
-              "أروسة",
-              "جوز",
-              "كرتونة",
-            ]),
-          )}
+          unitChoices={unitChoicesForProduct(draft)}
           onAddLine={addDraftPurchaseLine}
           invoiceDiscount={parseAmount(form.discount)}
           onInvoiceDiscountChange={(v) => setForm({ ...form, discount: String(v || "") })}
@@ -1558,19 +1637,25 @@ export default function PurchaseInvoicesPage() {
           hideWarehouse
           partyLabel="المورد"
           mode="purchase"
-          currency={form.currency}
-          currencyOptions={currencyOptions}
-          onCurrencyChange={(v) => setForm({ ...form, currency: v })}
+          currency={invoiceCurrency}
+          currencyOptions={
+            form.invoiceKind === "local"
+              ? [{ value: "EGP", label: "جنيه مصري (EGP)" }]
+              : currencyOptions
+          }
+          onCurrencyChange={(v) => {
+            if (form.invoiceKind === "local") return;
+            setForm({ ...form, currency: v });
+          }}
           shippingType={form.shippingType}
           shippingTypeOptions={form.invoiceKind === "local" ? [] : ["FOB", "CIF", "EX WORK"]}
           onShippingTypeChange={(v) => setForm({ ...form, shippingType: v })}
           exchangeRate={exchangeRate}
           grandTotalEgp={linesNetEGP}
           lastPurchasePrice={
-            draft?.costPerPiece ||
-            (draft?.productId
+            draft?.productId
               ? loadCatalog(DEFAULT_CATALOG).find((p) => p.id === draft.productId)?.lastPurchasePrice
-              : undefined)
+              : undefined
           }
           onSelectPurchasePrice={(priceId) => {
             const opts = draft?.purchasePriceOptions || [];
@@ -1628,7 +1713,7 @@ export default function PurchaseInvoicesPage() {
           printTable({
             title: sectionKind === "local" ? "فواتير شراء مصرية" : "فواتير شراء استيرادية",
             columns,
-            data: invoices.filter((i) => (i.invoiceKind || "import") === sectionKind),
+            data: invoices.filter((i) => purchaseInvoiceKindOf(i) === sectionKind),
           })
         }
       />
@@ -1639,7 +1724,7 @@ export default function PurchaseInvoicesPage() {
           onClick={() => {
             const catalog = loadCatalog(DEFAULT_CATALOG);
             const rows: (string | number)[][] = [];
-            for (const inv of invoices.filter((i) => (i.invoiceKind || "import") === sectionKind)) {
+            for (const inv of invoices.filter((i) => purchaseInvoiceKindOf(i) === sectionKind)) {
               for (const it of inv.items || []) {
                 const prod = catalog.find(
                   (p) => p.sku === it.sku || p.warehouseSku === it.sku || p.id === it.sku
@@ -1687,7 +1772,7 @@ export default function PurchaseInvoicesPage() {
       </div>
       <DataTable
         columns={columns}
-        data={invoices.filter((i) => (i.invoiceKind || "import") === sectionKind)}
+        data={invoices.filter((i) => purchaseInvoiceKindOf(i) === sectionKind)}
         onRowClick={(row) => setReviewInv(row)}
       />
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); setLines([]); } }}>
@@ -1718,7 +1803,10 @@ export default function PurchaseInvoicesPage() {
                             supplierIds: ids,
                             supplierId: primary,
                             supplier: prim?.name || "",
-                            currency: prim?.currency || form.currency,
+                            currency: resolvePurchaseInvoiceCurrency(
+                              form.invoiceKind,
+                              prim?.currency || form.currency,
+                            ),
                           });
                           setPickerSupplierId(primary);
                         }}
@@ -1741,7 +1829,10 @@ export default function PurchaseInvoicesPage() {
                               ...form,
                               supplierId: s.id,
                               supplier: s.name,
-                              currency: s.currency || form.currency,
+                              currency: resolvePurchaseInvoiceCurrency(
+                                form.invoiceKind,
+                                s.currency || form.currency,
+                              ),
                             });
                             setPickerSupplierId(s.id);
                           }}
@@ -1757,7 +1848,10 @@ export default function PurchaseInvoicesPage() {
 
             <div className="grid grid-cols-2 gap-3">
             <div><Label>العملة</Label>
-                <Select value={form.currency} onValueChange={v => setForm({ ...form, currency: v })}>
+                {form.invoiceKind === "local" ? (
+                  <p className="text-sm font-medium h-10 flex items-center">جنيه مصري (ج.م)</p>
+                ) : (
+                <Select value={invoiceCurrency} onValueChange={v => setForm({ ...form, currency: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {currencyOptions.map((c) => (
@@ -1765,9 +1859,10 @@ export default function PurchaseInvoicesPage() {
                     ))}
                   </SelectContent>
               </Select>
-                {form.currency !== "EGP" && (
+                )}
+                {invoiceCurrency !== "EGP" && (
                   <p className="text-xs text-muted-foreground mt-1">
-                    سعر الصرف الحالي: <strong className="text-foreground">{exchangeRate.toFixed(2)} ج.م</strong> لكل 1 {form.currency}
+                    سعر الصرف الحالي: <strong className="text-foreground">{exchangeRate.toFixed(2)} ج.م</strong> لكل 1 {invoiceCurrency}
                     {" · "}
                     <Link to="/purchases/currency" className="text-primary underline">تعديل الأسعار</Link>
                   </p>
@@ -1788,7 +1883,7 @@ export default function PurchaseInvoicesPage() {
             {/* خصم إجمالي — قبل جدول الأصناف */}
             <div className="rounded-lg border border-border bg-muted/20 p-3 grid sm:grid-cols-3 gap-3 items-end">
               <div>
-                <Label>الخصم الاجمالي ({form.currency})</Label>
+                <Label>الخصم الاجمالي ({invoiceCurrency})</Label>
                 <Input
                   type="number"
                   min={0}
@@ -1804,13 +1899,13 @@ export default function PurchaseInvoicesPage() {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">إجمالي الأصناف</span>
                   <span className="font-semibold">
-                    {fmt(lines.length ? linesSubtotalForeign : parseAmount(form.amount))} {form.currency}
+                    {fmt(lines.length ? linesSubtotalForeign : parseAmount(form.amount))} {invoiceCurLabel}
                   </span>
                 </div>
                 {discountForeign > 0 && (
                   <div className="flex justify-between text-destructive">
                     <span>الخصم</span>
-                    <span>− {fmt(discountForeign)} {form.currency}</span>
+                    <span>− {fmt(discountForeign)} {invoiceCurLabel}</span>
                   </div>
                 )}
                 <div className="flex justify-between font-bold border-t pt-1">
@@ -1822,13 +1917,13 @@ export default function PurchaseInvoicesPage() {
                         (lines.length ? linesSubtotalForeign : parseAmount(form.amount)) - discountForeign
                       )
                     )}{" "}
-                    {form.currency}
+                    {invoiceCurLabel}
                   </span>
                 </div>
-                {form.currency !== "EGP" && (
+                {invoiceCurrency !== "EGP" && (
                   <div className="flex justify-between text-primary text-xs">
                     <span>بالجنيه</span>
-                    <span>{fmt(lines.length ? linesNetEGP : Math.max(0, toEGP(parseAmount(form.amount), form.currency, "central") - discountEGP))} ج.م</span>
+                    <span>{fmt(lines.length ? linesNetEGP : Math.max(0, toEGP(parseAmount(form.amount), invoiceCurrency, "central") - discountEGP))} ج.م</span>
                   </div>
                 )}
               </div>
@@ -1982,7 +2077,7 @@ export default function PurchaseInvoicesPage() {
                             const cat = l.productId
                               ? loadCatalog(DEFAULT_CATALOG).find((p) => p.id === l.productId)
                               : undefined;
-                            const filled = cat ? fillLineFromProduct(cat, sid, suppliers) : {};
+                            const filled = cat ? fillLineFromProduct(cat, sid, suppliers, invoiceCurrency) : {};
                             setLines((p) =>
                               p.map((x) =>
                                 x.id === l.id
@@ -2104,7 +2199,7 @@ export default function PurchaseInvoicesPage() {
                       </div>
                     ) : null}
                     <div className="col-span-4 sm:col-span-3">
-                      <Label className="text-xs">سعر الشراء ({form.currency})</Label>
+                      <Label className="text-xs">سعر الشراء ({invoiceCurLabel})</Label>
                       <Input type="number" min={0} value={l.unitPrice || ""} onChange={(e) => setLines((p) => p.map((x) => x.id === l.id ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) } : x))} />
                     </div>
                     {l.multiSalePrices && (l.salePrices?.length || 0) > 0 ? (
@@ -2695,11 +2790,6 @@ export default function PurchaseInvoicesPage() {
                                           g,
                                           e.target.value ? Number(e.target.value) : undefined
                                         );
-                                        const check = validateTierSaleVsPurchase(next, g);
-                                        if (!check.ok) {
-                                          toast.error(check.message);
-                                          return;
-                                        }
                                         patchLine(l.id, { tierPurchasePrices: next.tierPurchasePrices });
                                       }}
                                     />
@@ -2714,11 +2804,6 @@ export default function PurchaseInvoicesPage() {
                                           g,
                                           e.target.value ? Number(e.target.value) : undefined
                                         );
-                                        const check = validateTierSaleVsPurchase(next, g);
-                                        if (!check.ok) {
-                                          toast.error(check.message);
-                                          return;
-                                        }
                                         patchLine(l.id, { tierPrices: next.tierPrices });
                                       }}
                                     />
@@ -2872,20 +2957,20 @@ export default function PurchaseInvoicesPage() {
               {lines.length > 0 && (
                 <div className="space-y-1 text-sm font-semibold pt-1">
                   <div className="flex justify-between">
-                    <span>إجمالي الأصناف ({form.currency})</span>
-                    <span>{fmt(linesSubtotalForeign)} {form.currency}</span>
+                    <span>إجمالي الأصناف ({invoiceCurLabel})</span>
+                    <span>{fmt(linesSubtotalForeign)} {invoiceCurLabel}</span>
                   </div>
                   {discountForeign > 0 && (
                     <div className="flex justify-between text-destructive">
                       <span>الخصم الاجمالي</span>
-                      <span>− {fmt(discountForeign)} {form.currency}</span>
+                      <span>− {fmt(discountForeign)} {invoiceCurLabel}</span>
                     </div>
                   )}
                   <div className="flex justify-between">
                     <span>الصافي</span>
-                    <span>{fmt(linesNetForeign)} {form.currency}</span>
+                    <span>{fmt(linesNetForeign)} {invoiceCurLabel}</span>
                   </div>
-                  {form.currency !== "EGP" && (
+                  {invoiceCurrency !== "EGP" && (
                     <div className="flex justify-between text-primary">
                       <span>بالجنيه (× {exchangeRate.toFixed(2)})</span>
                       <span>{fmt(linesNetEGP)} ج.م</span>
@@ -2924,11 +3009,11 @@ export default function PurchaseInvoicesPage() {
 
             {lines.length === 0 && (
               <div>
-                <Label>المبلغ بالعملة ({form.currency})</Label>
+                <Label>المبلغ ({invoiceCurLabel})</Label>
                 <Input type="number" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} />
-                {form.currency !== "EGP" && !!parseAmount(form.amount) && (
+                {invoiceCurrency !== "EGP" && !!parseAmount(form.amount) && (
                   <p className="text-xs text-primary mt-1 font-medium">
-                    يُسمَّع: {formatFxHint(form.currency, parseAmount(form.amount))}
+                    يُسمَّع: {formatFxHint(invoiceCurrency, parseAmount(form.amount))}
                   </p>
                 )}
               </div>

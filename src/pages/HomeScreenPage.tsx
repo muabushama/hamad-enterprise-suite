@@ -41,7 +41,7 @@ export default function HomeScreenPage() {
     }
   }, [isEmployeePortal, isHrPortal, isAdmin, permissions, accessScope]);
   const [openLabels, setOpenLabels] = useState<string[]>(() =>
-    isTemnaMobileApp() ? [] : isEmployeePortal ? groups.map((group) => group.label) : ["رفع شيت المرتبات"],
+    isTemnaMobileApp() ? [] : isEmployeePortal ? groups.map((group) => group.label) : ["الموارد البشرية"],
   );
   const singleSection = groups.length <= 1;
 

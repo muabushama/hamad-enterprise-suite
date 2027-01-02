@@ -25,6 +25,8 @@ export type ProductSupplierLink = {
   primary?: boolean;
   /** بيانات للمنتج مع هذا المورد */
   notes?: string;
+  /** وحدات المورد المرتبطة بهذا المنتج (من صفحة الوحدات) */
+  unitIds?: string[];
 };
 
 export const BARCODE_TYPE_OPTIONS = [
@@ -237,14 +239,96 @@ export function syncScalarPricesFromLists(p: CatalogProduct): CatalogProduct {
   return next;
 }
 
-/** كمية المنتج داخل فرع مخزن (قد يُحدد مخزن داخل الفرع) */
+/** كمية المنتج داخل فرع مخزن (قد يُحدد مخزن أو أكثر داخل الفرع) */
 export type ProductBranchStock = {
   branchId: string;
   qty: number;
   /** مخزن داخل الفرع — إن لم يُحدد يُستخدم أول مخزن للفرع */
   warehouseId?: string;
   warehouseName?: string;
+  /** مخازن متعددة داخل نفس الفرع */
+  warehouseIds?: string[];
 };
+
+export function resolveStockWarehouseIds(s: ProductBranchStock): string[] {
+  const ids = [...(s.warehouseIds || [])];
+  if (s.warehouseId && !ids.includes(s.warehouseId)) ids.unshift(s.warehouseId);
+  return [...new Set(ids.filter(Boolean))];
+}
+
+export function branchStockRowKey(s: Pick<ProductBranchStock, "branchId" | "warehouseId">): string {
+  return `${s.branchId}::${s.warehouseId || "_"}`;
+}
+
+export function isBranchStockSelected(rows: ProductBranchStock[] | undefined, branchId: string): boolean {
+  return (rows || []).some((s) => s.branchId === branchId);
+}
+
+export function isWarehouseStockSelected(rows: ProductBranchStock[] | undefined, warehouseId: string): boolean {
+  return (rows || []).some((s) => resolveStockWarehouseIds(s).includes(warehouseId));
+}
+
+export function toggleBranchStockBranch(
+  rows: ProductBranchStock[] | undefined,
+  branchId: string,
+  checked: boolean,
+): ProductBranchStock[] {
+  const cur = [...(rows || [])];
+  if (!checked) return cur.filter((s) => s.branchId !== branchId);
+  if (cur.some((s) => s.branchId === branchId)) return cur;
+  return [...cur, { branchId, qty: 0 }];
+}
+
+export function toggleBranchStockWarehouse(
+  rows: ProductBranchStock[] | undefined,
+  branchId: string,
+  warehouse: { id: string; name: string },
+  checked: boolean,
+): ProductBranchStock[] {
+  const cur = [...(rows || [])];
+  const matches = (s: ProductBranchStock) =>
+    s.branchId === branchId && resolveStockWarehouseIds(s).includes(warehouse.id);
+  if (!checked) {
+    const next = cur.filter((s) => !matches(s));
+    if (cur.some((s) => s.branchId === branchId) && !next.some((s) => s.branchId === branchId)) {
+      return [...next, { branchId, qty: 0 }];
+    }
+    return next;
+  }
+  if (cur.some(matches)) return cur;
+  const emptyIdx = cur.findIndex(
+    (s) => s.branchId === branchId && resolveStockWarehouseIds(s).length === 0,
+  );
+  const attached: ProductBranchStock = {
+    branchId,
+    qty: emptyIdx >= 0 ? cur[emptyIdx].qty : 0,
+    warehouseId: warehouse.id,
+    warehouseName: warehouse.name,
+    warehouseIds: [warehouse.id],
+  };
+  if (emptyIdx >= 0) {
+    const next = [...cur];
+    next[emptyIdx] = attached;
+    return next;
+  }
+  return [...cur, attached];
+}
+
+export function setBranchStockQty(
+  rows: ProductBranchStock[] | undefined,
+  match: { branchId: string; warehouseId?: string },
+  qty: number,
+): ProductBranchStock[] {
+  const nextQty = Math.max(0, Number(qty) || 0);
+  return (rows || []).map((s) => {
+    if (s.branchId !== match.branchId) return s;
+    if (match.warehouseId && !resolveStockWarehouseIds(s).includes(match.warehouseId) && s.warehouseId !== match.warehouseId) {
+      return s;
+    }
+    if (!match.warehouseId && resolveStockWarehouseIds(s).length) return s;
+    return { ...s, qty: nextQty };
+  });
+}
 
 export type CatalogProduct = {
   id: string;
@@ -1243,6 +1327,7 @@ export function withSupplierLinks(
       originCountry: l.originCountry || undefined,
       primary: i === 0,
       notes: (l.notes || "").trim() || undefined,
+      unitIds: Array.isArray(l.unitIds) ? [...new Set(l.unitIds.filter(Boolean))] : undefined,
     }));
   const primary = normalized[0];
   return {

@@ -147,6 +147,91 @@ export const PURCHASE_INVOICE_SEED_ROWS: PurchaseInvoiceRow[] = [
   },
 ];
 
+export function purchaseInvoiceKindOf(row: {
+  invoiceKind?: string;
+  shippingType?: string;
+}): "local" | "import" {
+  if (row.invoiceKind === "local" || row.invoiceKind === "import") return row.invoiceKind;
+  return row.shippingType ? "import" : "local";
+}
+
+/** الفاتورة المصرية بالجنيه فقط — عملة المورد أو القيمة المخزّنة لا تغيّر ذلك */
+export function resolvePurchaseInvoiceCurrency(
+  kind: "local" | "import",
+  storedCurrency?: string,
+  supplierCurrency?: string,
+): string {
+  if (kind === "local") return "EGP";
+  const c = String(storedCurrency || supplierCurrency || "USD")
+    .trim()
+    .toUpperCase();
+  return c || "USD";
+}
+
+export function invoiceCurrencyTag(currency: string): string {
+  const c = (currency || "EGP").trim().toUpperCase();
+  return c === "EGP" ? "ج.م" : c;
+}
+
+export function formatInvoiceAmount(
+  amount: number | string | null | undefined,
+  currency: string,
+): string {
+  const n =
+    typeof amount === "number" ? amount : Number(String(amount ?? "").replace(/,/g, ""));
+  if (!Number.isFinite(n)) return `0 ${invoiceCurrencyTag(currency)}`;
+  const c = (currency || "EGP").trim().toUpperCase();
+  if (c === "EGP") {
+    return `${Math.round(n).toLocaleString("ar-EG")} ج.م`;
+  }
+  const formatted = n.toLocaleString("en-US", {
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 4,
+  });
+  return `${formatted} ${invoiceCurrencyTag(c)}`;
+}
+
+function parseMoney(v: number | string | null | undefined): number {
+  if (v === undefined || v === null || v === "") return 0;
+  const n = typeof v === "number" ? v : Number(String(v).replace(/,/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** عرض منفصل: مبلغ الفاتورة بعملتها، والجنيه لحساب المورد فقط عند وجود تحويل */
+export function purchaseInvoiceMoneyView(row: PurchaseInvoiceRow): {
+  kind: "local" | "import";
+  currency: string;
+  invoiceAmount: number;
+  egpAmount: number;
+  exchangeRate: number;
+  showFx: boolean;
+} {
+  const kind = purchaseInvoiceKindOf(row);
+  const currency = resolvePurchaseInvoiceCurrency(kind, row.currency);
+  const foreign = parseMoney(row.amountForeign);
+  const egpStored = parseMoney(row.amountEGP) || Number(row.subtotalEGP) || 0;
+  if (currency === "EGP") {
+    const invoiceAmount = foreign || egpStored;
+    return {
+      kind,
+      currency: "EGP",
+      invoiceAmount,
+      egpAmount: invoiceAmount,
+      exchangeRate: 1,
+      showFx: false,
+    };
+  }
+  const rate = Number(row.exchangeRate) || 0;
+  return {
+    kind,
+    currency,
+    invoiceAmount: foreign,
+    egpAmount: egpStored || (rate ? Math.round(foreign * rate) : foreign),
+    exchangeRate: rate,
+    showFx: true,
+  };
+}
+
 export function loadPurchaseInvoiceRows(): PurchaseInvoiceRow[] {
   try {
     const raw = localStorage.getItem(ROWS_KEY);
@@ -198,7 +283,7 @@ export function upsertPurchaseInvoiceDoc(row: PurchaseInvoiceRow) {
     extraExpenses: 0,
     total,
     paid: row.status === "paid" ? total : Number(row.paidAmount) || 0,
-    isImport: row.currency !== "EGP",
+    isImport: purchaseInvoiceKindOf(row) === "import" && resolvePurchaseInvoiceCurrency(purchaseInvoiceKindOf(row), row.currency) !== "EGP",
     lines: (row.items || []).map((it) => ({
       productCode: it.supplierProductCode || it.sku || "",
       name: it.name,

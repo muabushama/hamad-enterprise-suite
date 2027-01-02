@@ -38,7 +38,6 @@ const GoodsReceiptsPage = lazy(() => import("./pages/warehouse/GoodsReceiptsPage
 const DispatchPage = lazy(() => import("./pages/warehouse/DispatchPage"));
 const TransferPage = lazy(() => import("./pages/warehouse/TransferPage"));
 const WarehouseManagementPage = lazy(() => import("./pages/warehouse/WarehouseManagementPage"));
-const SerialNumbersPage = lazy(() => import("./pages/warehouse/SerialNumbersPage"));
 const ItemCardPage = lazy(() => import("./pages/warehouse/ItemCardPage"));
 const PendingSalesPage = lazy(() => import("./pages/sales/PendingSalesPage"));
 const PosDiscountRequestsPage = lazy(() => import("./pages/sales/PosDiscountRequestsPage"));
@@ -310,7 +309,7 @@ function ProtectedRoutes() {
         <Route path="/warehouse/slotting-setup" element={<WarehouseSetupPage />} />
         <Route path="/warehouse/product-tree" element={<ProductTreePage />} />
         <Route path="/warehouse/placement" element={<ProductPlacementPage />} />
-        <Route path="/warehouse/serials" element={<SerialNumbersPage />} />
+        <Route path="/warehouse/serials" element={<Navigate to="/warehouse/inventory" replace />} />
         <Route path="/stocktake" element={<StocktakePage />} />
         <Route path="/warehouse/stocktake" element={<Navigate to="/stocktake" replace />} />
         {/* Finance */}

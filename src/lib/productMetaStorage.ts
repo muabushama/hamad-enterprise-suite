@@ -234,6 +234,12 @@ export function saveUnits(rows: ProductUnit[]) {
   }
 }
 
+export function unitLabelsForIds(ids: string[] | undefined, units: ProductUnit[] = loadUnits()): string[] {
+  if (!ids?.length) return [];
+  const map = new Map(units.map((u) => [u.id, u.name]));
+  return [...new Set(ids.map((id) => map.get(id) || "").filter(Boolean))];
+}
+
 export function findUnitByName(name: string): ProductUnit | undefined {
   const n = name.trim();
   return loadUnits().find((u) => u.name === n || u.shortName === n);

@@ -156,6 +156,7 @@ function resolveSheetSuppliers(rows: CatalogSheetSupplier[]): { links: ProductSu
       supplierProductName: row.productName,
       originCountry: row.origin,
       primary: row.primary,
+      unitIds: s.unitIds?.length ? [...s.unitIds] : undefined,
     });
   }
   return { links };
@@ -220,18 +221,23 @@ function resolveBranchStocks(text: string): { stocks: ProductBranchStock[]; erro
       branches.find((b) => fold(b.code) === fold(left)) ||
       branches.find((b) => fold(b.id) === fold(left));
     if (!br) return { stocks: [], error: `الفرع «${left}» مش موجود` };
-    const wh = whName
-      ? warehouses.find(
+    const whNames = whName ? whName.split(/\s*,\s*/).filter(Boolean) : [];
+    const matched = whNames
+      .map((token) =>
+        warehouses.find(
           (w) =>
             (w.branchId === br.id || br.warehouseIds.includes(w.id)) &&
-            (fold(w.name) === fold(whName) || fold(w.code) === fold(whName) || fold(w.id) === fold(whName)),
-        )
-      : undefined;
+            (fold(w.name) === fold(token) || fold(w.code) === fold(token) || fold(w.id) === fold(token)),
+        ),
+      )
+      .filter((w): w is NonNullable<typeof w> => Boolean(w));
+    const wh = matched[0];
     stocks.push({
       branchId: br.id,
       qty,
       warehouseId: wh?.id,
       warehouseName: wh?.name,
+      warehouseIds: matched.length ? matched.map((w) => w.id) : undefined,
     });
   }
   return { stocks };

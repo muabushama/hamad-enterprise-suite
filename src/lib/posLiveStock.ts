@@ -53,3 +53,36 @@ export function hydratePosLiveQty(
   }
   return changed ? next : map;
 }
+
+/** بعد حركة مخزون سحابية: أعد قراءة الرصيد الفعلي للمفاتيح الظاهرة فقط */
+export function refreshPosLiveQtyFromStorage(
+  map: PosLiveQtyMap,
+  keys: Array<{ sku?: string; productId?: string }>,
+  excludeSessionId?: string
+): PosLiveQtyMap {
+  let changed = false;
+  const next = { ...map };
+  const seen = new Set<string>();
+  for (const row of keys) {
+    const key = posStockKey(row.sku, row.productId);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const fresh = Math.max(0, getSellableQty(key, { excludeSessionId }));
+    if (!Object.prototype.hasOwnProperty.call(next, key) || next[key] !== fresh) {
+      next[key] = fresh;
+      changed = true;
+    }
+  }
+  return changed ? next : map;
+}
+
+export function coalesceCallback(fn: () => void, waitMs = 32): () => void {
+  let timer: ReturnType<typeof setTimeout> | 0 = 0;
+  return () => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = 0;
+      fn();
+    }, waitMs);
+  };
+}

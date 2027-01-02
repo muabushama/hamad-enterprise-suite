@@ -1,23 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
+import { PosSaleWorkspace } from "@/components/pos/PosSaleWorkspace";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CheckCircle2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
-import { InvoiceLinesSection, getInvoiceTotalsFromLines } from "@/components/InvoiceLinesSection";
 import {
   loadCustomers,
   saveCustomers,
   nextCustomerId,
   type Customer,
 } from "@/lib/customersStorage";
-import { SearchableSelect } from "@/components/SearchableSelect";
 import { createSalesInvoiceJournal } from "@/lib/journalEntries";
 import {
   loadPendingSales,
@@ -27,17 +25,30 @@ import {
   upsertSalesInvoiceDoc,
   type SalesInvoiceRow,
 } from "@/lib/salesInvoicesStorage";
-import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
+import { usePosSaleWorkspace } from "@/hooks/usePosSaleWorkspace";
 import { catalogPriceForSaleType, inventorySalePrice } from "@/lib/invoicePricing";
 import { loadCatalog, DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
 import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
+import { loadActivityBranches } from "@/lib/activityBranchesStorage";
+import { loadWarehouses } from "@/lib/warehouses";
+import { activeSalesGroupNames } from "@/lib/salesGroupsStorage";
+import { listSalesParties } from "@/lib/partyOptions";
+import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
 import {
   formatMoney,
   linesToStored,
   storedToLines,
 } from "@/lib/invoiceFormUtils";
 
-const emptyForm = { customerId: "", customer: "", type: "جملة", amount: "", salesperson: "", statement: "" };
+const emptyForm = {
+  customerId: "",
+  customer: "",
+  type: "جملة",
+  salesperson: "",
+  statement: "",
+  branch: "",
+  warehouse: "",
+};
 
 function repriceLines(lines: InvoiceLine[], saleType: string): InvoiceLine[] {
   const catalog = loadCatalog(DEFAULT_CATALOG);
@@ -58,11 +69,30 @@ export default function PendingSalesPage() {
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<SalesInvoiceRow | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
-  const [lines, setLines] = useState<InvoiceLine[]>([]);
   const [deleteItem, setDeleteItem] = useState<SalesInvoiceRow | null>(null);
-  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
+  const [customers, setCustomers] = useState<Customer[]>(() => listSalesParties());
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
   const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "", category: "جملة" });
+
+  const saleTypes = activeSalesGroupNames();
+  const branchOptions = useMemo(
+    () => loadActivityBranches().filter((b) => b.isActive !== false).map((b) => b.name),
+    [],
+  );
+  const warehouseOptions = useMemo(() => loadWarehouses().map((w) => w.name), []);
+
+  const cart = usePosSaleWorkspace({
+    saleType: form.type,
+    branch: form.branch,
+    warehouse: form.warehouse,
+    enforceStock: true,
+    holdStock: true,
+    resetKey: open ? editItem?.id || "new" : "",
+    seedLines: editItem ? storedToLines(editItem.invoiceItems) : [],
+    seedDiscount: editItem?.discount || 0,
+    seedPayment: editItem?.paymentMethod || "cash",
+    seedNote: editItem?.statement || "",
+  });
 
   useEffect(() => {
     savePendingSales(pending);
@@ -90,9 +120,8 @@ export default function PendingSalesPage() {
   const handleSaveDraft = () => {
     const customer = customers.find((c) => c.id === form.customerId);
     if (!customer) { toast.error("اختر العميل"); return; }
-    const fromLines = lines.length > 0;
-    const { subtotal, discount, tax, total } = getInvoiceTotalsFromLines(lines, form.amount);
-    if (!subtotal) { toast.error("أضف أصنافاً أو أدخل مبلغ الفاتورة"); return; }
+    if (!cart.lines.length) { toast.error("أضف أصنافاً إلى السلة"); return; }
+    const { subtotal, discount, tax, total } = cart.totals;
     const row: SalesInvoiceRow = {
       id: editItem?.id || `DRAFT-${String(pending.length + 1).padStart(3, "0")}-${Date.now().toString().slice(-4)}`,
       customerId: customer.id,
@@ -105,10 +134,15 @@ export default function PendingSalesPage() {
       date: editItem?.date || new Date().toISOString().split("T")[0],
       status: "pending",
       confirmed: false,
-      items: fromLines ? lines.length : 1,
+      items: fromLines ? cart.lines.length : 1,
       salesperson: form.salesperson || "غير محدد",
-      statement: form.statement,
-      invoiceItems: fromLines ? linesToStored(lines) : undefined,
+      statement: cart.note || form.statement,
+      invoiceItems: fromLines ? linesToStored(cart.lines) : undefined,
+      paymentMethod: cart.paymentMethod,
+      paidAmount: cart.paidTowardInvoice,
+      creditAmount: cart.creditAmount,
+      branch: form.branch || undefined,
+      warehouse: form.warehouse || undefined,
     };
     if (editItem) {
       setPending(pending.map((p) => (p.id === editItem.id ? row : p)));
@@ -119,7 +153,6 @@ export default function PendingSalesPage() {
     }
     setOpen(false);
     setEditItem(null);
-    setLines([]);
     setForm({ ...emptyForm });
   };
 
@@ -129,11 +162,11 @@ export default function PendingSalesPage() {
       customerId: row.customerId || "",
       customer: row.customer,
       type: row.type,
-      amount: String(row.subtotal || 0),
       salesperson: row.salesperson,
       statement: row.statement || "",
+      branch: row.branch || "",
+      warehouse: row.warehouse || "",
     });
-    setLines(storedToLines(row.invoiceItems));
     setOpen(true);
   };
 
@@ -181,9 +214,9 @@ export default function PendingSalesPage() {
       status: "active",
       salesperson: form.salesperson || "غير محدد",
     };
-    const next = [newCustomer, ...customers];
-    setCustomers(next);
+    const next = [newCustomer, ...loadCustomers()];
     saveCustomers(next);
+    setCustomers(listSalesParties());
     setForm((f) => ({ ...f, customerId: newCustomer.id, customer: newCustomer.name }));
     setQuickCustomer({ name: "", phone: "", category: "جملة" });
     setQuickCustomerOpen(false);
@@ -196,63 +229,43 @@ export default function PendingSalesPage() {
         title="المبيعات المنتظرة / المسودات"
         subtitle="فاتورة كاملة تُحفظ كمسودة ولا تُسمّع في حساب العميل حتى تأكيدها"
         actionLabel="مسودة جديدة"
-        onAction={() => { setEditItem(null); setForm({ ...emptyForm }); setLines([]); setOpen(true); }}
+        onAction={() => { setEditItem(null); setForm({ ...emptyForm }); setOpen(true); }}
         onPrint={() => printTable({ title: "المبيعات المنتظرة", columns, data: pending })}
       />
       <DataTable columns={columns} data={pending} onRowClick={openEdit} />
 
-      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); setLines([]); } }}>
-        <DialogContent className="sm:max-w-5xl max-h-[92vh] overflow-y-auto">
+      <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) { setEditItem(null); } }}>
+        <DialogContent className="max-h-[94vh] w-full max-w-[96vw] overflow-y-auto sm:max-w-6xl">
           <DialogHeader><DialogTitle>{editItem ? "تعديل المسودة" : "مسودة بيع جديدة"}</DialogTitle></DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <Label>العميل</Label>
-                <SearchableSelect
-                  value={form.customerId}
-                  onChange={(v) => {
-                    const c = customers.find((x) => x.id === v);
-                    setForm({ ...form, customerId: v, customer: c?.name || "" });
-                  }}
-                  options={customers.map((c) => ({
-                    value: c.id,
-                    label: c.name,
-                    hint: `${c.phone || ""}${c.category ? ` · ${c.category}` : ""}`,
-                  }))}
-                  placeholder="اختر العميل"
-                  emptyText="لا يوجد عميل مطابق"
-                  onQuickAdd={() => setQuickCustomerOpen(true)}
-                  quickAddLabel="إضافة عميل سريع"
-                />
-              </div>
-              <div>
-                <Label>نوع البيع</Label>
-                <Select value={form.type} onValueChange={(v) => { setForm({ ...form, type: v }); if (lines.length) setLines(repriceLines(lines, v)); }}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="جملة">جملة</SelectItem>
-                    <SelectItem value="نصف جملة">نصف جملة</SelectItem>
-                    <SelectItem value="جملة الجملة">جملة الجملة</SelectItem>
-                    <SelectItem value="قطاعي">قطاعي</SelectItem>
-                    <SelectItem value="ورش">الورش</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div><Label>البائع</Label><Input value={form.salesperson} onChange={(e) => setForm({ ...form, salesperson: e.target.value })} /></div>
-            <InvoiceLinesSection
-              saleType={form.type}
-              lines={lines}
-              onLinesChange={setLines}
-              fallbackAmount={form.amount}
-              onFallbackAmountChange={(v) => setForm({ ...form, amount: v })}
-              customerId={form.customerId}
-              customerName={form.customer}
-              enforceStock
-            />
-            <div><Label>بيان</Label><Input value={form.statement} onChange={(e) => setForm({ ...form, statement: e.target.value })} /></div>
-          </div>
-          <DialogFooter><Button onClick={handleSaveDraft}>{editItem ? "حفظ التعديلات" : "حفظ كمسودة"}</Button></DialogFooter>
+          <PosSaleWorkspace
+            cart={cart}
+            branch={form.branch}
+            onBranchChange={(v) => setForm({ ...form, branch: v })}
+            warehouse={form.warehouse}
+            onWarehouseChange={(v) => setForm({ ...form, warehouse: v })}
+            saleType={form.type}
+            onSaleTypeChange={(v) => {
+              setForm({ ...form, type: v });
+              if (cart.lines.length) cart.setLines(repriceLines(cart.lines, v));
+            }}
+            saleTypes={saleTypes.length ? saleTypes : ["جملة", "نصف جملة", "جملة الجملة", "قطاعي", "ورش"]}
+            branchOptions={branchOptions}
+            warehouseOptions={warehouseOptions}
+            customers={customers}
+            customerId={form.customerId}
+            onCustomerChange={(v) => {
+              const c = customers.find((x) => x.id === v);
+              setForm({ ...form, customerId: v, customer: c?.name || "" });
+            }}
+            onQuickAddCustomer={() => setQuickCustomerOpen(true)}
+            salesperson={form.salesperson}
+            onSalespersonChange={(v) => setForm({ ...form, salesperson: v })}
+            footer={
+              <Button className="h-12 w-full" onClick={handleSaveDraft} disabled={!cart.lines.length}>
+                {editItem ? "حفظ التعديلات" : "حفظ كمسودة"}
+              </Button>
+            }
+          />
         </DialogContent>
       </Dialog>
 
@@ -263,7 +276,7 @@ export default function PendingSalesPage() {
             <div><Label>اسم العميل</Label><Input value={quickCustomer.name} onChange={(e) => setQuickCustomer({ ...quickCustomer, name: e.target.value })} /></div>
             <div><Label>الهاتف</Label><Input value={quickCustomer.phone} onChange={(e) => setQuickCustomer({ ...quickCustomer, phone: e.target.value })} /></div>
           </div>
-          <DialogFooter><Button onClick={saveQuickCustomer}>حفظ واختيار</Button></DialogFooter>
+          <DialogFooter><Button onClick={saveQuickCustomer}>حفظ واختيار العميل</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

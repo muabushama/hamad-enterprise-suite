@@ -117,6 +117,18 @@ export function isAbsentSyncValue(value?: string | null): boolean {
   return !text || text === "null";
 }
 
+export function isCloudWipeSentinel(value?: string | null): boolean {
+  const text = String(value || "").trim();
+  if (!text) return false;
+  if (text === '{"_wiped":true}') return true;
+  try {
+    const parsed = JSON.parse(text) as { _wiped?: unknown };
+    return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed) && parsed._wiped === true);
+  } catch {
+    return false;
+  }
+}
+
 export function parseTombstoneMap(raw?: string | null): TombstoneMap {
   if (!raw) return {};
   try {

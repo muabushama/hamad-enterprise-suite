@@ -1,5 +1,14 @@
 RewriteEngine On
 RewriteBase /
+
+# ملفات حقيقية تتخدم كما هي
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# assets الناقصة ترجع 404 مش index.html (وإلا المتصفح يرفض الـ JS لأن نوعه text/html)
+RewriteRule ^assets/ - [L]
+
 RewriteRule ^index\.html$ - [L]
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d

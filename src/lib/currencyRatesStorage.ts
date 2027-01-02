@@ -127,6 +127,25 @@ export function fromEGP(amountEGP: number, currency: string, kind: RateKind = "c
   return (Number(amountEGP) || 0) / rate;
 }
 
+export function roundForeign(amount: number, digits = 4): number {
+  const f = 10 ** digits;
+  return Math.round((Number(amount) || 0) * f) / f;
+}
+
+/** أسعار الكتالوج بالجنيه — نحوّلها لعملة الفاتورة بدل ما نلصق الرقم كدولار */
+export function egpToInvoiceAmount(amountEgp: number, invoiceCurrency: string): number {
+  const n = Number(amountEgp) || 0;
+  if (!n) return 0;
+  const c = (invoiceCurrency || "EGP").trim().toUpperCase();
+  if (!c || c === "EGP") return n;
+  return roundForeign(fromEGP(n, c, "central"));
+}
+
+/** مبلغ فاتورة بعملتها → جنيه للكتالوج وحساب المورد */
+export function invoiceAmountToEgp(amount: number, invoiceCurrency: string): number {
+  return toEGP(amount, invoiceCurrency, "central");
+}
+
 export function currencySelectOptions(includeEgp = true): { value: string; label: string }[] {
   const opts = loadCurrencyRates().map((r) => ({
     value: r.code,

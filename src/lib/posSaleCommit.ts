@@ -5,7 +5,14 @@ import {
   type SalesStockRemaining,
 } from "@/lib/invoiceStockOps";
 import { canonicalStockSku, getMovementsByRef } from "@/lib/stockMovementsStorage";
-import { createCogsJournal, createSalesInvoiceJournal, upsertCustomerReceiptJournal } from "@/lib/journalEntries";
+import {
+  createCogsJournal,
+  createSalesInvoiceJournal,
+  upsertCustomerReceiptJournal,
+  type JournalEntry,
+} from "@/lib/journalEntries";
+import { loadAccountingGovernance } from "@/lib/accountingGovernance";
+import { enrichJournalLines, resolveAccountLine, validateJournalLines } from "@/lib/accountingOperations";
 import { upsertPosInvoiceDoc, POS_PAYMENT_LABELS, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
 import { upsertSalesInvoiceRow, type SalesInvoiceRow } from "@/lib/salesInvoicesStorage";
 
@@ -64,6 +71,110 @@ function persistPosInvoice(invoice: SalesInvoiceRow) {
   const row = { ...invoice, channel: "pos" as const };
   upsertPosInvoiceDoc(row);
   upsertSalesInvoiceRow(row);
+}
+
+function unsignedJournal(
+  id: string,
+  entry: Omit<JournalEntry, "id" | "createdAt">
+): JournalEntry {
+  const error = validateJournalLines(entry.lines);
+  if (error) throw new Error(error);
+  return {
+    ...entry,
+    lines: enrichJournalLines(entry.lines),
+    id,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+/** قيود الفاتورة بدون حفظ محلي — تُمرَّر للـ RPC الذري */
+export function buildPosSaleAccounting(params: {
+  invoice: SalesInvoiceRow;
+  items: InvoiceStockLine[];
+  customer: { id: string; name: string };
+}): { journals: JournalEntry[]; treasury: TreasuryInboundRow | null } {
+  const invoice = params.invoice;
+  const map = loadAccountingGovernance().operationMap;
+  const customers = resolveAccountLine(map.customers);
+  const sales = resolveAccountLine(map.salesRevenue);
+  const discountAcc = resolveAccountLine(map.salesDiscount);
+  const subtotal = Math.max(0, Math.round(invoice.subtotal));
+  const discount = Math.max(0, Math.round(invoice.discount || 0));
+  const net = subtotal - discount;
+  const saleLines = [
+    { accountCode: customers.code, accountName: customers.name, debit: net, credit: 0, description: invoice.statement },
+    { accountCode: sales.code, accountName: sales.name, debit: 0, credit: subtotal },
+  ];
+  if (discount > 0) {
+    saleLines.push({ accountCode: discountAcc.code, accountName: discountAcc.name, debit: discount, credit: 0 });
+  }
+  const journals: JournalEntry[] = [
+    unsignedJournal(`JE-${invoice.id}-SALE`, {
+      date: invoice.date,
+      description: `فاتورة بيع - ${params.customer.name}`,
+      reference: invoice.id,
+      referenceType: "sales_invoice",
+      status: "posted",
+      partyType: "customer",
+      partyId: params.customer.id,
+      partyName: params.customer.name,
+      lines: saleLines,
+    }),
+  ];
+  const cogsAmount = cogsAmountForLines(params.items);
+  if (cogsAmount > 0) {
+    const cogs = resolveAccountLine(map.cogs || "51");
+    const inventory = resolveAccountLine(map.inventory || "1411");
+    journals.push(
+      unsignedJournal(`JE-${invoice.id}-COGS`, {
+        date: invoice.date,
+        description: `تكلفة بضاعة نقطة بيع ${invoice.id}`,
+        reference: invoice.id,
+        referenceType: "cogs",
+        status: "posted",
+        partyType: "customer",
+        partyId: params.customer.id,
+        partyName: params.customer.name,
+        lines: [
+          { accountCode: cogs.code, accountName: cogs.name, debit: cogsAmount, credit: 0 },
+          { accountCode: inventory.code, accountName: inventory.name, debit: 0, credit: cogsAmount },
+        ],
+      })
+    );
+  }
+
+  const paid = Math.max(0, Number(invoice.paidAmount) || 0);
+  const payTo = payToFromMethod(invoice.paymentMethod);
+  let treasury: TreasuryInboundRow | null = null;
+  if (paid > 0) {
+    const debitAcc = resolveAccountLine(payTo === "cash" ? map.cash : map.bank);
+    journals.push(
+      unsignedJournal(`JE-${invoice.id}-PAY`, {
+        date: invoice.date,
+        description: `تحصيل من عميل - ${params.customer.name}`,
+        reference: `PAY-${invoice.id}`,
+        referenceType: "receipt",
+        status: "posted",
+        partyType: "customer",
+        partyId: params.customer.id,
+        partyName: params.customer.name,
+        lines: [
+          { accountCode: debitAcc.code, accountName: debitAcc.name, debit: paid, credit: 0, description: `تحصيل نقطة بيع ${invoice.id}` },
+          { accountCode: customers.code, accountName: customers.name, debit: 0, credit: paid },
+        ],
+      })
+    );
+    treasury = {
+      id: `TXN-${invoice.id}`,
+      type: "وارد",
+      description: `تحصيل فاتورة ${invoice.id}`,
+      amount: `${Math.round(paid).toLocaleString("en-US")} ج.م`,
+      date: invoice.date,
+      by: invoice.salesperson || "نقطة البيع",
+      payVia: payTo,
+    };
+  }
+  return { journals, treasury };
 }
 
 export function commitPosSale(params: {

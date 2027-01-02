@@ -98,9 +98,22 @@ export async function tryPortalEmployeeLogin(email: string, password: string): P
 }
 
 export function hydratePortalLoginsFromEmployees(employees: StoredEmployee[]) {
+  const current = loadPortalLogins();
+  const byId = new Map(current.map((row) => [row.employeeId, row]));
   for (const emp of employees) {
-    syncPortalLoginFromEmployee(emp);
+    const loginEmail = normalizeLoginId(emp.loginEmail || "");
+    const loginPasswordHash = emp.loginPasswordHash || "";
+    if (!loginEmail || !loginPasswordHash) continue;
+    byId.set(emp.id, {
+      employeeId: emp.id,
+      employeeName: emp.name,
+      loginEmail,
+      loginPasswordHash,
+    });
   }
+  const next = [...byId.values()];
+  if (JSON.stringify(next) === JSON.stringify(current)) return;
+  savePortalLogins(next);
 }
 
 export function hasLocalEmployeeIdentity(email: string, employees: StoredEmployee[]): boolean {
