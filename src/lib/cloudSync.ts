@@ -1,4 +1,4 @@
-import { getErpAccessToken, supabase, supabaseKv } from "@/integrations/supabase/client";
+import { getErpAccessToken, supabaseKv } from "@/integrations/supabase/client";
 import { cloudHoldsPayload, mergeStockHoldsPreferLocalCart } from "@/lib/salesHoldStorage";
 import { durableDelete, durableSet, restoreDurableBackup } from "@/lib/durableLocalBackup";
 import {
@@ -14,8 +14,10 @@ import { isBusinessDatasetKey, isEmptyDatasetValue } from "@/lib/erpStorage";
 import {
   KV_REVISION_KEY,
   getKvRevision,
+  isKvCasUnavailableError,
   rebaseCommittedValue,
   rememberKvRevision,
+  shouldUseLegacyKvWrite,
   type KvCasResponse,
 } from "@/lib/kvCas";
 import { ERP_CLOUD_ORIGIN, ERP_SYNC_API_URL } from "@/lib/cloudEndpoints";
@@ -673,6 +675,17 @@ function isMissingRevisionColumn(error: { message?: string; code?: string } | nu
 }
 
 let kvSelectWithRevision = true;
+let kvCasEnabled = true;
+
+async function ensureErpAccessToken() {
+  if (getErpAccessToken()) return;
+  try {
+    const { hydrateErpAccessToken } = await import("@/lib/erpAccessClient");
+    hydrateErpAccessToken({ resumeCloud: false });
+  } catch {
+    /* token hydrate is best-effort before a write */
+  }
+}
 
 async function upsertKeysSupabaseLegacy(
   rows: Array<{ key: string; value: string; updated_at_ms: number }>,
@@ -712,7 +725,7 @@ async function casKeysSupabase(
     if (!getErpAccessToken()) {
       throw new Error("erp_kv_cas_auth_required");
     }
-    const { data, error } = await supabase.rpc("erp_kv_cas", {
+    const { data, error } = await db.rpc("erp_kv_cas", {
       p_workspace: WORKSPACE_ID,
       p_rows: payload,
     });
@@ -760,12 +773,26 @@ async function pushKeysSupabase(rows: Array<{ key: string; value: string; update
     "push",
     rows.reduce((sum, row) => sum + String(row.key).length + String(row.value || "").length, 0),
   );
+  await ensureErpAccessToken();
+  if (
+    shouldUseLegacyKvWrite({
+      hasAccessToken: Boolean(getErpAccessToken()),
+      revisionColumnAvailable: kvSelectWithRevision,
+      casEnabled: kvCasEnabled,
+    })
+  ) {
+    return upsertKeysSupabaseLegacy(rows);
+  }
   try {
     const { committed, remaining } = await casKeysSupabase(rows);
     if (remaining.length) scheduleFlush(250);
     return committed;
   } catch (error) {
-    if (isMissingCasFunction(error as { message?: string; code?: string })) {
+    if (isKvCasUnavailableError(error) || isMissingCasFunction(error as { message?: string; code?: string })) {
+      kvCasEnabled = false;
+      if (isMissingRevisionColumn(error as { message?: string; code?: string })) {
+        kvSelectWithRevision = false;
+      }
       return upsertKeysSupabaseLegacy(rows);
     }
     throw error;

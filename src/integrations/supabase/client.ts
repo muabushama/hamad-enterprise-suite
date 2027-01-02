@@ -33,7 +33,11 @@ function erpAccessAppRole(token: string | null): string {
 function isErpSyncKvRequest(input: RequestInfo | URL): boolean {
   try {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    return url.includes("/rest/v1/erp_sync_kv") || url.includes("/realtime/v1/");
+    return (
+      url.includes("/rest/v1/erp_sync_kv") ||
+      url.includes("/rest/v1/rpc/erp_kv_cas") ||
+      url.includes("/realtime/v1/")
+    );
   } catch {
     return false;
   }

@@ -44,6 +44,15 @@ describe("ERP loading UI", () => {
     expect(button).toHaveAttribute("aria-busy", "true");
   });
 
+  it("keeps asChild as a single Slot child so linked buttons still render", () => {
+    render(
+      <Button asChild>
+        <a href="/products/all">رجوع للقائمة</a>
+      </Button>,
+    );
+    expect(screen.getByRole("link", { name: "رجوع للقائمة" })).toBeInTheDocument();
+  });
+
   it("prevents duplicate confirm while a delete is in flight", async () => {
     let resolveConfirm: () => void = () => undefined;
     const onConfirm = vi.fn(

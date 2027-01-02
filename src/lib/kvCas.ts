@@ -165,3 +165,23 @@ export type KvCasResponse = {
   committed?: KvCasResultRow[];
   conflicts?: KvCasResultRow[];
 };
+
+/** Production still has no revision column, so CAS must not block ordinary KV upserts. */
+export function shouldUseLegacyKvWrite(input: {
+  hasAccessToken: boolean;
+  revisionColumnAvailable: boolean;
+  casEnabled: boolean;
+}): boolean {
+  return !input.casEnabled || !input.revisionColumnAvailable || !input.hasAccessToken;
+}
+
+export function isKvCasUnavailableError(error: unknown): boolean {
+  const err = error as { message?: string; code?: string } | null;
+  const message = String((error as Error)?.message || err?.message || "");
+  const code = String(err?.code || "");
+  if (message.includes("erp_kv_cas_auth_required")) return true;
+  if (code === "PGRST202" || code === "42883" || code === "42703" || code === "PGRST204") return true;
+  return /Could not find the function[\s\S]*erp_kv_cas|function public\.erp_kv_cas.*does not exist|column.*revision|revision.*does not exist/i.test(
+    message,
+  );
+}
