@@ -10,7 +10,7 @@
 
 - Source / parent: `0435ab4` — *Fix attendance geofence and GPS, slim the Android app, and ship Temna 2.6.*
 - Handoff branch: `integration/ai-handoff`
-- Handoff commit: filled in the follow-up docs commit on this branch (`git log -1 --format=%H`)
+- Handoff commit: `e719ed0` — *Prepare AI chat handoff for parallel sync integration.*
 
 ## What this delivers
 
