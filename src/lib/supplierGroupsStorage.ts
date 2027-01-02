@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_supplier_groups_v1";
 
@@ -29,7 +30,7 @@ function normalize(g: Partial<SupplierGroup>, index = 0): SupplierGroup {
 
 export function loadSupplierGroups(): SupplierGroup[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : DEFAULT_GROUPS.map(normalize);
     const p = JSON.parse(raw) as Partial<SupplierGroup>[];
     if (!Array.isArray(p) || !p.length) {
@@ -43,7 +44,7 @@ export function loadSupplierGroups(): SupplierGroup[] {
 
 export function saveSupplierGroups(rows: SupplierGroup[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows.map((g, i) => normalize(g, i))));
+  void writeBusinessRaw(KEY, JSON.stringify(rows.map((g, i) => normalize(g, i))));
 }
 
 export function nextSupplierGroupId(rows: SupplierGroup[]): string {

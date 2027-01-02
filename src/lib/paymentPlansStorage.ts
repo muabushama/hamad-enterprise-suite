@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_payment_plans_v1";
 
@@ -31,7 +32,7 @@ export type PaymentPlan = {
 
 export function loadPaymentPlans(): PaymentPlan[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PaymentPlan[];
     return Array.isArray(parsed) ? parsed : [];
@@ -42,7 +43,7 @@ export function loadPaymentPlans(): PaymentPlan[] {
 
 export function savePaymentPlans(rows: PaymentPlan[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextPaymentPlanId(rows: PaymentPlan[]): string {

@@ -59,7 +59,7 @@ export default function InstallmentsPage() {
     invoiceId: "",
     startDate: new Date().toISOString().split("T")[0],
   });
-  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
+  const [customers, setCustomers] = usePersistentRows<Customer>("erp_customers_v1", []);
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
   const [quickCustomer, setQuickCustomer] = useState({ name: "", phone: "", category: "جملة" });
   const [deleteOpen, setDeleteOpen] = useState(false);

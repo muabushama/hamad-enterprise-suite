@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_payroll_column_labels_v1";
 
@@ -102,7 +103,7 @@ export const SALARY_COMPUTED_FIELDS = [
 
 export function loadSalaryColumnLabels(): Record<string, string> {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return { ...DEFAULT_SALARY_COLUMN_LABELS };
     const p = JSON.parse(raw) as Record<string, string>;
     return { ...DEFAULT_SALARY_COLUMN_LABELS, ...(p && typeof p === "object" ? p : {}) };
@@ -114,7 +115,7 @@ export function loadSalaryColumnLabels(): Record<string, string> {
 export function saveSalaryColumnLabel(key: string, label: string) {
   const next = { ...loadSalaryColumnLabels(), [key]: label.trim() || DEFAULT_SALARY_COLUMN_LABELS[key] || label };
   markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(next));
+  void writeBusinessRaw(KEY, JSON.stringify(next));
   return next;
 }
 

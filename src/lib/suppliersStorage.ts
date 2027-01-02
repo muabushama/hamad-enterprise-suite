@@ -2,6 +2,7 @@ import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup
 import { loadCatalog } from "@/lib/productCatalogStorage";
 import { fromEGP, toEGP } from "@/lib/currencyRatesStorage";
 import { adjustHybridSupplierWallet } from "@/lib/hybridPartyWallet";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_suppliers_v1";
 
@@ -83,7 +84,7 @@ export const DEFAULT_SUPPLIERS: Supplier[] = [
 
 export function loadSuppliers(fallback: Supplier[] = DEFAULT_SUPPLIERS): Supplier[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as Supplier[];
     if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : fallback;
@@ -96,7 +97,7 @@ export function loadSuppliers(fallback: Supplier[] = DEFAULT_SUPPLIERS): Supplie
 
 export function saveSuppliers(rows: Supplier[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextSupplierId(rows: Supplier[], reservedIds: string[] = []): string {

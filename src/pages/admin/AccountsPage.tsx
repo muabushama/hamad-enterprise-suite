@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,11 +13,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Edit, KeyRound, Plus, Shield, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { OWNER_ADMIN_EMAIL, accountHasLogin, hashAccountPassword } from "@/lib/demoAuth";
-import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { loadPortalLogins, normalizeLoginId, removePortalLogin, upsertPortalLogin } from "@/lib/portalLogins";
 import { employeeAccountLabel } from "@/lib/payrollEmployeeEnsure";
-import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { ERP_PAYROLL_CHANGED_EVENT, subscribePayrollLive } from "@/lib/payrollStorage";
 import { loadHrStaff, saveHrStaff, type HrStaffRecord } from "@/lib/hrStaffStorage";
 import {
   countGranted,
@@ -50,20 +49,8 @@ function emailUsed(
 
 export default function AccountsPage() {
   const navigate = useNavigate();
-  const [employees, setEmployees] = useState<StoredEmployee[]>(() => loadEmployees(DEFAULT_EMPLOYEES));
+  const [employees, setEmployees] = usePersistentRows<StoredEmployee>("erp_employees_v1", DEFAULT_EMPLOYEES);
   const [staff, setStaff] = useState<HrStaffRecord[]>(() => loadHrStaff());
-
-  useEffect(() => {
-    const refresh = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));
-    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    window.addEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
-    const unsub = subscribePayrollLive(refresh);
-    return () => {
-      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-      window.removeEventListener(ERP_PAYROLL_CHANGED_EVENT, refresh);
-      unsub();
-    };
-  }, []);
 
   const [empDialog, setEmpDialog] = useState(false);
   const [empTargetId, setEmpTargetId] = useState("");
@@ -80,9 +67,6 @@ export default function AccountsPage() {
 
   const persistEmployees = (next: StoredEmployee[]) => {
     setEmployees(next);
-    if (!saveEmployees(next)) {
-      toast.message("حساب الدخول اتحفظ. قائمة الموظفين كبيرة وممكن التخزين المحلي يكون ممتلئ.");
-    }
   };
   const persistStaff = (next: HrStaffRecord[]) => {
     setStaff(next);

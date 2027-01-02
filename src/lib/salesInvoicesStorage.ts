@@ -5,6 +5,7 @@ import {
 } from "@/lib/commercialStorage";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { ERP_SYNC_TOMBSTONE_KEY, parseTombstoneMap } from "@/lib/cloudSyncMerge";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const ROWS_KEY = "erp_sales_invoice_rows_v1";
 const PENDING_KEY = "erp_pending_sales_v1";
@@ -127,7 +128,7 @@ export const SALES_INVOICE_SEED_ROWS: SalesInvoiceRow[] = [
 
 export function loadSalesInvoiceRows(): SalesInvoiceRow[] {
   try {
-    const raw = localStorage.getItem(ROWS_KEY);
+    const raw = readBusinessRaw(ROWS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as SalesInvoiceRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -150,7 +151,7 @@ export function nextSalesInvoiceId(rows: SalesInvoiceRow[] = loadSalesInvoiceRow
 
 export function saveSalesInvoiceRows(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(ROWS_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(ROWS_KEY, JSON.stringify(rows));
 }
 
 export function upsertSalesInvoiceRow(row: SalesInvoiceRow) {
@@ -201,7 +202,7 @@ export function upsertSalesInvoiceDoc(row: SalesInvoiceRow) {
 
 export function loadPendingSales(): SalesInvoiceRow[] {
   try {
-    const raw = localStorage.getItem(PENDING_KEY);
+    const raw = readBusinessRaw(PENDING_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as SalesInvoiceRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -212,7 +213,7 @@ export function loadPendingSales(): SalesInvoiceRow[] {
 
 export function savePendingSales(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(PENDING_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(PENDING_KEY, JSON.stringify(rows));
 }
 
 // ─── تجهيز الفواتير عبر المهام ───

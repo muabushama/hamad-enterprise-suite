@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -26,9 +26,6 @@ import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { useAuth } from "@/hooks/useAuth";
 import {
-  ERP_LEAVES_CHANGED_EVENT,
-  loadLeaves,
-  persistLeaves,
   isArchivedLeaveStatus,
   leaveTimerLabel,
   leaveIdEq,
@@ -39,8 +36,9 @@ import {
   type LeaveId,
   type LeaveRecord,
 } from "@/lib/leavesStorage";
-import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { useCachedErpRows } from "@/lib/db/queries";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { loadHrPolicy } from "@/lib/hrPolicyStorage";
 import { Card, CardContent } from "@/components/ui/card";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
@@ -68,7 +66,7 @@ export default function LeavesPage() {
   const actor = employeeName || hrStaffName || displayEmail || "admin";
   const [transferRow, setTransferRow] = useState<LeaveRecord | null>(null);
   const [transferType, setTransferType] = useState("");
-  const [leaves, setLeaves] = useState(loadLeaves);
+  const [leaves, setLeaves] = usePersistentRows<LeaveRecord>("erp_leaves_v1", []);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<LeaveRecord | null>(null);
   const [form, setForm] = useState<LeaveForm>({
@@ -80,28 +78,12 @@ export default function LeavesPage() {
   });
   const [deleteLeaveId, setDeleteLeaveId] = useState<LeaveId | null>(null);
 
-  const employees = useMemo(() => loadEmployees(DEFAULT_EMPLOYEES), []);
+  const employees = useCachedErpRows("erp_employees_v1", DEFAULT_EMPLOYEES);
 
   const commitLeaves = useCallback((updater: (prev: LeaveRecord[]) => LeaveRecord[]) => {
-    setLeaves((prev) => {
-      persistLeaves(updater(prev));
-      return loadLeaves();
-    });
-  }, []);
+    setLeaves(updater);
+  }, [setLeaves]);
 
-  useEffect(() => {
-    const refresh = () => setLeaves(loadLeaves());
-    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    window.addEventListener(ERP_LEAVES_CHANGED_EVENT, refresh);
-    window.addEventListener("storage", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-      window.removeEventListener(ERP_LEAVES_CHANGED_EVENT, refresh);
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
 
   const myId = employeeId ?? "";
   const myEmp = employees.find((e) => e.id === myId);

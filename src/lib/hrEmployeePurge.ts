@@ -1,4 +1,5 @@
 import { addTombstoneIds } from "@/lib/cloudSyncMerge";
+import { readBusinessObject } from "@/lib/erpStore";
 import { loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { markEmployeesPurged } from "@/lib/hrPurgedEmployees";
 import { currentPeriodKey } from "@/lib/payrollStorage";
@@ -42,7 +43,7 @@ function resolveTargets(targets: PurgeTarget[], employees: StoredEmployee[]): Re
 function payrollPeriods(): string[] {
   const periods = new Set<string>([currentPeriodKey(), ...listGooglePayrollPeriods()]);
   try {
-    const runs = JSON.parse(localStorage.getItem("erp_payroll_runs_v1") || "{}") as Record<string, unknown>;
+    const runs = readBusinessObject<Record<string, unknown>>("erp_payroll_runs_v1", {});
     for (const key of Object.keys(runs || {})) periods.add(key);
   } catch {
     /* كشوف تالفة ما توقفش الحذف */

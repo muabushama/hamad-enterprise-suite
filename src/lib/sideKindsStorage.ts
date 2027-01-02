@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_side_kinds_v1";
 
@@ -26,7 +27,7 @@ export function loadSideKinds(): SideKind[] {
   const byId = new Map<string, SideKind>();
   for (const row of DEFAULT_SIDE_KINDS) byId.set(row.id, { ...row });
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SideKind>[];
       if (Array.isArray(parsed)) {
@@ -47,7 +48,7 @@ export function loadSideKinds(): SideKind[] {
 export function saveSideKinds(rows: SideKind[]) {
   const clean = rows.map(normalize).filter((row): row is SideKind => !!row);
   if (clean.length) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(clean));
+  void writeBusinessRaw(KEY, JSON.stringify(clean));
   try {
     window.dispatchEvent(new Event("erp-side-kinds-updated"));
   } catch {

@@ -30,6 +30,7 @@ import { addAccountingAudit } from "@/lib/accountingAudit";
 import { loadAccounts } from "@/lib/accounts";
 import { loadCustomers } from "@/lib/customersStorage";
 import { loadSuppliers } from "@/lib/suppliersStorage";
+import { useAccounts, useJournals } from "@/lib/db/queries";
 
 function formatCurrency(n: number): string {
   return `${n.toLocaleString("ar-EG")} ج.م`;
@@ -37,6 +38,8 @@ function formatCurrency(n: number): string {
 
 export default function JournalEntriesPage() {
   const { isAdmin, isHrStaff, displayEmail } = useAuth();
+  const journalsQuery = useJournals();
+  const accountsQuery = useAccounts();
   const [entries, setEntries] = useState<JournalEntry[]>(getJournalEntries());
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("all");
@@ -63,12 +66,20 @@ export default function JournalEntriesPage() {
   const customers = useMemo(() => loadCustomers(), []);
   const suppliers = useMemo(() => loadSuppliers(), []);
   const chartAccounts = useMemo(
-    () =>
-      loadAccounts()
+    () => {
+      const list = (accountsQuery.data?.rows as Array<{ isActive?: boolean; isHidden?: boolean; code: string }> | undefined) ?? loadAccounts();
+      return list
         .filter((a) => a.isActive && !a.isHidden)
-        .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })),
-    []
+        .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+    },
+    [accountsQuery.data],
   );
+
+  useEffect(() => {
+    if (journalsQuery.data?.rows) {
+      setEntries(journalsQuery.data.rows as JournalEntry[]);
+    }
+  }, [journalsQuery.data]);
 
   const refresh = () => {
     setEntries(getJournalEntries());

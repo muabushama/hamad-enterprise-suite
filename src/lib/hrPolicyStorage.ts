@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_hr_policy_v1";
 
 export type HolidayKind = "eid-fitr" | "eid-adha" | "seasonal" | "custom";
@@ -111,7 +112,7 @@ export function normalizeHrPolicy(raw: Partial<HrPolicy>): HrPolicy {
 
 export function loadHrPolicy(): HrPolicy {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return { ...DEFAULT_POLICY };
     const p = JSON.parse(raw) as Partial<HrPolicy>;
     return normalizeHrPolicy(p);
@@ -122,7 +123,7 @@ export function loadHrPolicy(): HrPolicy {
 
 export function saveHrPolicy(p: HrPolicy) {
   const n = normalizeHrPolicy(p);
-  localStorage.setItem(KEY, JSON.stringify(n));
+  void writeBusinessRaw(KEY, JSON.stringify(n));
 }
 
 export function nextHolidayPeriodId(existing: CompanyHolidayPeriod[]): string {

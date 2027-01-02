@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_shifts_v1";
 
@@ -20,7 +21,7 @@ export const DEFAULT_SHIFTS: WorkShift[] = [
 
 export function loadShifts(fallback: WorkShift[] = DEFAULT_SHIFTS): WorkShift[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const p = JSON.parse(raw) as WorkShift[];
     return Array.isArray(p) ? p : isSeedDataDisabled() ? [] : fallback;
@@ -32,7 +33,7 @@ export function loadShifts(fallback: WorkShift[] = DEFAULT_SHIFTS): WorkShift[] 
 export function saveShifts(rows: WorkShift[]): boolean {
   if (rows.length > 0) markSystemDataActive();
   try {
-    localStorage.setItem(KEY, JSON.stringify(rows));
+    void writeBusinessRaw(KEY, JSON.stringify(rows));
     return true;
   } catch {
     return false;

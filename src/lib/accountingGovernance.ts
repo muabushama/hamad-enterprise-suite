@@ -2,6 +2,7 @@ const SETTINGS_KEY = "erp_accounting_governance_v2";
 const CLOSINGS_KEY = "erp_accounting_closings_v1";
 
 import { syncOperationMapFromChart } from "@/lib/accountingOperations";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export type AccountingRole =
   | "creator"
@@ -135,7 +136,7 @@ function isIncompleteOperationMap(map: Partial<OperationAccountMap>): boolean {
 
 export function loadAccountingGovernance(): AccountingGovernanceSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = readBusinessRaw(SETTINGS_KEY);
     if (!raw) {
       const defaults = defaultSettings;
       const synced = { ...defaults, operationMap: syncOperationMapFromChart(defaults.operationMap) };
@@ -162,17 +163,17 @@ export function loadAccountingGovernance(): AccountingGovernanceSettings {
 }
 
 export function saveAccountingGovernance(s: AccountingGovernanceSettings) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  void writeBusinessRaw(SETTINGS_KEY, JSON.stringify(s));
 }
 
 export function resetAccountingGovernanceToDefaults(): AccountingGovernanceSettings {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(defaultSettings));
+  void writeBusinessRaw(SETTINGS_KEY, JSON.stringify(defaultSettings));
   return defaultSettings;
 }
 
 export function loadClosings(): AccountingClosingSnapshot[] {
   try {
-    const raw = localStorage.getItem(CLOSINGS_KEY);
+    const raw = readBusinessRaw(CLOSINGS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as AccountingClosingSnapshot[];
     return Array.isArray(parsed) ? parsed : [];
@@ -182,7 +183,7 @@ export function loadClosings(): AccountingClosingSnapshot[] {
 }
 
 export function saveClosings(rows: AccountingClosingSnapshot[]) {
-  localStorage.setItem(CLOSINGS_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(CLOSINGS_KEY, JSON.stringify(rows));
 }
 
 export function isDateLocked(date: string): boolean {

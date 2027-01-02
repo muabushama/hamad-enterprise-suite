@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_performance_adjustments_v1";
 
 export type PerformanceAdjustment = {
@@ -19,7 +20,7 @@ function newId() {
 
 export function loadPerformanceAdjustments(): PerformanceAdjustment[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PerformanceAdjustment[];
     return Array.isArray(parsed) ? parsed : [];
@@ -29,7 +30,7 @@ export function loadPerformanceAdjustments(): PerformanceAdjustment[] {
 }
 
 export function savePerformanceAdjustments(rows: PerformanceAdjustment[]) {
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function addPerformanceAdjustment(

@@ -1,8 +1,9 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_device_bind_enforce_v1";
 
 export function isDeviceBindEnforced(): boolean {
   try {
-    return localStorage.getItem(KEY) === "true";
+    return readBusinessRaw(KEY) === "true";
   } catch {
     return false;
   }
@@ -10,7 +11,7 @@ export function isDeviceBindEnforced(): boolean {
 
 export function setDeviceBindEnforced(on: boolean) {
   try {
-    localStorage.setItem(KEY, on ? "true" : "false");
+    void writeBusinessRaw(KEY, on ? "true" : "false");
   } catch {
     /* ignore */
   }

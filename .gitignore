@@ -38,3 +38,8 @@ dist-ssr
 .dev.vars
 .supabase-db-password
 supabase/.temp/
+
+# Relational cutover dumps (may contain live business data)
+docs/relational-migration/backups/
+docs/relational-migration/live-snapshot.json
+scripts/etl/fixtures/representative-snapshot.json

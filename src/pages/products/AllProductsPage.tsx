@@ -15,7 +15,7 @@ import {
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { applyCatalogSheetBuffer, downloadCatalogXlsx } from "@/lib/productCatalogSheetIo";
-import { flushCloudSyncNow } from "@/lib/cloudSync";
+import { useCatalog } from "@/lib/db/queries";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { toast } from "sonner";
@@ -53,6 +53,7 @@ export default function AllProductsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const fileRef = useRef<HTMLInputElement>(null);
+  const catalogQuery = useCatalog();
   const [tick, setTick] = useState(0);
   const [importing, setImporting] = useState(false);
   const [deleteItem, setDeleteItem] = useState<CatalogProduct | null>(null);
@@ -85,7 +86,10 @@ export default function AllProductsPage() {
     }
   }, [viewMode]);
 
-  const catalog = useMemo(() => loadCatalog(DEFAULT_CATALOG), [tick]);
+  const catalog = useMemo(
+    () => (catalogQuery.data?.rows as CatalogProduct[] | undefined) ?? loadCatalog(DEFAULT_CATALOG),
+    [catalogQuery.data, tick],
+  );
   const report = useMemo(() => buildInventoryReport(filters, catalog), [filters, catalog]);
   const reportById = useMemo(
     () => new Map(report.rows.map((r) => [r.id, r] as const)),
@@ -126,7 +130,6 @@ export default function AllProductsPage() {
     setImporting(true);
     try {
       const result = applyCatalogSheetBuffer(await file.arrayBuffer());
-      void flushCloudSyncNow().catch(() => {});
       const ok: string[] = [];
       if (result.added) ok.push(`أُضيف ${result.added.toLocaleString("ar-EG")}`);
       if (result.updated) ok.push(`اتحدّث ${result.updated.toLocaleString("ar-EG")}`);

@@ -1,7 +1,7 @@
-import { flushCloudSyncNow, pinLocalSyncKey } from "@/lib/cloudSync";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 import { isPermissionLeaveName, isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_leaves_v1";
 export const LEAVES_KEY = KEY;
@@ -184,7 +184,7 @@ export function leaveIdEq(left: unknown, right: unknown) {
 
 export function loadLeaves(): LeaveRecord[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as LeaveRecord[];
     if (!Array.isArray(p)) return [];
@@ -238,7 +238,7 @@ export function saveLeaves(rows: LeaveRecord[]) {
     "5",
     "6",
   ]);
-  localStorage.setItem(KEY, JSON.stringify(stamped));
+  void writeBusinessRaw(KEY, JSON.stringify(stamped));
   try {
     window.setTimeout(() => {
       try {
@@ -254,6 +254,4 @@ export function saveLeaves(rows: LeaveRecord[]) {
 
 export function persistLeaves(rows: LeaveRecord[]) {
   saveLeaves(rows);
-  pinLocalSyncKey(LEAVES_KEY);
-  void flushCloudSyncNow().catch(() => {});
 }

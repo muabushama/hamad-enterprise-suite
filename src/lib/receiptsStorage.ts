@@ -1,5 +1,6 @@
 import { DEFAULT_COLUMN_NAME } from "@/lib/warehouses";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_receipts_v1";
 
@@ -94,7 +95,7 @@ function normalizeReceipt(r: Partial<ReceiptRow> & { columnName?: string }): Rec
 
 export function loadReceipts(fallback: ReceiptRow[] = DEFAULT_RECEIPTS): ReceiptRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const p = JSON.parse(raw) as Partial<ReceiptRow>[];
     if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : fallback;
@@ -118,9 +119,9 @@ export function nextReceiptId(existing: ReceiptRow[] = loadReceipts([])): string
 export function saveReceipts(rows: ReceiptRow[]) {
   if (rows.length > 0) markSystemDataActive();
   const serialized = JSON.stringify(rows.map((row) => normalizeReceipt(row)));
-  if (localStorage.getItem(KEY) === serialized) return;
+  if (readBusinessRaw(KEY) === serialized) return;
   try {
-    localStorage.setItem(KEY, serialized);
+    void writeBusinessRaw(KEY, serialized);
   } catch (error) {
     console.warn("[receipts] failed to persist", error);
     throw error;

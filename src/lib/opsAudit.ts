@@ -1,5 +1,6 @@
 import { readDemoSession } from "@/lib/demoAuth";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const OPS_AUDIT_KEY = "erp_ops_audit_v1";
 export const ERP_OPS_AUDIT_EVENT = "erp-ops-audit-updated";
@@ -38,7 +39,7 @@ export function resolveOpsActor(explicit?: string): string {
 
 export function loadOpsAudit(): OpsAuditRow[] {
   try {
-    const raw = localStorage.getItem(OPS_AUDIT_KEY);
+    const raw = readBusinessRaw(OPS_AUDIT_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as OpsAuditRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -57,7 +58,7 @@ function emitAuditChanged() {
 
 function saveOpsAudit(rows: OpsAuditRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(OPS_AUDIT_KEY, JSON.stringify(rows.slice(0, MAX_ROWS)));
+  void writeBusinessRaw(OPS_AUDIT_KEY, JSON.stringify(rows.slice(0, MAX_ROWS)));
   emitAuditChanged();
 }
 

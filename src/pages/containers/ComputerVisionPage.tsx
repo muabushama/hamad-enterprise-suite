@@ -51,6 +51,7 @@ import {
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
 import { fmtKg } from "@/lib/container/units";
+import { useCatalog } from "@/lib/db/queries";
 
 type Slot = {
   view: MeasurementView;
@@ -73,7 +74,8 @@ export default function ComputerVisionPage() {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [result, setResult] = useState<MeasurementResult | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [catalog, setCatalog] = useState<CatalogProduct[]>(() => loadCatalog());
+  const catalogQuery = useCatalog();
+  const catalog = (catalogQuery.data?.rows as CatalogProduct[] | undefined) ?? loadCatalog();
   const [targetId, setTargetId] = useState<string>("");
   const [weightKg, setWeightKg] = useState<string>("");
   const imageInput = useRef<HTMLInputElement>(null);
@@ -85,7 +87,8 @@ export default function ComputerVisionPage() {
     return mmPerPixelFromReference(slot.reference[0], slot.reference[1], refRealMm(slot));
   };
 
-  const target = useMemo(() => catalog.find((p) => p.id === targetId) ?? null, [catalog, targetId]);
+  const hydratedCatalog = catalog;
+  const target = useMemo(() => hydratedCatalog.find((p) => p.id === targetId) ?? null, [hydratedCatalog, targetId]);
   const targetBox = useMemo(() => (target ? resolveProductBox(target) : null), [target]);
 
   /* ------------------------------ رفع الصور ------------------------------ */
@@ -207,7 +210,7 @@ export default function ComputerVisionPage() {
       return;
     }
     const w = Number(weightKg);
-    const rows = catalog.map((p) =>
+    const rows = hydratedCatalog.map((p) =>
       p.id === target.id
         ? {
             ...p,
@@ -222,7 +225,6 @@ export default function ComputerVisionPage() {
         : p
     );
     saveCatalog(rows);
-    setCatalog(rows);
     toast.success(`تم تحديث أبعاد «${target.nameAr}» — ${describeMeasurement(result)}`);
   };
 
@@ -515,7 +517,7 @@ export default function ComputerVisionPage() {
                     <SelectValue placeholder="اختر المنتج" />
                   </SelectTrigger>
                   <SelectContent>
-                    {catalog.slice(0, 400).map((p) => (
+                    {hydratedCatalog.slice(0, 400).map((p) => (
                       <SelectItem key={p.id} value={p.id}>
                         {p.nameAr} — {p.sku ?? p.id}
                       </SelectItem>

@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_accounting_audit_v1";
 
 export type AccountingAuditRow = {
@@ -13,7 +14,7 @@ export type AccountingAuditRow = {
 
 export function loadAccountingAudit(): AccountingAuditRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as AccountingAuditRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -29,7 +30,7 @@ export function addAccountingAudit(row: Omit<AccountingAuditRow, "id" | "at">) {
     id: `AA-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     at: new Date().toISOString(),
   };
-  localStorage.setItem(KEY, JSON.stringify([newRow, ...current]));
+  void writeBusinessRaw(KEY, JSON.stringify([newRow, ...current]));
   return newRow;
 }
 

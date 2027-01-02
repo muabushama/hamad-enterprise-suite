@@ -15,6 +15,7 @@ import { loadAccountingGovernance } from "@/lib/accountingGovernance";
 import { enrichJournalLines, resolveAccountLine, validateJournalLines } from "@/lib/accountingOperations";
 import { upsertPosInvoiceDoc, POS_PAYMENT_LABELS, type PosPaymentMethod } from "@/lib/posInvoicesStorage";
 import { upsertSalesInvoiceRow, type SalesInvoiceRow } from "@/lib/salesInvoicesStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const TREASURY_TX_KEY = "erp_treasury_transactions_v1";
 
@@ -53,7 +54,7 @@ export function assertPosStockLines(items: InvoiceStockLine[]) {
 
 export function loadTreasuryTransactions(): TreasuryInboundRow[] {
   try {
-    const raw = localStorage.getItem(TREASURY_TX_KEY);
+    const raw = readBusinessRaw(TREASURY_TX_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as TreasuryInboundRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -64,7 +65,7 @@ export function loadTreasuryTransactions(): TreasuryInboundRow[] {
 
 export function appendTreasuryInbound(row: TreasuryInboundRow) {
   const rows = loadTreasuryTransactions();
-  localStorage.setItem(TREASURY_TX_KEY, JSON.stringify([row, ...rows.filter((r) => r.id !== row.id)]));
+  void writeBusinessRaw(TREASURY_TX_KEY, JSON.stringify([row, ...rows.filter((r) => r.id !== row.id)]));
 }
 
 function persistPosInvoice(invoice: SalesInvoiceRow) {

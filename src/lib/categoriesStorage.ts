@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const TREE_KEY = "erp_categories_tree_v2";
 const LEGACY_KEY = "erp_categories_tree_v1";
@@ -155,12 +156,12 @@ function migrateLegacyLeaves(leaves: CategoryLeaf[]): CategoryNode[] {
 
 export function loadCategoryTree(): CategoryNode[] {
   try {
-    const raw = localStorage.getItem(TREE_KEY);
+    const raw = readBusinessRaw(TREE_KEY);
     if (raw) {
       const p = JSON.parse(raw) as CategoryNode[];
       if (Array.isArray(p)) return p.map(normalizeNode);
     }
-    const legacyRaw = localStorage.getItem(LEGACY_KEY);
+    const legacyRaw = readBusinessRaw(LEGACY_KEY);
     if (legacyRaw) {
       const leaves = JSON.parse(legacyRaw) as CategoryLeaf[];
       if (Array.isArray(leaves) && leaves.length) {
@@ -177,7 +178,7 @@ export function loadCategoryTree(): CategoryNode[] {
 
 export function saveCategoryTree(tree: CategoryNode[]) {
   if (tree.length > 0) markSystemDataActive();
-  localStorage.setItem(TREE_KEY, JSON.stringify(tree.map(normalizeNode)));
+  void writeBusinessRaw(TREE_KEY, JSON.stringify(tree.map(normalizeNode)));
 }
 
 /** @deprecated استخدم loadCategoryTree */
@@ -187,7 +188,7 @@ export function loadCategories(): CategoryLeaf[] {
 
 /** @deprecated */
 export function saveCategories(rows: CategoryLeaf[]) {
-  localStorage.setItem(LEGACY_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(LEGACY_KEY, JSON.stringify(rows));
 }
 
 export function categoryPathFromId(tree: CategoryNode[], id: string): string {

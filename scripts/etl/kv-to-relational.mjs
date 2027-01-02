@@ -13,12 +13,19 @@ function arg(name, fallback = "") {
   return i >= 0 ? String(process.argv[i + 1] || "") : fallback;
 }
 
-function assertIsolatedUrl(url) {
+function assertDatabaseUrl(url, allowLive = false) {
   const u = new URL(url);
   const host = u.hostname;
-  if (!["127.0.0.1", "localhost", "::1"].includes(host)) {
-    throw new Error(`ETL refuses non-isolated host: ${host}`);
+  if (["127.0.0.1", "localhost", "::1"].includes(host)) return;
+  if (
+    allowLive &&
+    (host.includes("zqaujjvipypanhushgjw") ||
+      host.endsWith(".supabase.com") ||
+      host.endsWith(".pooler.supabase.com"))
+  ) {
+    return;
   }
+  throw new Error(`ETL refuses host: ${host}`);
 }
 
 function parseJson(value) {
@@ -80,6 +87,53 @@ const ARCHIVE_KEYS = new Set([
   "erp_payroll_annual_incentives_v1",
 ]);
 
+const TABLE_COLUMNS = JSON.parse(
+  fs.readFileSync(path.join(process.cwd(), "src", "lib", "db", "table-columns.json"), "utf8"),
+);
+const CHILD_SKIP = new Set([
+  "id",
+  "code",
+  "children",
+  "invoiceItems",
+  "items",
+  "lines",
+  "rows",
+  "barcodes",
+  "saleUnits",
+  "supplierLinks",
+  "brandLinks",
+  "prices",
+  "comboLines",
+  "assemblyLines",
+  "salePrices",
+  "purchasePrices",
+  "tierPrices",
+  "tierPurchasePrices",
+  "colorVariants",
+  "branchStocks",
+  "loginPassword",
+  "loginPasswordHash",
+  "password",
+  "passwordHash",
+]);
+
+function camelToSnake(key) {
+  return String(key).replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
+}
+
+function leftoverExtra(table, rec, mapped = {}) {
+  const cols = new Set(TABLE_COLUMNS[table]?.columns || []);
+  const extra = {};
+  for (const [key, value] of Object.entries(rec || {})) {
+    if (value == null || CHILD_SKIP.has(key)) continue;
+    const snake = camelToSnake(key);
+    if (["workspace_id", "created_at", "updated_at", "deleted_at"].includes(snake)) continue;
+    if (cols.has(snake) || Object.prototype.hasOwnProperty.call(mapped, snake)) continue;
+    extra[key] = value;
+  }
+  return extra;
+}
+
 const SKIP_KEYS = new Set([
   "erp_products_all_view_v1",
   "erp_kpi_board_view_v1",
@@ -92,8 +146,8 @@ const SKIP_KEYS = new Set([
   "erp_hr_reset_v20261001",
 ]);
 
-export async function runEtl({ connectionString, snapshot, workspace }) {
-  assertIsolatedUrl(connectionString);
+export async function runEtl({ connectionString, snapshot, workspace, allowLive = false }) {
+  assertDatabaseUrl(connectionString, allowLive);
   const client = new Client({ connectionString });
   await client.connect();
   await client.query("SELECT set_config('erp.rpc_write', 'on', false)");
@@ -126,8 +180,13 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
     }
 
     async function upsert(table, id, cols) {
-      const keys = Object.keys(cols);
-      const values = keys.map((k) => cols[k]);
+      const allowed = new Set(TABLE_COLUMNS[table]?.columns || []);
+      const filtered = {};
+      for (const [key, value] of Object.entries(cols)) {
+        if (!allowed.size || allowed.has(key)) filtered[key] = value;
+      }
+      const keys = Object.keys(filtered);
+      const values = keys.map((k) => filtered[k]);
       const placeholders = keys.map((_, i) => `$${i + 3}`);
       const updates = keys.map((k) => `${k} = EXCLUDED.${k}`).join(", ");
       await client.query(
@@ -162,7 +221,7 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
       if (!row?.id) continue;
       await upsert("erp_units", String(row.id), {
         name: text(row.name) || String(row.id),
-        extra: row,
+        extra: leftoverExtra("erp_units", row, { name: true }),
         deleted_at: deletedIds.has(String(row.id)) ? new Date().toISOString() : null,
       });
     }
@@ -189,7 +248,7 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
           parent_id: parent,
           code: text(node.code),
           name: text(node.name) || String(node.id),
-          extra: node,
+          extra: leftoverExtra("erp_categories", node, { parent_id: true, code: true, name: true }),
           deleted_at: deletedIds.has(String(node.id)) ? new Date().toISOString() : null,
         });
         if (Array.isArray(node.children)) await walkCats(node.children, String(node.id));
@@ -213,7 +272,7 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
         code: text(row.code) || String(row.id),
         name: text(row.name) || String(row.id),
         location: text(row.location),
-        metadata: row,
+        metadata: leftoverExtra("erp_activity_branches", row, { code: true, name: true, location: true }),
       });
     }
 
@@ -241,31 +300,68 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
           phone: text(row.phone),
           email: text(row.email),
           opening_balance: money(row.openingBalance ?? row.opening_balance),
-          extra: row,
+          extra: leftoverExtra("erp_parties", row, {
+            kind: true,
+            name: true,
+            phone: true,
+            email: true,
+            opening_balance: true,
+          }),
           deleted_at: deletedIds.has(String(row.id)) ? new Date().toISOString() : null,
         });
       }
     }
 
     const catalog = asArray(byKey.get("erp_product_catalog_v1"));
+    const catalogIds = new Set();
     for (const row of catalog) {
       if (!row?.id) continue;
+      catalogIds.add(String(row.id));
       const image = text(row.imageUrl || row.image_url);
       let imageUrl = image;
       if (image && image.startsWith("data:")) {
         imageUrl = null;
         await except("erp_product_catalog_v1", row.id, "data_url_image", { skipped: true });
       }
-      await upsert("erp_products", String(row.id), {
+      const productCols = {
         sku: text(row.sku),
         warehouse_sku: text(row.warehouseSku || row.warehouse_sku),
         name_ar: text(row.nameAr || row.name_ar || row.name) || String(row.id),
         name_en: text(row.nameEn || row.name_en),
         opening_qty: money(row.openingQty ?? row.opening_qty),
         image_url: imageUrl,
-        extra: row,
+        extra: leftoverExtra("erp_products", row, {
+          sku: true,
+          warehouse_sku: true,
+          name_ar: true,
+          name_en: true,
+          opening_qty: true,
+          image_url: true,
+        }),
         deleted_at: deletedIds.has(String(row.id)) ? new Date().toISOString() : null,
-      });
+      };
+      await upsert("erp_products", String(row.id), productCols);
+      const pid = String(row.id);
+      for (const code of row.barcodes || []) {
+        const barcode = text(code);
+        if (!barcode) continue;
+        await client.query(
+          `INSERT INTO public.erp_product_barcodes (workspace_id, product_id, barcode)
+           VALUES ($1,$2,$3)
+           ON CONFLICT DO NOTHING`,
+          [workspace, pid, barcode],
+        );
+      }
+      let su = 0;
+      for (const unit of row.saleUnits || []) {
+        su += 1;
+        await client.query(
+          `INSERT INTO public.erp_product_sale_units (workspace_id, id, product_id, unit_name, pieces_per_unit)
+           VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (workspace_id, id) DO UPDATE SET unit_name = EXCLUDED.unit_name, pieces_per_unit = EXCLUDED.pieces_per_unit`,
+          [workspace, String(unit.id || `${pid}-SU${su}`), pid, text(unit.name || unit.unitName) || "قطعة", money(unit.piecesPerUnit ?? unit.pieces_per_unit ?? 1)],
+        );
+      }
     }
 
     const invoiceBag = new Map();
@@ -305,7 +401,20 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
         total: money(row.total ?? row.subtotal) - money(row.discount),
         amount_display: text(row.amount),
         paid_amount: money(row.paidAmount),
-        extra: row,
+        extra: leftoverExtra("erp_invoices", row, {
+          channel: true,
+          doc_kind: true,
+          party_name: true,
+          type: true,
+          doc_date: true,
+          status: true,
+          confirmed: true,
+          subtotal: true,
+          discount: true,
+          total: true,
+          amount_display: true,
+          paid_amount: true,
+        }),
         deleted_at: deletedIds.has(id) ? new Date().toISOString() : null,
       });
       const items = Array.isArray(row.invoiceItems) ? row.invoiceItems : [];
@@ -313,17 +422,28 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
       for (const item of items) {
         n += 1;
         const lid = `${id}-L${n}`;
+        const pid = text(item.productId);
         await upsert("erp_invoice_lines", lid, {
           invoice_id: id,
           line_no: n,
-          product_id: text(item.productId),
+          product_id: pid && catalogIds.has(pid) ? pid : null,
           sku: text(item.sku || item.productId),
           name: text(item.name),
           qty: money(item.qty),
           unit: text(item.unit),
           unit_price: money(item.price || item.unitPrice),
           line_total: money(item.total || item.lineTotal),
-          extra: item,
+          extra: leftoverExtra("erp_invoice_lines", item, {
+            invoice_id: true,
+            line_no: true,
+            product_id: true,
+            sku: true,
+            name: true,
+            qty: true,
+            unit: true,
+            unit_price: true,
+            line_total: true,
+          }),
         });
       }
     }
@@ -369,7 +489,7 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
       await upsert("erp_stock_lots", String(row.id), {
         sku: text(row.productCode || row.sku) || String(row.id),
         qty: money(row.qty),
-        extra: row,
+        extra: leftoverExtra("erp_stock_lots", row, { sku: true, qty: true }),
       });
     }
 
@@ -381,7 +501,12 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
         position: text(row.position),
         status: text(row.status),
         login_email: text(row.loginEmail),
-        extra: { ...row, loginPassword: undefined, loginPasswordHash: undefined },
+        extra: leftoverExtra("erp_employees", { ...row, loginPassword: undefined, loginPasswordHash: undefined }, {
+          name: true,
+          position: true,
+          status: true,
+          login_email: true,
+        }),
         deleted_at: deletedIds.has(String(row.id)) ? new Date().toISOString() : null,
       });
       if (row.loginPasswordHash || row.loginPassword) {
@@ -410,7 +535,12 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
         login_email: text(row.loginEmail),
         permissions: row.permissions || {},
         access_scope: row.accessScope || {},
-        extra: { ...row, loginPassword: undefined, loginPasswordHash: undefined },
+        extra: leftoverExtra("erp_hr_staff_accounts", { ...row, loginPassword: undefined, loginPasswordHash: undefined }, {
+          name: true,
+          login_email: true,
+          permissions: true,
+          access_scope: true,
+        }),
       });
       if (row.loginPasswordHash || row.loginPassword) {
         stats.secrets += 1;
@@ -442,7 +572,12 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
         session_date: dateish(row.date || row.sessionDate) || "2026-01-01",
         status: text(row.status),
         check_in: text(row.checkIn),
-        extra: row,
+        extra: leftoverExtra("erp_attendance", row, {
+          employee_id: true,
+          session_date: true,
+          status: true,
+          check_in: true,
+        }),
       });
     }
 
@@ -495,7 +630,14 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
         reference_type: text(row.referenceType),
         status: text(row.status) || "posted",
         party_name: text(row.partyName),
-        extra: row,
+        extra: leftoverExtra("erp_journal_entries", row, {
+          entry_date: true,
+          description: true,
+          reference: true,
+          reference_type: true,
+          status: true,
+          party_name: true,
+        }),
       });
       let n = 0;
       for (const line of row.lines || []) {
@@ -550,14 +692,15 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
     async function importDocs(key, table, mapRow) {
       for (const row of asArray(byKey.get(key))) {
         if (!row?.id) continue;
-        const mapped = mapRow ? mapRow(row) : { extra: row };
+        const mapped = mapRow ? mapRow(row) : {};
+        const { extra: _ignore, ...rest } = mapped;
         await upsertSafe(
           table,
           String(row.id),
           {
-            extra: row,
+            ...rest,
+            extra: leftoverExtra(table, row, rest),
             deleted_at: deletedIds.has(String(row.id)) ? new Date().toISOString() : null,
-            ...mapped,
           },
           key,
         );
@@ -578,7 +721,7 @@ export async function runEtl({ connectionString, snapshot, workspace }) {
       stats.rows += 1;
     }
 
-    const named = (row) => ({ name: text(row.name) || String(row.id), extra: row });
+    const named = (row) => ({ name: text(row.name) || String(row.id) });
     await importDocs("erp_side_kinds_v1", "erp_side_kinds", named);
     await importDocs("erp_supplier_groups_v1", "erp_supplier_groups", named);
     await importDocs("erp_warehouse_layouts_v1", "erp_warehouse_layouts", named);
@@ -883,11 +1026,12 @@ if (import.meta.url === `file://${process.argv[1].replaceAll("\\", "/")}` || pro
   const database = arg("--database", process.env.ETL_DATABASE_URL || "");
   const file = arg("--file");
   const workspace = arg("--workspace", "eltemna-group");
+  const allowLive = process.argv.includes("--allow-live");
   if (!database || !file) {
-    console.error("Usage: node scripts/etl/kv-to-relational.mjs --database postgres://... --file snapshot.json --workspace eltemna-group");
+    console.error("Usage: node scripts/etl/kv-to-relational.mjs --database postgres://... --file snapshot.json --workspace eltemna-group [--allow-live]");
     process.exit(1);
   }
   const snapshot = JSON.parse(fs.readFileSync(file, "utf8"));
-  const stats = await runEtl({ connectionString: database, snapshot, workspace });
+  const stats = await runEtl({ connectionString: database, snapshot, workspace, allowLive });
   console.log(JSON.stringify(stats, null, 2));
 }

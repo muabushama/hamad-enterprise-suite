@@ -1,6 +1,7 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { isTimeOffLeaveName } from "@/lib/leaveTypesStorage";
 import type { LeaveRecord } from "@/lib/leavesStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_time_allowance_v1";
 
@@ -17,7 +18,7 @@ export type TimeAllowanceOverride = {
 
 function loadAll(): TimeAllowanceOverride[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as TimeAllowanceOverride[];
     return Array.isArray(p) ? p : [];
@@ -28,7 +29,7 @@ function loadAll(): TimeAllowanceOverride[] {
 
 function saveAll(rows: TimeAllowanceOverride[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function getTimeAllowanceOverride(employeeId: string, periodKey: string): TimeAllowanceOverride | undefined {

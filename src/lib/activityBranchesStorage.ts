@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import {
   loadWarehouses,
   saveWarehouses,
@@ -54,7 +55,7 @@ function normalizeBranch(b: Partial<ActivityBranch> & { id?: string }): Activity
 
 export function loadActivityBranches(): ActivityBranch[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : SEED.map(normalizeBranch);
     const p = JSON.parse(raw) as Partial<ActivityBranch>[];
     if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : SEED.map(normalizeBranch);
@@ -66,7 +67,7 @@ export function loadActivityBranches(): ActivityBranch[] {
 
 export function saveActivityBranches(rows: ActivityBranch[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows.map(normalizeBranch)));
+  void writeBusinessRaw(KEY, JSON.stringify(rows.map(normalizeBranch)));
   try {
     window.dispatchEvent(new Event("erp-activity-branches-updated"));
   } catch {

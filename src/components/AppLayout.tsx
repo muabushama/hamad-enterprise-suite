@@ -23,6 +23,7 @@ import { CloudSyncBridge } from "@/components/CloudSyncBridge";
 import { isTemnaMobileApp, setMobileHeavySync } from "@/lib/mobileAppShell";
 import { SiteFooter } from "@/components/SiteFooter";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import { readBusinessRaw } from "@/lib/erpStore";
 
 const AiFloatingChat = lazy(() =>
   import("@/components/ai/AiFloatingChat").then((m) => ({ default: m.AiFloatingChat })),
@@ -111,7 +112,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   useEffect(() => {
     if (!isAuthenticated || isEmployeePortal || slimMobile) return;
     try {
-      const raw = localStorage.getItem("erp_inventory_v1");
+      const raw = readBusinessRaw("erp_inventory_v1");
       if (!raw) return;
       const rows = JSON.parse(raw) as { name?: string; qty?: number; minQty?: number; status?: string }[];
       if (!Array.isArray(rows)) return;

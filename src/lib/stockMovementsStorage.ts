@@ -4,6 +4,7 @@ import { loadCatalog } from "@/lib/productCatalogStorage";
 import { recomputeWarehouseOccupancy } from "@/lib/warehouseOccupancy";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import { writeLocalWithoutCloudPush } from "@/lib/cloudSync";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_stock_movements_v1";
 
@@ -68,7 +69,7 @@ function syncCatalogQtyAfterMove(sku: string) {
         writeLocalWithoutCloudPush("erp_product_catalog_v1", json);
       } catch {
         try {
-          localStorage.setItem("erp_product_catalog_v1", json);
+          void writeBusinessRaw("erp_product_catalog_v1", json);
         } catch {
           /* quota */
         }
@@ -130,7 +131,7 @@ let movementsMemo: { raw: string; rows: StockMovement[] } | null = null;
 
 export function loadStockMovements(): StockMovement[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
       movementsMemo = null;
       return [];
@@ -156,7 +157,7 @@ function notifyStockUpdated() {
 export function saveStockMovements(rows: StockMovement[]) {
   if (rows.length > 0) markSystemDataActive();
   movementsMemo = null;
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
   notifyStockUpdated();
 }
 

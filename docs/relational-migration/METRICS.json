@@ -1,11 +1,9 @@
 {
-  "measuredAt": "2027-01-02T03:38:01.467Z",
+  "measuredAt": "2027-01-02T04:16:54.218Z",
   "isolated": true,
-  "etlMs": 217,
-  "productsListMs": 2,
-  "invoicesListMs": 3,
-  "stockBalanceMs": 1,
-  "posCheckoutMs": 18,
-  "productsJsonBytes": 873,
-  "notes": "Isolated Docker Postgres + mini KV fixture. Production KV timings were not re-probed in this run."
+  "dataset": "representative-snapshot",
+  "etlRows": 209,
+  "exceptions": 0,
+  "productsListMs": 5,
+  "notes": "Isolated Docker Postgres + representative fixture (not production KV)."
 }

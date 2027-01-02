@@ -5,6 +5,7 @@ import { adjustCustomerWallet } from "@/lib/customersStorage";
 import { releaseSessionHolds } from "@/lib/salesHoldStorage";
 import type { InvoiceStockLine } from "@/lib/invoiceStockOps";
 import type { SalesInvoiceRow } from "@/lib/salesInvoicesStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_pos_discount_requests_v1";
 export const POS_DISCOUNT_REQUESTS_UPDATED_EVENT = "erp-pos-discount-requests-updated";
@@ -38,7 +39,7 @@ export function posDiscountNeedsApproval(discount: number, isAdmin: boolean): bo
 
 export function loadPosDiscountRequests(): PosDiscountRequest[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PosDiscountRequest[];
     return Array.isArray(parsed) ? parsed : [];
@@ -49,7 +50,7 @@ export function loadPosDiscountRequests(): PosDiscountRequest[] {
 
 export function savePosDiscountRequests(rows: PosDiscountRequest[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
   notify();
 }
 

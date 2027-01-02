@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_container_types_v1";
 
@@ -90,7 +91,7 @@ export const DEFAULT_CONTAINER_TYPES: ContainerType[] = [
 
 export function loadContainerTypes(): ContainerType[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return DEFAULT_CONTAINER_TYPES;
     const parsed = JSON.parse(raw) as ContainerType[];
     if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CONTAINER_TYPES;
@@ -102,7 +103,7 @@ export function loadContainerTypes(): ContainerType[] {
 
 export function saveContainerTypes(rows: ContainerType[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows.map(normalizeContainerType)));
+  void writeBusinessRaw(KEY, JSON.stringify(rows.map(normalizeContainerType)));
   try {
     window.dispatchEvent(new Event(CONTAINER_TYPES_EVENT));
   } catch {

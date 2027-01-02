@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/useAuth";
 import { ERP_ATTENDANCE_CHANGED_EVENT, loadAttendance, relinkAttendanceToEmployees } from "@/lib/attendanceStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
+import { useCachedErpRows } from "@/lib/db/queries";
 import { localIsoDate } from "@/lib/attendanceUtils";
 import { attendanceBelongsToEmployee } from "@/lib/attendanceMatch";
 import { useAttendanceServerRefresh } from "@/lib/hrDirectFetch";
@@ -33,9 +34,11 @@ export default function AttendanceTodayPage() {
   const status = (params.get("status") as TodayAttendanceStatus) || "present";
   const { isEmployeePortal, employeeId } = useAuth();
   useAttendanceServerRefresh(true);
+  const employees = useCachedErpRows("erp_employees_v1", DEFAULT_EMPLOYEES);
+  const attendanceRows = useCachedErpRows("erp_attendance_v2", []);
   useEffect(() => {
-    relinkAttendanceToEmployees(loadEmployees(DEFAULT_EMPLOYEES));
-  }, []);
+    relinkAttendanceToEmployees(employees);
+  }, [employees]);
   const [search, setSearch] = useState("");
   const [attendanceTick, setAttendanceTick] = useState(0);
 
@@ -63,8 +66,7 @@ export default function AttendanceTodayPage() {
   }, [todayIso]);
 
   const rows = useMemo(() => {
-    const employees = loadEmployees(DEFAULT_EMPLOYEES);
-    const attendance = loadAttendance();
+    const attendance = attendanceRows.length ? attendanceRows : loadAttendance();
     const shifts = loadShifts(DEFAULT_SHIFTS);
     const emp = employees.find((e) => e.id === employeeId);
     const visible =

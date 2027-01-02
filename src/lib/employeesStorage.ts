@@ -3,6 +3,7 @@ import { parseTombstoneMap, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 import { peekCommitted } from "@/lib/erpCommittedCache";
 import { loadPurgedEmployeeIds, normalizePurgedId } from "@/lib/hrPurgedEmployees";
 import type { WorkLocation } from "@/lib/workLocationsStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_employees_v1";
 export const ERP_EMPLOYEES_CHANGED_EVENT = "erp-employees-changed";
@@ -212,7 +213,7 @@ export function sanitizeEmployeesStorageValue(value: string): string {
 export function purgeDefaultSeedEmployeesFromStorage(): boolean {
   if (typeof localStorage === "undefined") return false;
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw) as StoredEmployee[];
     if (!Array.isArray(parsed)) return false;
@@ -220,8 +221,7 @@ export function purgeDefaultSeedEmployeesFromStorage(): boolean {
     if (next.length === parsed.length) return false;
     const json = JSON.stringify(next.map(normalizeSalaryField));
     employeesCacheRaw = undefined;
-    if (next.length === 0) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, json);
+    void writeBusinessRaw(KEY, json);
     if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
     return true;
   } catch {
@@ -240,7 +240,7 @@ export function resetEmployeesCache() {
 /** التخزين الفاضي = قائمة فاضية. الـ fallback التجريبي متعطل عشان ما يبوّظش البيانات أثناء التحميل */
 export function loadEmployees(_fallback: StoredEmployee[] = []): StoredEmployee[] {
   try {
-    const raw = peekCommitted(KEY) ?? (typeof localStorage === "undefined" ? null : localStorage.getItem(KEY));
+    const raw = readBusinessRaw(KEY);
     if (raw === employeesCacheRaw) return employeesCache;
     employeesCacheRaw = raw;
     if (!raw) {
@@ -278,7 +278,7 @@ export function saveEmployees(data: StoredEmployee[]): boolean {
       KEY,
       stamped.flatMap((emp) => [emp.id, emp.salaryCode || ""]),
     );
-    localStorage.setItem(KEY, JSON.stringify(stamped));
+    void writeBusinessRaw(KEY, JSON.stringify(stamped));
     if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
     return true;
   } catch {

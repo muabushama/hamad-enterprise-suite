@@ -7,6 +7,7 @@ import {
 } from "@/lib/payrollIslamStorage";
 import { fmtMoney, n } from "@/lib/islamPayrollEngine";
 import { logOps, resolveOpsActor } from "@/lib/opsAudit";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_payroll_advance_requests_v1";
 
@@ -165,7 +166,7 @@ function debtFromPlan(current: AdvanceRequest, resolved: ReturnType<typeof resol
 
 export function loadAdvanceRequests(): AdvanceRequest[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as AdvanceRequest[];
     if (!Array.isArray(p)) return [];
@@ -177,7 +178,7 @@ export function loadAdvanceRequests(): AdvanceRequest[] {
 
 export function saveAdvanceRequests(rows: AdvanceRequest[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function requestsForEmployee(employeeId: string): AdvanceRequest[] {

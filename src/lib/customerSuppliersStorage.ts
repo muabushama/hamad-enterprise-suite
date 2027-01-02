@@ -3,6 +3,7 @@ import type { CustomerCustomField } from "@/lib/customersStorage";
 import { customerArOpening, getCustomerOpening } from "@/lib/customersStorage";
 import { getSupplierOpeningEgp } from "@/lib/suppliersStorage";
 import { buildPartyLedger } from "@/lib/partyLedger";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_customer_suppliers_v1";
 
@@ -57,7 +58,7 @@ export type CustomerSupplier = {
 
 export function loadCustomerSuppliers(): CustomerSupplier[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as CustomerSupplier[];
     return Array.isArray(parsed) ? parsed : [];
@@ -68,7 +69,7 @@ export function loadCustomerSuppliers(): CustomerSupplier[] {
 
 export function saveCustomerSuppliers(rows: CustomerSupplier[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextCustomerSupplierId(rows: CustomerSupplier[]): string {

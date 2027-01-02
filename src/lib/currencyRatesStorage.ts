@@ -1,5 +1,6 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadAccountingGovernance, saveAccountingGovernance } from "@/lib/accountingGovernance";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const CURRENCY_RATES_KEY = "erp_currency_rates_v1";
 
@@ -51,7 +52,7 @@ function normalize(row: Partial<CurrencyRate>): CurrencyRate | null {
 
 export function loadCurrencyRates(): CurrencyRate[] {
   try {
-    const raw = localStorage.getItem(CURRENCY_RATES_KEY);
+    const raw = readBusinessRaw(CURRENCY_RATES_KEY);
     if (!raw) return isSeedDataDisabled() ? [] : [...DEFAULT_CURRENCY_RATES];
     const parsed = JSON.parse(raw) as Partial<CurrencyRate>[];
     if (!Array.isArray(parsed) || !parsed.length) {
@@ -66,7 +67,7 @@ export function loadCurrencyRates(): CurrencyRate[] {
 export function saveCurrencyRates(rows: CurrencyRate[]) {
   const clean = rows.map(normalize).filter(Boolean) as CurrencyRate[];
   if (clean.length > 0) markSystemDataActive();
-  localStorage.setItem(CURRENCY_RATES_KEY, JSON.stringify(clean));
+  void writeBusinessRaw(CURRENCY_RATES_KEY, JSON.stringify(clean));
   syncCurrencyRatesToAccounting(clean);
 }
 

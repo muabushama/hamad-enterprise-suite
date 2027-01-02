@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { sortParticipantPair } from "@/lib/chatIdentity";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 /** جداول المحادثة قد لا تكون في types المولّدة بعد */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,7 +36,7 @@ type LocalStore = {
 
 function readLocal(): LocalStore {
   try {
-    const raw = localStorage.getItem(LOCAL_KEY);
+    const raw = readBusinessRaw(LOCAL_KEY);
     if (!raw) return { conversations: [], messages: [] };
     const parsed = JSON.parse(raw) as Partial<LocalStore> | null;
     return {
@@ -48,7 +49,7 @@ function readLocal(): LocalStore {
 }
 
 function writeLocal(store: LocalStore) {
-  localStorage.setItem(LOCAL_KEY, JSON.stringify(store));
+  void writeBusinessRaw(LOCAL_KEY, JSON.stringify(store));
   try {
     new BroadcastChannel(CHANNEL_NAME).postMessage({ type: "update" });
   } catch {

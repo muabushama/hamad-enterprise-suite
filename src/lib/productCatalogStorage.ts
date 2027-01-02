@@ -4,6 +4,7 @@ import { isUnplacedLocation } from "@/lib/placementLocation";
 import { productDeleteBlockers } from "@/lib/referenceGuards";
 import { addTombstoneIds, isIdTombstoned, stampChangedArrayItems, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 import { peekCommitted, putCommitted } from "@/lib/erpCommittedCache";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_product_catalog_v1";
 const LAST_GOOD_KEY = "erp_product_catalog_last_good_v1";
@@ -1082,7 +1083,7 @@ export function sanitizeCatalogStorageValue(value: string): string {
 export function purgeDefaultSeedCatalogFromStorage(): boolean {
   if (typeof localStorage === "undefined") return false;
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw) as CatalogProduct[];
     if (!Array.isArray(parsed)) return false;
@@ -1156,8 +1157,8 @@ function persistLastGoodCatalog(rows: CatalogProduct[]) {
 /** يسترجع الكتالوج من النسخة المحلية الأخيرة لو المفتاح الأساسي فاضي أو تالف */
 export function recoverCatalogFromLocalBackup(): CatalogProduct[] {
   const mem = parseCatalogArray(peekCommitted(KEY));
-  const primary = parseCatalogArray(typeof localStorage === "undefined" ? null : localStorage.getItem(KEY));
-  const backup = parseCatalogArray(typeof localStorage === "undefined" ? null : localStorage.getItem(LAST_GOOD_KEY));
+  const primary = parseCatalogArray(typeof localStorage === "undefined" ? null : readBusinessRaw(KEY));
+  const backup = parseCatalogArray(typeof localStorage === "undefined" ? null : readBusinessRaw(LAST_GOOD_KEY));
   const merged = mergeCatalogById(backup, primary, mem).filter(
     (p) => !isJunkDemoCatalogProduct(p) && !isIdTombstoned(KEY, p.id) && !isIdTombstoned(KEY, p.sku),
   );
@@ -1179,7 +1180,7 @@ export function loadCatalog(_fallback: CatalogProduct[] = []): CatalogProduct[] 
       if (fromMem.length) return fromMem;
       if (mem.trim() === "[]" || mem.trim() === "{}") return [];
     }
-    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
+    const raw = typeof localStorage === "undefined" ? null : readBusinessRaw(KEY);
     const primary = parseCatalogArray(raw);
     if (primary.length) return primary;
     if (raw != null && (raw.trim() === "[]" || raw.trim() === "{}") && mem != null) return [];
@@ -1221,17 +1222,13 @@ export function saveCatalog(rows: CatalogProduct[], opts?: { allowEmpty?: boolea
     }
   }
   const json = JSON.stringify(stamped);
-  putCommitted(KEY, json, Date.now(), "pending");
-  localStorage.setItem(KEY, json);
+  void writeBusinessRaw(KEY, json);
   persistLastGoodCatalog(stamped);
   try {
     window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));
   } catch {
     /* SSR / non-browser */
   }
-  void import("@/lib/cloudSync")
-    .then((m) => m.flushCloudSyncNow())
-    .catch(() => {});
 }
 
 /** إضافة أو استبدال منتج في الكتالوج بالمعرّف — ما يضيعش التعديل لو الصف مش في نفس ترتيب القائمة */

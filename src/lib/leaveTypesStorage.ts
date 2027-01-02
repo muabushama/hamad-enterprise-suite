@@ -1,6 +1,7 @@
 import { flushCloudSyncNow, pinLocalSyncKey } from "@/lib/cloudSync";
 import { addTombstoneIds, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const LEAVE_TYPES_KEY = "erp_hr_leave_types_v1";
 
@@ -143,7 +144,7 @@ function mergeCoreTypes(rows: LeaveTypeDef[]): LeaveTypeDef[] {
 
 export function loadLeaveTypes(fallback: LeaveTypeDef[] = DEFAULT_LEAVE_TYPES): LeaveTypeDef[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? mergeCoreTypes([]) : fallback.map(withEmployeeVisible);
     const p = JSON.parse(raw) as LeaveTypeDef[];
     if (!Array.isArray(p) || !p.length) {
@@ -162,7 +163,7 @@ export function saveLeaveTypes(rows: LeaveTypeDef[]) {
     KEY,
     stamped.flatMap((row) => [row.id, row.name]),
   );
-  localStorage.setItem(KEY, JSON.stringify(stamped));
+  void writeBusinessRaw(KEY, JSON.stringify(stamped));
 }
 
 export function persistLeaveTypes(rows: LeaveTypeDef[]) {

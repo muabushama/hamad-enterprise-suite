@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import {
   defaultHrPermissions,
   normalizeAccessScope,
@@ -32,7 +33,7 @@ function hydrate(row: HrStaffRecord): HrStaffRecord {
 
 export function loadHrStaff(): HrStaffRecord[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (raw === null) return [...DEFAULT_HR_STAFF];
     const p = JSON.parse(raw) as HrStaffRecord[];
     if (!Array.isArray(p)) return [...DEFAULT_HR_STAFF];
@@ -43,15 +44,15 @@ export function loadHrStaff(): HrStaffRecord[] {
 }
 
 export function saveHrStaff(rows: HrStaffRecord[]) {
-  localStorage.setItem(
+  void writeBusinessRaw(
     KEY,
     JSON.stringify(
       rows.map((row) => ({
         ...row,
         permissions: normalizePermissions(row.permissions),
         accessScope: normalizeAccessScope(row.accessScope),
-      }))
-    )
+      })),
+    ),
   );
 }
 

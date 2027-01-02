@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 export const PAYROLL_SYNC_LOG_KEY = "erp_payroll_sync_log_v1";
 export const ERP_PAYROLL_SYNC_LOG_EVENT = "erp-payroll-sync-log";
 const MAX_ENTRIES = 40;
@@ -16,7 +17,7 @@ export type PayrollSyncLogEntry = {
 
 export function loadPayrollSyncLog(): PayrollSyncLogEntry[] {
   try {
-    const raw = localStorage.getItem(PAYROLL_SYNC_LOG_KEY);
+    const raw = readBusinessRaw(PAYROLL_SYNC_LOG_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PayrollSyncLogEntry[];
     return Array.isArray(parsed) ? parsed : [];
@@ -35,10 +36,10 @@ export function appendPayrollSyncLog(entry: PayrollSyncLogEntry) {
   if (typeof localStorage === "undefined") return;
   const next = [entry, ...loadPayrollSyncLog()].slice(0, MAX_ENTRIES);
   try {
-    localStorage.setItem(PAYROLL_SYNC_LOG_KEY, JSON.stringify(next));
+    void writeBusinessRaw(PAYROLL_SYNC_LOG_KEY, JSON.stringify(next));
   } catch {
     try {
-      localStorage.setItem(PAYROLL_SYNC_LOG_KEY, JSON.stringify(next.slice(0, 40)));
+      void writeBusinessRaw(PAYROLL_SYNC_LOG_KEY, JSON.stringify(next.slice(0, 40)));
     } catch {
       /* ignore */
     }

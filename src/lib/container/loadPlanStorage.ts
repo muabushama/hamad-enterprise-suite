@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import type {
   OptimizationResult,
   OptimizationStrategy,
@@ -41,7 +42,7 @@ export type StoredLoadingPlan = {
 
 export function loadLoadingShipments(): LoadingShipment[] {
   try {
-    const raw = localStorage.getItem(SHIPMENTS_KEY);
+    const raw = readBusinessRaw(SHIPMENTS_KEY);
     if (!raw) return isSeedDataDisabled() ? [] : [];
     const parsed = JSON.parse(raw) as LoadingShipment[];
     return Array.isArray(parsed) ? parsed : [];
@@ -52,7 +53,7 @@ export function loadLoadingShipments(): LoadingShipment[] {
 
 export function saveLoadingShipments(rows: LoadingShipment[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(SHIPMENTS_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(SHIPMENTS_KEY, JSON.stringify(rows));
 }
 
 export function upsertLoadingShipment(row: LoadingShipment): LoadingShipment[] {
@@ -78,7 +79,7 @@ export function nextShipmentId(): string {
 
 export function loadLoadingPlans(): StoredLoadingPlan[] {
   try {
-    const raw = localStorage.getItem(PLANS_KEY);
+    const raw = readBusinessRaw(PLANS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as StoredLoadingPlan[];
     return Array.isArray(parsed) ? parsed : [];
@@ -90,7 +91,7 @@ export function loadLoadingPlans(): StoredLoadingPlan[] {
 export function saveLoadingPlans(rows: StoredLoadingPlan[]) {
   if (rows.length > 0) markSystemDataActive();
   // نحفظ آخر 40 خطة فقط — الخطط ثقيلة نسبياً
-  localStorage.setItem(PLANS_KEY, JSON.stringify(rows.slice(0, 40)));
+  void writeBusinessRaw(PLANS_KEY, JSON.stringify(rows.slice(0, 40)));
 }
 
 export function savePlan(plan: StoredLoadingPlan): StoredLoadingPlan[] {

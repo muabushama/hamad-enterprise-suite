@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const SALES_KEY = "erp_sales_invoices_v1";
 const PURCHASES_KEY = "erp_purchase_invoices_v1";
@@ -43,10 +44,10 @@ export type SalesReturnDoc = {
 
 function loadKey<T>(key: string, seed: T[]): T[] {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readBusinessRaw(key);
     if (!raw) {
       if (isSeedDataDisabled()) return [];
-      localStorage.setItem(key, JSON.stringify(seed));
+      void writeBusinessRaw(key, JSON.stringify(seed));
       return seed;
     }
     const parsed = JSON.parse(raw) as T[];
@@ -84,7 +85,7 @@ export function loadSalesInvoices(): SalesInvoiceDoc[] {
 
 export function saveSalesInvoices(rows: SalesInvoiceDoc[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(SALES_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(SALES_KEY, JSON.stringify(rows));
 }
 
 export function loadPurchaseInvoices(): PurchaseInvoiceDoc[] {
@@ -93,7 +94,7 @@ export function loadPurchaseInvoices(): PurchaseInvoiceDoc[] {
 
 export function savePurchaseInvoices(rows: PurchaseInvoiceDoc[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(PURCHASES_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(PURCHASES_KEY, JSON.stringify(rows));
 }
 
 export function loadSalesReturns(): SalesReturnDoc[] {
@@ -102,7 +103,7 @@ export function loadSalesReturns(): SalesReturnDoc[] {
 
 export function saveSalesReturns(rows: SalesReturnDoc[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(RETURNS_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(RETURNS_KEY, JSON.stringify(rows));
 }
 
 /** تكلفة شراء الوحدة بعد توزيع مصروفات الفاتورة (من الصور) */

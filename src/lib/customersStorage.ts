@@ -1,5 +1,6 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { adjustHybridCustomerWallet } from "@/lib/hybridPartyWallet";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_customers_v1";
 
@@ -81,7 +82,7 @@ export const DEFAULT_CUSTOMERS: Customer[] = [
 
 export function loadCustomers(fallback: Customer[] = DEFAULT_CUSTOMERS): Customer[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as Customer[];
     if (!Array.isArray(parsed)) return isSeedDataDisabled() ? [] : fallback;
@@ -94,7 +95,7 @@ export function loadCustomers(fallback: Customer[] = DEFAULT_CUSTOMERS): Custome
 
 export function saveCustomers(rows: Customer[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextCustomerId(rows: Customer[], reservedIds: string[] = []): string {

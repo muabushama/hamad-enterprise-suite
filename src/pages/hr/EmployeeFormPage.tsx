@@ -14,7 +14,6 @@ import { syncPortalLoginFromEmployee } from "@/lib/portalLogins";
 import { n as parseNum } from "@/lib/islamPayrollEngine";
 import {
   loadEmployees,
-  saveEmployees,
   nextEmployeeId,
   employeeWorkLocationIds,
   persistEmployeeWorkLocations,
@@ -22,6 +21,7 @@ import {
   type StoredEmployee,
   type CustomField,
 } from "@/lib/employeesStorage";
+import { createRecord, getRecord, updateRecord } from "@/lib/db/records";
 import {
   DEFAULT_DEPARTMENTS,
   loadDepartments,
@@ -301,9 +301,11 @@ export default function EmployeeFormPage() {
     });
     };
 
-    const showRow = () => {
+    const showRow = async () => {
       if (!editId) return false;
-      const row = loadEmployees([]).find((e) => e.id === editId);
+      const row =
+        loadEmployees([]).find((e) => e.id === editId) ||
+        (await getRecord<StoredEmployee>("erp_employees_v1", editId));
       if (!row) return false;
       fillForm(row);
       setReady(true);
@@ -311,7 +313,7 @@ export default function EmployeeFormPage() {
     };
     const onCloud = () => {
       if (cancelled || dirtyRef.current || isNew || !editId) return;
-      showRow();
+      void showRow();
     };
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, onCloud);
 
@@ -326,10 +328,9 @@ export default function EmployeeFormPage() {
         setReady(true);
         return;
       }
-      if (showRow()) return;
-      await whenCloudHydratedOrTimeout(5_000);
+      if (await showRow()) return;
       if (cancelled) return;
-      if (!showRow()) {
+      if (!(await showRow())) {
         toast.error("الموظف غير موجود");
         navigate("/hr/employees", { replace: true });
       }
@@ -580,9 +581,10 @@ export default function EmployeeFormPage() {
         overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
-      if (!saveEmployees([row, ...list])) {
+      const saved = await createRecord("erp_employees_v1", row as unknown as Record<string, unknown>);
+      if (!saved.ok) {
         setSaving(false);
-        toast.error("تعذر حفظ الموظف في ملف الموظفين. حاول مرة أخرى.");
+        toast.error(saved.error || "تعذر حفظ الموظف.");
         return;
       }
       pinLocalSyncKey("erp_employees_v1");
@@ -635,9 +637,10 @@ export default function EmployeeFormPage() {
         overtimeAfterHour: Number(form.overtimeAfterHour) || 12,
         ...buildExtraFields(),
       };
-      if (!saveEmployees(list.map((e) => (e.id === editId ? row : e)))) {
+      const saved = await updateRecord("erp_employees_v1", editId, row as unknown as Record<string, unknown>);
+      if (!saved.ok) {
         setSaving(false);
-        toast.error("تعذر حفظ تعديل الموظف. حاول مرة أخرى.");
+        toast.error(saved.error || "تعذر حفظ تعديل الموظف.");
         return;
       }
       pinLocalSyncKey("erp_employees_v1");

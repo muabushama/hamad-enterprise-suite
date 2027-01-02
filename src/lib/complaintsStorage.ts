@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_complaints_v1";
 
@@ -52,7 +53,7 @@ const SEED: Complaint[] = [
 
 export function loadComplaints(): Complaint[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
       if (isSeedDataDisabled()) return [];
       saveComplaints(SEED);
@@ -67,7 +68,7 @@ export function loadComplaints(): Complaint[] {
 
 export function saveComplaints(rows: Complaint[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextComplaintId(rows: Complaint[]): string {

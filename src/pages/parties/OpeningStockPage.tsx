@@ -12,6 +12,7 @@ import {
   DEFAULT_CATALOG,
   type CatalogProduct,
 } from "@/lib/productCatalogStorage";
+import { useCachedErpRows } from "@/lib/db/queries";
 import { receiveStock } from "@/lib/stockMovementsStorage";
 import { loadPurchaseInvoiceRows, savePurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
 
@@ -40,25 +41,27 @@ function toDraft(p: CatalogProduct): Draft {
 export default function OpeningStockPage() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
-  const [rows, setRows] = useState<Draft[]>(() => loadCatalog(DEFAULT_CATALOG).map(toDraft));
+  const catalog = useCachedErpRows<CatalogProduct>("erp_product_catalog_v1", DEFAULT_CATALOG);
+  const [rows, setRows] = useState<Draft[] | null>(null);
+  const drafts = rows ?? catalog.map(toDraft);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
+    if (!q) return drafts;
+    return drafts.filter(
       (r) =>
         r.name.toLowerCase().includes(q) ||
         r.sku.toLowerCase().includes(q) ||
         r.id.toLowerCase().includes(q)
     );
-  }, [rows, query]);
+  }, [drafts, query]);
 
   const patch = (id: string, key: keyof Draft, value: string) => {
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [key]: value } : r)));
+    setRows((prev) => (prev ?? catalog.map(toDraft)).map((r) => (r.id === id ? { ...r, [key]: value } : r)));
   };
 
   const apply = () => {
-    const batch = rows.filter((d) => (Number(d.openingQty) || 0) > 0 && d.sku);
+    const batch = drafts.filter((d) => (Number(d.openingQty) || 0) > 0 && d.sku);
     if (!batch.length) {
       toast.error("أدخل كمية لصنف واحد على الأقل في هذه الدفعة");
       return;
@@ -123,7 +126,9 @@ export default function OpeningStockPage() {
         salePrice: Number(d.openingUnitCost) || undefined,
       });
     }
-    setRows((prev) => prev.map((r) => (batch.some((b) => b.id === r.id) ? { ...r, openingQty: "" } : r)));
+    setRows((prev) =>
+      (prev ?? catalog.map(toDraft)).map((r) => (batch.some((b) => b.id === r.id) ? { ...r, openingQty: "" } : r)),
+    );
     toast.success(`تم حفظ دفعة ${invoiceId} (${batch.length} أصناف) — يمكن إدخال دفعة تالية`);
     navigate("/warehouse/placement");
   };

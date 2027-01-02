@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -16,8 +16,8 @@ import { SearchableSelect } from "@/components/SearchableSelect";
 import { loadCustomers } from "@/lib/customersStorage";
 import { createSalesReturnJournal } from "@/lib/journalEntries";
 import { applySalesReturnToInvoice } from "@/lib/invoiceOutstanding";
-import { loadSalesReturns, saveSalesReturns } from "@/lib/commercialStorage";
-import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { isSeedDataDisabled } from "@/lib/systemDataBackup";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import {
   loadSalesInvoiceRows,
 } from "@/lib/salesInvoicesStorage";
@@ -77,18 +77,7 @@ const KEY = "erp_sales_returns_rows_v1";
 const SEED: ReturnRow[] = [];
 
 function loadRows(): ReturnRow[] {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) {
-      if (isSeedDataDisabled()) return [];
-      localStorage.setItem(KEY, JSON.stringify(SEED));
-      return SEED;
-    }
-    const parsed = JSON.parse(raw) as ReturnRow[];
-    return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : SEED;
-  } catch {
-    return isSeedDataDisabled() ? [] : SEED;
-  }
+  return isSeedDataDisabled() ? [] : SEED;
 }
 
 function parseAmount(s: string): number {
@@ -144,7 +133,7 @@ function findInvLocation(sku: string) {
 }
 
 export default function ReturnsPage() {
-  const [returns, setReturns] = useState<ReturnRow[]>(() => loadRows());
+  const [returns, setReturns] = usePersistentRows<ReturnRow>(KEY, loadRows());
   const [tab, setTab] = useState<"good" | "damaged">("good");
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [open, setOpen] = useState(false);
@@ -175,11 +164,6 @@ export default function ReturnsPage() {
       })),
     [invoices]
   );
-
-  useEffect(() => {
-    if (returns.length > 0) markSystemDataActive();
-    localStorage.setItem(KEY, JSON.stringify(returns));
-  }, [returns]);
 
   const onPickInvoice = (invId: string) => {
     const inv = invoices.find((x) => x.id === invId);

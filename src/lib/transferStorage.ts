@@ -1,5 +1,6 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { ERP_SYNC_TOMBSTONE_KEY, parseTombstoneMap } from "@/lib/cloudSyncMerge";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_transfers_v1";
 
@@ -69,7 +70,7 @@ const seed: TransferRow[] = [
 
 export function loadTransfers(): TransferRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : seed;
     const p = JSON.parse(raw) as TransferRow[];
     return Array.isArray(p) ? p : isSeedDataDisabled() ? [] : seed;
@@ -80,7 +81,7 @@ export function loadTransfers(): TransferRow[] {
 
 export function saveTransfers(rows: TransferRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 /** توليد معرفات TRF-### متتابعة دون الاعتماد على طول القائمة فقط */

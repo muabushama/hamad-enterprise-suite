@@ -33,10 +33,32 @@ COMMENT ON TABLE public.google_oauth_tokens IS
 
 -- 2.5 employee_chat_* — ADD workspace_id; replace USING(true) policies
 ALTER TABLE public.employee_chat_conversations
-  ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL;
+  ADD COLUMN IF NOT EXISTS workspace_id text;
 
 ALTER TABLE public.employee_chat_messages
-  ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL;
+  ADD COLUMN IF NOT EXISTS workspace_id text;
+
+UPDATE public.employee_chat_conversations
+SET workspace_id = COALESCE(
+  workspace_id,
+  (SELECT workspace_id FROM public.erp_sync_kv LIMIT 1),
+  'eltemna-group'
+)
+WHERE workspace_id IS NULL;
+
+UPDATE public.employee_chat_messages
+SET workspace_id = COALESCE(
+  workspace_id,
+  (SELECT workspace_id FROM public.erp_sync_kv LIMIT 1),
+  'eltemna-group'
+)
+WHERE workspace_id IS NULL;
+
+ALTER TABLE public.employee_chat_conversations
+  ALTER COLUMN workspace_id SET NOT NULL;
+
+ALTER TABLE public.employee_chat_messages
+  ALTER COLUMN workspace_id SET NOT NULL;
 
 ALTER TABLE public.employee_chat_conversations
   DROP CONSTRAINT IF EXISTS employee_chat_participants_unique;
@@ -150,7 +172,18 @@ COMMENT ON TABLE public.profiles IS
 
 -- 2.7 chart_of_accounts — ALTER in place; becomes the live GL
 ALTER TABLE public.chart_of_accounts
-  ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL;
+  ADD COLUMN IF NOT EXISTS workspace_id text;
+
+UPDATE public.chart_of_accounts
+SET workspace_id = COALESCE(
+  workspace_id,
+  (SELECT workspace_id FROM public.erp_sync_kv LIMIT 1),
+  'eltemna-group'
+)
+WHERE workspace_id IS NULL;
+
+ALTER TABLE public.chart_of_accounts
+  ALTER COLUMN workspace_id SET NOT NULL;
 
 ALTER TABLE public.chart_of_accounts
   ADD COLUMN IF NOT EXISTS statement text DEFAULT 'financial_position';

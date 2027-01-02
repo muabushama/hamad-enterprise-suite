@@ -1,5 +1,6 @@
 import { normalizeEgyptLatLng } from "@/lib/attendanceGeo";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_work_locations_v1";
 
@@ -72,7 +73,7 @@ function normalizeLocation(row: Partial<WorkLocation> & { id?: string; name?: st
 
 export function loadWorkLocations(fallback: WorkLocation[] = DEFAULT_WORK_LOCATIONS): WorkLocation[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return (isSeedDataDisabled() ? [] : fallback).map(normalizeLocation);
     const p = JSON.parse(raw) as WorkLocation[];
     return Array.isArray(p) ? p.map(normalizeLocation) : (isSeedDataDisabled() ? [] : fallback).map(normalizeLocation);
@@ -83,5 +84,5 @@ export function loadWorkLocations(fallback: WorkLocation[] = DEFAULT_WORK_LOCATI
 
 export function saveWorkLocations(rows: WorkLocation[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }

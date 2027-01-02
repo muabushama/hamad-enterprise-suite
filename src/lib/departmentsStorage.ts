@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_departments_v1";
 
@@ -21,7 +22,7 @@ export const DEFAULT_DEPARTMENTS: DepartmentNode[] = [
 
 export function loadDepartments(fallback: DepartmentNode[]): DepartmentNode[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as DepartmentNode[];
     return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : fallback;
@@ -32,7 +33,7 @@ export function loadDepartments(fallback: DepartmentNode[]): DepartmentNode[] {
 
 export function saveDepartments(data: DepartmentNode[]) {
   if (data.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(data));
+  void writeBusinessRaw(KEY, JSON.stringify(data));
 }
 
 export function getDepartmentPath(nodes: DepartmentNode[], id: string): string {

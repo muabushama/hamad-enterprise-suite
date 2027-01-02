@@ -1,5 +1,6 @@
 import type { Account } from "@/lib/accounts";
 import { chartOfAccountsSeed, sectionStatement } from "@/lib/chartOfAccounts";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_accounts_v3";
 const VERSION_KEY = "erp_accounts_schema";
@@ -49,7 +50,7 @@ function mergeWithCurrentChart(saved: Account[]): Account[] {
 export function loadAccounts(): Account[] {
   const schema = localStorage.getItem(VERSION_KEY);
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
       saveAccounts(chartOfAccountsSeed);
       return chartOfAccountsSeed;
@@ -75,7 +76,7 @@ export function loadAccounts(): Account[] {
 }
 
 export function saveAccounts(accounts: Account[]) {
-  localStorage.setItem(KEY, JSON.stringify(accounts));
+  void writeBusinessRaw(KEY, JSON.stringify(accounts));
   localStorage.setItem(VERSION_KEY, SCHEMA);
 }
 

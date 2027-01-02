@@ -52,6 +52,7 @@ import { EmployeeSalaryLedgerCard } from "@/components/hr/EmployeeSalaryLedgerCa
 import { EmployeeSheetColumnsCard } from "@/components/hr/EmployeeSheetColumnsCard";
 import { PayrollCustomItemsPanel, PayrollSettingsPanel } from "@/components/hr/PayrollAdminPanels";
 import { PayrollSubnav } from "@/components/hr/PayrollSubnav";
+import { useErpSingleton } from "@/lib/db/queries";
 
 const AR_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
 
@@ -64,6 +65,7 @@ export default function PayrollPage() {
   const [month, setMonth] = useState(initial.monthIndex0);
   const [year, setYear] = useState(initial.year);
   const periodKey = periodKeyOf(year, month);
+  const payrollRuns = useErpSingleton<Record<string, { rows?: PayrollStoredRow[]; status?: string }>>("erp_payroll_runs_v1");
   const [payroll, setPayroll] = useState<PayrollStoredRow[]>(() => loadPayroll(periodKey));
   const [status, setStatus] = useState<PayrollRunStatus>(() => loadPayrollRun(periodKey)?.status || "draft");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -83,6 +85,10 @@ export default function PayrollPage() {
     setPayroll(next);
     setStatus(loadPayrollRun(key)?.status || "draft");
   };
+
+  useEffect(() => {
+    if (payrollRuns.data) reload(periodKey, true);
+  }, [payrollRuns.data, periodKey]);
 
   useEffect(() => {
     reload(periodKey);

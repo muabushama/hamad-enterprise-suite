@@ -5,6 +5,7 @@ import {
 } from "@/lib/commercialStorage";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import type { AssemblyLine, NamedPrice, ProductSaleUnit } from "@/lib/productCatalogStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const ROWS_KEY = "erp_purchase_invoice_rows_v1";
 const RETURNS_KEY = "erp_purchase_returns_rows_v1";
@@ -234,7 +235,7 @@ export function purchaseInvoiceMoneyView(row: PurchaseInvoiceRow): {
 
 export function loadPurchaseInvoiceRows(): PurchaseInvoiceRow[] {
   try {
-    const raw = localStorage.getItem(ROWS_KEY);
+    const raw = readBusinessRaw(ROWS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PurchaseInvoiceRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -245,12 +246,12 @@ export function loadPurchaseInvoiceRows(): PurchaseInvoiceRow[] {
 
 export function savePurchaseInvoiceRows(rows: PurchaseInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(ROWS_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(ROWS_KEY, JSON.stringify(rows));
 }
 
 export function loadPurchaseReturnRows(): PurchaseReturnRow[] {
   try {
-    const raw = localStorage.getItem(RETURNS_KEY);
+    const raw = readBusinessRaw(RETURNS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PurchaseReturnRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -261,7 +262,7 @@ export function loadPurchaseReturnRows(): PurchaseReturnRow[] {
 
 export function savePurchaseReturnRows(rows: PurchaseReturnRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(RETURNS_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(RETURNS_KEY, JSON.stringify(rows));
 }
 
 export function addPurchaseReturnRow(row: PurchaseReturnRow) {

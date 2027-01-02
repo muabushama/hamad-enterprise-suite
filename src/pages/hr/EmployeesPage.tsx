@@ -10,10 +10,10 @@ import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
   loadEmployees,
-  saveEmployees,
   ERP_EMPLOYEES_CHANGED_EVENT,
   type StoredEmployee,
 } from "@/lib/employeesStorage";
+import { useEmployees, useDeleteErpRecord } from "@/lib/db/queries";
 import { payslipRowForEmployee, removeEmployeePayrollRow } from "@/lib/payrollEmployeeSync";
 import { ERP_CLOUD_SYNC_EVENT, flushCloudSyncNow, pushEmptyHrKeys } from "@/lib/cloudSync";
 import { refreshHrFromServer, useHrServerRefresh } from "@/lib/hrDirectFetch";
@@ -60,6 +60,8 @@ export default function EmployeesPage() {
   useEffect(() => {
     if (canSyncGoogle) installGooglePayrollLiveSync();
   }, [canSyncGoogle]);
+  const employeesQuery = useEmployees();
+  const deleteEmployee = useDeleteErpRecord("erp_employees_v1");
   const [employees, setEmployees] = useState<StoredEmployee[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -88,7 +90,10 @@ export default function EmployeesPage() {
     }
   };
 
-  const reload = useCallback(() => setEmployees(loadEmployees([])), []);
+  const reload = useCallback(() => {
+    const rows = (employeesQuery.data?.rows as StoredEmployee[] | undefined) ?? loadEmployees([]);
+    setEmployees(rows);
+  }, [employeesQuery.data]);
 
   useEffect(() => {
     try {
@@ -354,16 +359,18 @@ export default function EmployeesPage() {
         description="هيتم حذف الموظف من القائمة ومن كشف المرتبات في السيستم. لو صفّه لسه في شيت جوجل، امسح الصف من الشيت كمان."
         onConfirm={() => {
           if (!deleteItem) return;
+          const id = deleteItem.id;
           removeEmployeePayrollRow(deleteItem);
-          const next = employees.filter((item) => item.id !== deleteItem.id);
-          setEmployees(next);
-          if (!saveEmployees(next)) {
-            toast.error("الموظف اتشال من الشيت، لكن حفظ القائمة فشل لأن التخزين المحلي ممتلئ.");
-            setDeleteItem(null);
-            return;
-          }
-          toast.success("تم حذف الموظف من السيستم");
-          setDeleteItem(null);
+          void deleteEmployee.mutateAsync(id).then(
+            () => {
+              setEmployees((rows) => rows.filter((item) => item.id !== id));
+              toast.success("تم حذف الموظف من السيستم");
+              setDeleteItem(null);
+            },
+            (err) => {
+              toast.error(err instanceof Error ? err.message : "تعذر حذف الموظف");
+            },
+          );
         }}
       />
     </div>

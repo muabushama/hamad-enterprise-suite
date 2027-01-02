@@ -34,6 +34,7 @@ import {
   PRESENCE_HEARTBEAT_MS,
 } from "@/lib/attendancePresence";
 import { loadEmployees, DEFAULT_EMPLOYEES, resolveEmployeePunchLocations, ERP_EMPLOYEES_CHANGED_EVENT } from "@/lib/employeesStorage";
+import { useEmployees, useErpRecords } from "@/lib/db/queries";
 import { loadShifts, DEFAULT_SHIFTS } from "@/lib/shiftsStorage";
 import { saveTimeAllowanceOverride } from "@/lib/hrTimeAllowance";
 import { applyUnusedPermissionReturn } from "@/lib/permissionBalance";
@@ -76,6 +77,8 @@ export default function AttendancePage() {
     displayEmail,
     hrStaffName,
   } = useAuth();
+  const employeesQuery = useEmployees();
+  const attendanceQuery = useErpRecords<StoredAttendanceRow>("erp_attendance_v2", { select: "detail" });
   const [employees, setEmployees] = useState(() => loadEmployees(DEFAULT_EMPLOYEES));
   const shifts = useMemo(() => loadShifts(DEFAULT_SHIFTS), []);
   const [attendance, setAttendance] = useState<StoredAttendanceRow[]>(() => loadAttendance());
@@ -89,6 +92,18 @@ export default function AttendancePage() {
   const punchLock = useRef(false);
   const canManageAll = (isAdmin || isHrStaff) && !isEmployeePortal;
   useAttendanceServerRefresh(true);
+
+  useEffect(() => {
+    if (employeesQuery.data?.rows?.length) {
+      setEmployees(employeesQuery.data.rows as typeof employees);
+    }
+  }, [employeesQuery.data]);
+
+  useEffect(() => {
+    if (attendanceQuery.data?.rows) {
+      setAttendance(attendanceQuery.data.rows);
+    }
+  }, [attendanceQuery.data]);
 
   useEffect(() => {
     const refresh = () => setEmployees(loadEmployees(DEFAULT_EMPLOYEES));

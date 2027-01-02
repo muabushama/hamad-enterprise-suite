@@ -2,6 +2,7 @@ import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadPurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
 import { loadReceipts } from "@/lib/receiptsStorage";
 import type { ReceiptRow } from "@/lib/receiptsStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_goods_receipts_v1";
 
@@ -80,7 +81,7 @@ function normalizeRow(r: Partial<GoodsReceiptRow>): GoodsReceiptRow {
 
 export function loadGoodsReceipts(): GoodsReceiptRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as Partial<GoodsReceiptRow>[];
     if (!Array.isArray(p)) return [];
@@ -93,8 +94,8 @@ export function loadGoodsReceipts(): GoodsReceiptRow[] {
 export function saveGoodsReceipts(rows: GoodsReceiptRow[]) {
   if (rows.length > 0) markSystemDataActive();
   const serialized = JSON.stringify(rows.map(normalizeRow));
-  if (localStorage.getItem(KEY) === serialized) return;
-  localStorage.setItem(KEY, serialized);
+  if (readBusinessRaw(KEY) === serialized) return;
+  void writeBusinessRaw(KEY, serialized);
   try {
     window.dispatchEvent(new Event("erp-goods-receipts-updated"));
   } catch {

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { DashboardSkeleton, ErpHydrationGate } from "@/components/erp-loading";
 import { useErpDataRevision, useErpLoadState } from "@/hooks/useErpLoadState";
+import { useErpReport } from "@/lib/db/queries";
 import { useNavigate } from "react-router-dom";
 import { StatCard } from "@/components/StatCard";
 import { useAuth } from "@/hooks/useAuth";
@@ -19,6 +20,7 @@ import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 import { loadPurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
 import { loadInventory } from "@/lib/inventoryStorage";
 import { loadCustomers } from "@/lib/customersStorage";
+import { readBusinessArray } from "@/lib/erpStore";
 import { DEFAULT_EMPLOYEES, loadEmployees } from "@/lib/employeesStorage";
 import { getAccountCurrentBalanceRaw } from "@/lib/journalEntries";
 
@@ -52,6 +54,14 @@ export default function DashboardPage() {
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
   const [selectedShipment, setSelectedShipment] = useState<any>(null);
   const revision = useErpDataRevision();
+  const report = useErpReport<{
+    salesTotal?: number;
+    purchaseTotal?: number;
+    inventoryQty?: number;
+    customers?: number;
+    employees?: number;
+    treasury?: number;
+  }>("dashboard");
 
   const dashboardData = useMemo(() => {
     const invoices = loadSalesInvoiceRows();
@@ -59,21 +69,17 @@ export default function DashboardPage() {
     const inventory = loadInventory();
     const customers = loadCustomers();
     const employees = loadEmployees(DEFAULT_EMPLOYEES);
-    let shipments: any[] = [];
-    try {
-      const shipmentsRaw = localStorage.getItem("erp_shipments_v1");
-      shipments = shipmentsRaw ? JSON.parse(shipmentsRaw) : [];
-    } catch {
-      shipments = [];
-    }
-    const salesTotal = invoices.reduce((sum, inv) => sum + (inv.subtotal - inv.discount), 0);
-    const purchasesTotal = purchases.reduce((sum, inv) => sum + inv.subtotalEGP, 0);
+    const shipments = readBusinessArray<any>("erp_shipments_v1", []);
+    const salesTotal = Number(report.data?.salesTotal ?? invoices.reduce((sum, inv) => sum + (inv.subtotal - inv.discount), 0));
+    const purchasesTotal = Number(report.data?.purchaseTotal ?? purchases.reduce((sum, inv) => sum + inv.subtotalEGP, 0));
     const unpaid = invoices.filter((inv) => inv.status === "unpaid" || inv.status === "partial");
     const unpaidTotal = unpaid.reduce((sum, inv) => sum + (inv.subtotal - inv.discount), 0);
-    const treasury =
-      getAccountCurrentBalanceRaw("1461") +
-      getAccountCurrentBalanceRaw("1462") +
-      getAccountCurrentBalanceRaw("1463");
+    const treasury = Number(
+      report.data?.treasury ??
+        getAccountCurrentBalanceRaw("1461") +
+          getAccountCurrentBalanceRaw("1462") +
+          getAccountCurrentBalanceRaw("1463"),
+    );
     return {
       invoices,
       recentInvoices: invoices.slice(0, 5).map((inv) => ({
@@ -90,7 +96,7 @@ export default function DashboardPage() {
       employeeCount: employees.length,
       recentShipments: Array.isArray(shipments) ? shipments.slice(0, 5) : [],
     };
-  }, [revision]);
+  }, [revision, report.data]);
 
   const { status, retry } = useErpLoadState({
     keys: [

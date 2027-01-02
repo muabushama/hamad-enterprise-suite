@@ -1,50 +1,46 @@
-import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { Dispatch, SetStateAction } from "react";
-import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
-import { peekCommitted, subscribeCommitted } from "@/lib/erpCommittedCache";
+import { toast } from "sonner";
+import { persistCollection } from "@/lib/db/records";
+import { useErpRecords } from "@/lib/db/queries";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
-
-function readRows<T>(key: string, seed: T[]): T[] {
-  const raw = peekCommitted(key) ?? localStorage.getItem(key);
-  // مفتاح غير موجود = تثبيت جديد، فتُستخدم بيانات البدء.
-  if (raw === null) return isSeedDataDisabled() ? [] : seed;
-  try {
-    const parsed = JSON.parse(raw) as T[];
-    if (Array.isArray(parsed)) return parsed;
-  } catch {
-    /* يسقط للأسفل */
-  }
-  // بيانات موجودة لكن تالفة: لا نستبدلها ببيانات البدء حتى لا تُكتب فوقها.
-  console.warn(`[usePersistentRows] بيانات تالفة في ${key} — تم التحميل كقائمة فارغة بدون الكتابة فوقها`);
-  return [];
-}
+import { putCommitted } from "@/lib/erpCommittedCache";
+import { readBusinessArray } from "@/lib/erpStore";
+import { permissionScopeFromJwt, workspaceFromJwt } from "@/lib/db/workspace";
 
 export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<SetStateAction<T[]>>] {
-  const [rows, setRows] = useState<T[]>(() => readRows(key, seed));
+  const client = useQueryClient();
+  const query = useErpRecords<T>(key, { select: "detail" });
+  const cached = readBusinessArray<T>(key, isSeedDataDisabled() ? [] : seed);
+  const rows = query.data?.rows ?? cached;
 
-  useEffect(() => {
-    const refresh = () => setRows(readRows(key, seed));
-    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    const unsub = subscribeCommitted(key, refresh);
-    return () => {
-      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-      unsub();
-    };
-  }, [key, seed]);
-
-  // لا نكتب عند أول تحميل — الكتابة الفورية كانت تدفن بيانات المستخدم تحت بيانات البدء.
-  const hydrated = useRef(false);
-  useEffect(() => {
-    if (!hydrated.current) {
-      hydrated.current = true;
-      return;
-    }
-    if (rows.length > 0) markSystemDataActive();
-    const serialized = JSON.stringify(rows);
-    const current = peekCommitted(key) ?? localStorage.getItem(key);
-    if (current === serialized) return;
-    localStorage.setItem(key, serialized);
-  }, [key, rows]);
+  const setRows: Dispatch<SetStateAction<T[]>> = (update) => {
+    const next = typeof update === "function" ? (update as (prev: T[]) => T[])(rows) : update;
+    if (next.length > 0) markSystemDataActive();
+    const previousIds = rows
+      .map((row) => String((row as { id?: string; code?: string }).id || (row as { code?: string }).code || ""))
+      .filter(Boolean);
+    putCommitted(key, JSON.stringify(next), Date.now(), "pending");
+    client.setQueriesData(
+      { queryKey: ["erp", workspaceFromJwt(), permissionScopeFromJwt(), key] },
+      (old) => {
+        if (old == null) return { rows: next, count: next.length };
+        if (Array.isArray(old)) return next;
+        if (typeof old === "object" && old && "rows" in (old as { rows?: unknown })) {
+          return { ...(old as object), rows: next, count: next.length };
+        }
+        return old;
+      },
+    );
+    void persistCollection(key, next, previousIds).catch((err) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn("[usePersistentRows] save failed", key, err);
+      toast.error(message || "تعذر حفظ البيانات على الخادم");
+      void client.invalidateQueries({ queryKey: ["erp", workspaceFromJwt(), permissionScopeFromJwt(), key] });
+    });
+  };
 
   return [rows, setRows];
 }
+
+export const useErpSyncedRows = usePersistentRows;

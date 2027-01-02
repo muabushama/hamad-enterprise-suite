@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_sales_settings_v1";
 
 export type SalesSettings = {
@@ -12,7 +13,7 @@ const DEFAULT: SalesSettings = {
 
 export function loadSalesSettings(): SalesSettings {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return { ...DEFAULT };
     const p = JSON.parse(raw) as SalesSettings;
     return {
@@ -26,5 +27,5 @@ export function loadSalesSettings(): SalesSettings {
 }
 
 export function saveSalesSettings(s: SalesSettings) {
-  localStorage.setItem(KEY, JSON.stringify({ ...s, vatPct: 0 }));
+  void writeBusinessRaw(KEY, JSON.stringify({ ...s, vatPct: 0 }));
 }

@@ -1,4 +1,5 @@
 import { loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const ALERT_KEY = "erp_contract_renewal_alerts_sent";
 
@@ -20,13 +21,13 @@ export function markRenewalAlertSent(employeeId: string) {
   const sent = getSentRenewalIds();
   if (!sent.includes(employeeId)) {
     sent.push(employeeId);
-    localStorage.setItem(ALERT_KEY, JSON.stringify(sent));
+    void writeBusinessRaw(ALERT_KEY, JSON.stringify(sent));
   }
 }
 
 export function getSentRenewalIds(): string[] {
   try {
-    const raw = localStorage.getItem(ALERT_KEY);
+    const raw = readBusinessRaw(ALERT_KEY);
     return raw ? (JSON.parse(raw) as string[]) : [];
   } catch {
     return [];

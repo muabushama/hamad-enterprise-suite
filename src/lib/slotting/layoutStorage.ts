@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const LAYOUT_KEY = "erp_warehouse_layouts_v1";
 const LOC_KEY = "erp_product_locations_v1";
@@ -157,7 +158,7 @@ export type SlottingRules = {
 
 function readJson<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readBusinessRaw(key);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as T;
     return parsed ?? fallback;
@@ -167,7 +168,7 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 function writeJson(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
+  void writeBusinessRaw(key, JSON.stringify(value));
   markSystemDataActive();
 }
 

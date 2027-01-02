@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const WAREHOUSES_STORAGE_KEY = "erp_warehouses_structure_v1";
 
@@ -351,7 +352,7 @@ export const initialWarehouses: Warehouse[] = [
 /** هيكل المخازن المحفوظ محلياً (مخزن ← غرفة ← باكية ← عمود ← رفوف) */
 export function loadWarehouses(): Warehouse[] {
   try {
-    const raw = localStorage.getItem(WAREHOUSES_STORAGE_KEY);
+    const raw = readBusinessRaw(WAREHOUSES_STORAGE_KEY);
     if (!raw) return isSeedDataDisabled() ? [] : initialWarehouses;
     const p = JSON.parse(raw) as Record<string, unknown>[];
     if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : initialWarehouses;
@@ -374,7 +375,7 @@ export function loadWarehouses(): Warehouse[] {
 
 export function saveWarehouses(data: Warehouse[]) {
   if (data.length > 0) markSystemDataActive();
-  localStorage.setItem(WAREHOUSES_STORAGE_KEY, JSON.stringify(data));
+  void writeBusinessRaw(WAREHOUSES_STORAGE_KEY, JSON.stringify(data));
 }
 
 export function notifyWarehousesUpdated() {

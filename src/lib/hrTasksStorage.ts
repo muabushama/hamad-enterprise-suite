@@ -1,6 +1,7 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { distanceMeters, mapsUrlFromLatLng, parseLatLngFromMapsUrl } from "@/lib/attendanceGeo";
 import { ERP_SYNC_TOMBSTONE_KEY, parseTombstoneMap } from "@/lib/cloudSyncMerge";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_tasks_v1";
 export const HR_TASKS_CHANGED_EVENT = "erp-hr-tasks-updated";
@@ -183,7 +184,7 @@ export const DEFAULT_HR_TASKS: HrTaskRow[] = [
 
 export function loadHrTasks(fallback: HrTaskRow[] = DEFAULT_HR_TASKS): HrTaskRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const parsed = JSON.parse(raw) as HrTaskRow[];
     return Array.isArray(parsed) ? parsed : isSeedDataDisabled() ? [] : fallback;
@@ -196,7 +197,7 @@ export function saveHrTasks(rows: HrTaskRow[]) {
   if (rows.length > 0) markSystemDataActive();
   const ts = Date.now();
   const stamped = rows.map((row) => ({ ...row, updatedAtMs: ts }));
-  localStorage.setItem(KEY, JSON.stringify(stamped));
+  void writeBusinessRaw(KEY, JSON.stringify(stamped));
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(HR_TASKS_CHANGED_EVENT));
   }

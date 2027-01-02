@@ -80,6 +80,8 @@ import {
   submitPosDiscountRequest,
 } from "@/lib/posDiscountRequestsStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { useDeleteErpRecord, useErpRecords } from "@/lib/db/queries";
+import { persistBusinessRecord, readBusinessRaw } from "@/lib/erpStore";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
 import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
 import {
@@ -223,6 +225,9 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     [auth.employeeName, auth.hrStaffName, auth.displayEmail, auth.demoSession]
   );
 
+  const invoiceKey = isPos ? "erp_pos_invoice_rows_v1" : "erp_sales_invoice_rows_v1";
+  const invoicesQuery = useErpRecords<SalesInvoiceRow>(invoiceKey, { select: "detail" });
+  const deleteInvoice = useDeleteErpRecord(invoiceKey);
   const [invoices, setInvoices] = useState<SalesInvoiceRow[]>(() =>
     isPos ? loadPosInvoiceRows() : loadSalesInvoiceRows()
   );
@@ -410,6 +415,12 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   }, [isPos]);
 
   useEffect(() => {
+    if (!invoicesQuery.data?.rows) return;
+    applyingCloudInvoices.current = true;
+    setInvoices(invoicesQuery.data.rows);
+  }, [invoicesQuery.data]);
+
+  useEffect(() => {
     if (!invoicesHydrated.current) {
       invoicesHydrated.current = true;
       return;
@@ -420,8 +431,8 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     }
     const serialized = JSON.stringify(invoices);
     const current = isPos
-      ? localStorage.getItem("erp_pos_invoice_rows_v1")
-      : localStorage.getItem("erp_sales_invoice_rows_v1");
+      ? readBusinessRaw("erp_pos_invoice_rows_v1")
+      : readBusinessRaw("erp_sales_invoice_rows_v1");
     if (current === serialized) return;
     if (isPos) {
       const stored = loadPosInvoiceRows();
@@ -943,6 +954,9 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           });
         }
         const withStock: SalesInvoiceRow = { ...updated, confirmed: true, channel: isPos ? "pos" : "sales" };
+        void persistBusinessRecord(invoiceKey, withStock as unknown as Record<string, unknown>).catch((err) =>
+          toast.error(err instanceof Error ? err.message : String(err)),
+        );
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? withStock : inv)));
         if (isPos) upsertPosInvoiceDoc(withStock);
         else upsertSalesInvoiceDoc(withStock);
@@ -1028,6 +1042,9 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
         toast.error((err as Error).message);
         return;
       }
+      void persistBusinessRecord(invoiceKey, newInv as unknown as Record<string, unknown>).catch((err) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
+      );
       setInvoices([newInv, ...invoices]);
       if (isPos) upsertPosInvoiceDoc(newInv);
       else upsertSalesInvoiceDoc(newInv);
@@ -1786,6 +1803,9 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
               toast.error((err as Error).message);
               return;
             }
+            void deleteInvoice.mutateAsync(deleteItem.id).catch((err) => {
+              toast.error(err instanceof Error ? err.message : String(err));
+            });
             setInvoices(invoices.filter((item) => item.id !== deleteItem.id));
             toast.success("تم حذف الفاتورة وإلغاء تسميعها (بما فيه التحصيل)");
             setDeleteItem(null);

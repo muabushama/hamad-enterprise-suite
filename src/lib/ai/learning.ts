@@ -6,6 +6,7 @@
  * مافيش تدريب موديل — التعلّم على بيانات النظام والتفاعل، ومحفوظ محلياً ويتزامن مع السحابة.
  */
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_ai_learning_v1";
 
@@ -43,7 +44,7 @@ export const AI_LEARNING_EVENT = "erp-ai-learning-updated";
 
 export function loadLearning(): AiLearningState {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return { ...EMPTY };
     const parsed = JSON.parse(raw) as Partial<AiLearningState>;
     return { ...EMPTY, ...parsed };

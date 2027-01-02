@@ -4,6 +4,7 @@ import {
   saveCustomers,
   type Customer,
 } from "@/lib/customersStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import {
   type SalesInvoiceRow,
   upsertSalesInvoiceDoc,
@@ -23,14 +24,14 @@ const WALK_IN_REMOVED_KEY = "erp_pos_walkin_removed_v1";
 
 export function isPosWalkInRemoved(): boolean {
   try {
-    return localStorage.getItem(WALK_IN_REMOVED_KEY) === "1";
+    return readBusinessRaw(WALK_IN_REMOVED_KEY) === "1";
   } catch {
     return false;
   }
 }
 
 export function markPosWalkInRemoved() {
-  localStorage.setItem(WALK_IN_REMOVED_KEY, "1");
+  void writeBusinessRaw(WALK_IN_REMOVED_KEY, "1");
 }
 
 export type PosInvoiceRow = SalesInvoiceRow;
@@ -67,7 +68,7 @@ export function ensurePosWalkInCustomer(): Customer | null {
 
 export function loadPosInvoiceRows(): PosInvoiceRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PosInvoiceRow[];
     return Array.isArray(parsed)
@@ -81,8 +82,8 @@ export function loadPosInvoiceRows(): PosInvoiceRow[] {
 export function savePosInvoiceRows(rows: PosInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
   const next = JSON.stringify(rows.map((r) => ({ ...r, channel: "pos" as const })));
-  if (localStorage.getItem(KEY) === next) return;
-  localStorage.setItem(KEY, next);
+  if (readBusinessRaw(KEY) === next) return;
+  void writeBusinessRaw(KEY, next);
   notifyPosInvoicesUpdated();
 }
 

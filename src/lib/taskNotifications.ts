@@ -1,3 +1,4 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_hr_task_notifications_v1";
 export const TASK_NOTIFICATIONS_CHANGED_EVENT = "erp-hr-task-notifications-updated";
 const MAX_ROWS = 300;
@@ -18,7 +19,7 @@ export type TaskNotification = {
 
 export function loadTaskNotifications(): TaskNotification[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as TaskNotification[];
     return Array.isArray(parsed) ? parsed : [];
@@ -28,7 +29,7 @@ export function loadTaskNotifications(): TaskNotification[] {
 }
 
 function saveTaskNotifications(rows: TaskNotification[]) {
-  localStorage.setItem(KEY, JSON.stringify(rows.slice(0, MAX_ROWS)));
+  void writeBusinessRaw(KEY, JSON.stringify(rows.slice(0, MAX_ROWS)));
   if (typeof window !== "undefined") window.dispatchEvent(new Event(TASK_NOTIFICATIONS_CHANGED_EVENT));
 }
 

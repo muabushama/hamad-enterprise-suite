@@ -4,13 +4,14 @@ import { PageHeader } from "@/components/PageHeader";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { loadCatalog, DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
+import { DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
+import { useCachedErpRows } from "@/lib/db/queries";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { Eye } from "lucide-react";
 
 export default function ProductCardSelectPage() {
   const navigate = useNavigate();
-  const products = useMemo(() => loadCatalog(DEFAULT_CATALOG), []);
+  const products = useCachedErpRows("erp_product_catalog_v1", DEFAULT_CATALOG);
   const [selectedId, setSelectedId] = useState("");
   const [query, setQuery] = useState("");
 

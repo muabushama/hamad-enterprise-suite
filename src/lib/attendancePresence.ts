@@ -8,6 +8,7 @@ import {
 } from "@/lib/attendanceStorage";
 import { endOpenBreak } from "@/lib/attendanceBreaks";
 import { hasCheckOut } from "@/lib/attendanceSessions";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const ATTENDANCE_PRESENCE_KEY = "erp_attendance_presence_v1";
 export const ERP_ATTENDANCE_PRESENCE_EVENT = "erp-attendance-presence-changed";
@@ -36,7 +37,7 @@ export type PresenceWatch =
 
 export function loadPresence(): AttendancePresence[] {
   try {
-    const raw = localStorage.getItem(ATTENDANCE_PRESENCE_KEY);
+    const raw = readBusinessRaw(ATTENDANCE_PRESENCE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as AttendancePresence[];
     return Array.isArray(parsed) ? parsed.filter((row) => row && row.employeeId) : [];
@@ -46,7 +47,7 @@ export function loadPresence(): AttendancePresence[] {
 }
 
 function writePresence(rows: AttendancePresence[]) {
-  localStorage.setItem(ATTENDANCE_PRESENCE_KEY, JSON.stringify(rows));
+  void writeBusinessRaw(ATTENDANCE_PRESENCE_KEY, JSON.stringify(rows));
   try {
     window.setTimeout(() => {
       try {

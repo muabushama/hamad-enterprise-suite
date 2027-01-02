@@ -8,6 +8,7 @@ import {
   saveSalaryColumnLabel,
 } from "@/lib/payrollColumnLabels";
 import type { PayrollStoredRow } from "@/lib/payrollStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const PAYROLL_SHEET_LAYOUT_KEY = "erp_payroll_sheet_layout_v1";
 
@@ -493,7 +494,7 @@ export function defaultPayrollSheetColumns(): PayrollSheetColumn[] {
 
 export function loadPayrollSheetLayout(): PayrollSheetColumn[] {
   try {
-    const raw = localStorage.getItem(PAYROLL_SHEET_LAYOUT_KEY);
+    const raw = readBusinessRaw(PAYROLL_SHEET_LAYOUT_KEY);
     if (!raw) return defaultPayrollSheetColumns();
     const parsed = JSON.parse(raw) as PayrollSheetColumn[];
     if (!Array.isArray(parsed) || !parsed.length) return defaultPayrollSheetColumns();
@@ -514,7 +515,7 @@ export function loadPayrollSheetLayout(): PayrollSheetColumn[] {
 
 export function savePayrollSheetLayout(columns: PayrollSheetColumn[]) {
   markSystemDataActive();
-  localStorage.setItem(PAYROLL_SHEET_LAYOUT_KEY, JSON.stringify(columns));
+  void writeBusinessRaw(PAYROLL_SHEET_LAYOUT_KEY, JSON.stringify(columns));
 }
 
 export function visiblePayrollSheetColumns(columns = loadPayrollSheetLayout()): PayrollSheetColumn[] {

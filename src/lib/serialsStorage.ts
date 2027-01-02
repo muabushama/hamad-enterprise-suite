@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_serials_v1";
 
@@ -50,22 +51,22 @@ function normalizeRow(r: SerialRow): SerialRow {
 /** يزيل الأرقام التسلسلية التجريبية ويحفظ النتيجة */
 export function purgeSeedSerials(): number {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
-      localStorage.setItem(KEY, "[]");
+      void writeBusinessRaw(KEY, "[]");
       return DEFAULT_SERIALS.length;
     }
     const parsed = JSON.parse(raw) as SerialRow[];
     if (!Array.isArray(parsed)) {
-      localStorage.setItem(KEY, "[]");
+      void writeBusinessRaw(KEY, "[]");
       return DEFAULT_SERIALS.length;
     }
     const cleaned = parsed.filter((r) => !isSeedSerial(r)).map(normalizeRow);
     const removed = parsed.length - cleaned.length;
-    localStorage.setItem(KEY, JSON.stringify(cleaned));
+    void writeBusinessRaw(KEY, JSON.stringify(cleaned));
     return removed;
   } catch {
-    localStorage.setItem(KEY, "[]");
+    void writeBusinessRaw(KEY, "[]");
     return DEFAULT_SERIALS.length;
   }
 }
@@ -78,17 +79,17 @@ export function loadSerials(): SerialRow[] {
       localStorage.setItem("erp_serials_seed_purged_v1", "1");
     }
 
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
       // لا نرجع بيانات تجريبية أبداً تلقائياً
-      localStorage.setItem(KEY, "[]");
+      void writeBusinessRaw(KEY, "[]");
       return [];
     }
     const p = JSON.parse(raw) as SerialRow[];
     if (!Array.isArray(p)) return [];
     const cleaned = p.filter((r) => !isSeedSerial(r)).map(normalizeRow);
     if (cleaned.length !== p.length) {
-      localStorage.setItem(KEY, JSON.stringify(cleaned));
+      void writeBusinessRaw(KEY, JSON.stringify(cleaned));
     }
     return cleaned;
   } catch {
@@ -99,7 +100,7 @@ export function loadSerials(): SerialRow[] {
 export function saveSerials(rows: SerialRow[]) {
   const cleaned = rows.filter((r) => !isSeedSerial(r));
   if (cleaned.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(cleaned));
+  void writeBusinessRaw(KEY, JSON.stringify(cleaned));
 }
 
 /** للتوافق مع الاستيرادات القديمة — لم يعد يُستخدم كـ fallback */

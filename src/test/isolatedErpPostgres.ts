@@ -18,6 +18,8 @@ STABLE
 AS $$
   SELECT COALESCE(NULLIF(current_setting('request.jwt.claims', true), ''), '{}')::jsonb;
 $$;
+GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION auth.jwt() TO anon, authenticated, service_role;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
@@ -116,6 +118,7 @@ export async function startIsolatedErpPostgres(
       await sleep(500);
     }
     if (!ready) throw new Error("isolated postgres did not become ready");
+    await sleep(400);
 
     const portOut = docker(["port", name, "5432"]);
     if (portOut.status !== 0) throw new Error(portOut.stderr || "docker port failed");
@@ -130,15 +133,29 @@ export async function startIsolatedErpPostgres(
       database,
       connectionString: `postgres://postgres:${password}@127.0.0.1:${port}/${database}`,
       connect: async () => {
-        const client = new Client({
-          host: "127.0.0.1",
-          port,
-          user: "postgres",
-          password,
-          database,
-        });
-        await client.connect();
-        return client;
+        let lastError: unknown;
+        for (let i = 0; i < 8; i += 1) {
+          const client = new Client({
+            host: "127.0.0.1",
+            port,
+            user: "postgres",
+            password,
+            database,
+          });
+          try {
+            await client.connect();
+            return client;
+          } catch (error) {
+            lastError = error;
+            try {
+              client.end();
+            } catch {
+              /* ignore */
+            }
+            await sleep(400);
+          }
+        }
+        throw lastError instanceof Error ? lastError : new Error(String(lastError));
       },
       stop,
     };

@@ -1,4 +1,5 @@
 import { APP_LOGO_SRC, freshLogoUrl } from "@/lib/branding";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_company_profile_v1";
 
@@ -23,7 +24,7 @@ export const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
 
 export function loadCompanyProfile(): CompanyProfile {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return { ...DEFAULT_COMPANY_PROFILE };
     const p = JSON.parse(raw) as Partial<CompanyProfile>;
     return { ...DEFAULT_COMPANY_PROFILE, ...p, logoUrl: freshLogoUrl(p.logoUrl) };
@@ -33,5 +34,5 @@ export function loadCompanyProfile(): CompanyProfile {
 }
 
 export function saveCompanyProfile(profile: CompanyProfile) {
-  localStorage.setItem(KEY, JSON.stringify(profile));
+  void writeBusinessRaw(KEY, JSON.stringify(profile));
 }

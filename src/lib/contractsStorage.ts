@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_contracts_v1";
 
@@ -64,7 +65,7 @@ export const CONTRACT_STATUS_LABELS: Record<ContractStatus, string> = {
 
 export function loadContracts(): Contract[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
       if (isSeedDataDisabled()) return [];
       saveContracts(SEED);
@@ -79,7 +80,7 @@ export function loadContracts(): Contract[] {
 
 export function saveContracts(rows: Contract[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextContractId(rows: Contract[]): string {

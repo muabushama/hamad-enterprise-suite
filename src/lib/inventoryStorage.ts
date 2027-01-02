@@ -1,5 +1,6 @@
 import { DEFAULT_COLUMN_NAME, loadWarehouses } from "@/lib/warehouses";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_inventory_v1";
 
@@ -51,7 +52,7 @@ function isExactDefaultSeedInventory(row: InventoryItem): boolean {
 /** التخزين الفاضي = قائمة فاضية. DEFAULT_INVENTORY للاختبارات فقط */
 export function loadInventory(_fallback: InventoryItem[] = []): InventoryItem[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as InventoryItem[];
     if (!Array.isArray(p)) return [];
@@ -81,7 +82,7 @@ export function loadInventory(_fallback: InventoryItem[] = []): InventoryItem[] 
 
 export function saveInventory(data: InventoryItem[]) {
   if (data.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(data));
+  void writeBusinessRaw(KEY, JSON.stringify(data));
 }
 
 /**

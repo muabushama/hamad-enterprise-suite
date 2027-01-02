@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -16,7 +17,6 @@ import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import {
   type Customer,
   loadCustomers,
-  saveCustomers,
   nextCustomerId,
   getCustomerWallet,
   getCustomerAccountSummary,
@@ -24,6 +24,7 @@ import {
   emptyCustomerCustomSlots,
 } from "@/lib/customersStorage";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { persistBusinessRecord, removeBusinessRecord } from "@/lib/erpStore";
 import { partyLiveBalance } from "@/lib/partyLedger";
 import {
   reassignJournalParty,
@@ -79,9 +80,7 @@ function formatOpeningBalance(value: string): string {
 
 export default function CustomersPage() {
   const navigate = useNavigate();
-  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
-  const customersHydrated = useRef(false);
-  const applyingCloudCustomers = useRef(false);
+  const [customers, setCustomers] = usePersistentRows<Customer>("erp_customers_v1", []);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<Customer | null>(null);
   const [reviewItem, setReviewItem] = useState<Customer | null>(null);
@@ -100,11 +99,7 @@ export default function CustomersPage() {
   const [ledgerTick, setLedgerTick] = useState(0);
 
   useEffect(() => {
-    const refresh = () => {
-      applyingCloudCustomers.current = true;
-      setCustomers(loadCustomers());
-      setLedgerTick((t) => t + 1);
-    };
+    const refresh = () => setLedgerTick((t) => t + 1);
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     window.addEventListener(JOURNAL_UPDATED_EVENT, refresh);
     return () => {
@@ -112,19 +107,6 @@ export default function CustomersPage() {
       window.removeEventListener(JOURNAL_UPDATED_EVENT, refresh);
     };
   }, []);
-
-  useEffect(() => {
-    if (!customersHydrated.current) {
-      customersHydrated.current = true;
-      return;
-    }
-    if (applyingCloudCustomers.current) {
-      applyingCloudCustomers.current = false;
-      return;
-    }
-    if (localStorage.getItem("erp_customers_v1") === JSON.stringify(customers)) return;
-    saveCustomers(customers);
-  }, [customers]);
 
   const liveBalances = useMemo(() => {
     const map: Record<string, number> = {};
@@ -267,19 +249,17 @@ export default function CustomersPage() {
     const openingBalance = editItem ? openingRaw || "0" : openingRaw || "0";
     const openingBalanceDisplay = formatOpeningBalance(openingBalance);
     if (editItem) {
-      setCustomers(
-        customers.map((c) =>
-          c.id === editItem.id
-            ? {
-                ...c,
-                ...form,
-                openingBalance,
-                balance: openingBalanceDisplay,
-                walletBalance: getCustomerWallet(c),
-                customFields: cleanCustom,
-              }
-            : c
-        )
+      const next = {
+        ...editItem,
+        ...form,
+        openingBalance,
+        balance: openingBalanceDisplay,
+        walletBalance: getCustomerWallet(editItem),
+        customFields: cleanCustom,
+      };
+      setCustomers(customers.map((c) => (c.id === editItem.id ? next : c)));
+      void persistBusinessRecord("erp_customers_v1", next as unknown as Record<string, unknown>).catch((err) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
       );
       toast.success("تم تعديل بيانات العميل");
     } else {
@@ -287,18 +267,19 @@ export default function CustomersPage() {
         .filter((e) => e.partyType === "customer" && e.partyId)
         .map((e) => e.partyId as string);
       const newId = nextCustomerId(customers, reservedIds);
-      setCustomers([
-        {
-          id: newId,
-          ...form,
-          openingBalance,
-          balance: openingBalanceDisplay,
-          walletBalance: 0,
-          status: "active",
-          customFields: cleanCustom,
-        },
-        ...customers,
-      ]);
+      const next = {
+        id: newId,
+        ...form,
+        openingBalance,
+        balance: openingBalanceDisplay,
+        walletBalance: 0,
+        status: "active",
+        customFields: cleanCustom,
+      };
+      setCustomers([next, ...customers]);
+      void persistBusinessRecord("erp_customers_v1", next as unknown as Record<string, unknown>).catch((err) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
+      );
       toast.success("تم إضافة العميل بنجاح");
     }
     setOpen(false); setEditItem(null);
@@ -333,7 +314,9 @@ export default function CustomersPage() {
     };
     const movedJournals = reassignJournalParty("customer", secondary.id, primary.id, primary.name);
     setCustomers(customers.filter((c) => c.id !== secondary.id).map((c) => (c.id === primary.id ? merged : c)));
-    saveCustomers(customers.filter((c) => c.id !== secondary.id).map((c) => (c.id === primary.id ? merged : c)));
+    void persistBusinessRecord("erp_customers_v1", merged as unknown as Record<string, unknown>)
+      .then(() => removeBusinessRecord("erp_customers_v1", secondary.id))
+      .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
     toast.success(
       movedJournals
         ? `تم دمج «${secondary.name}» داخل «${primary.name}» ونقل ${movedJournals} قيد محاسبي`
@@ -757,6 +740,9 @@ export default function CustomersPage() {
             // فواتير وقيود وشيكات تظل تشير للعميل بعد حذفه فتصبح أرصدتها معلّقة
             const blockers = customerDeleteBlockers(deleteItem.id, deleteItem.name);
             setCustomers(customers.filter((item) => item.id !== deleteItem.id));
+            void removeBusinessRecord("erp_customers_v1", deleteItem.id).catch((err) =>
+              toast.error(err instanceof Error ? err.message : String(err)),
+            );
             if (blockers.length > 0) {
               toast.success(`تم حذف «${deleteItem.name}». فواتيره السابقة تبقى في السجل.`);
             } else {

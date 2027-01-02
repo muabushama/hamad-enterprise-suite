@@ -14,6 +14,7 @@ import {
 import { compactPayrollRunsValue } from "@/lib/localStorageQuota";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import type { PayrollStoredRow } from "@/lib/payrollStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import {
   getDemoAnnual,
   getDemoCommissions,
@@ -66,7 +67,7 @@ function normalizeSettings(p: Partial<IslamPayrollSettings> | null | undefined):
 
 export function loadPayrollIslamSettings(): IslamPayrollSettings {
   try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
+    const raw = readBusinessRaw(SETTINGS_KEY);
     if (!raw) return { ...dClone(), netSalaryInput: true };
     return normalizeSettings(JSON.parse(raw) as Partial<IslamPayrollSettings>);
   } catch {
@@ -83,7 +84,7 @@ function dClone(): IslamPayrollSettings {
 
 export function savePayrollIslamSettings(s: IslamPayrollSettings) {
   markSystemDataActive();
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalizeSettings(s)));
+  void writeBusinessRaw(SETTINGS_KEY, JSON.stringify(normalizeSettings(s)));
 }
 
 export type PayrollRunStatus = "draft" | "review" | "approved" | "paid" | "cancelled";
@@ -115,7 +116,7 @@ export type PayrollRun = {
 
 function loadAllRuns(): Record<string, PayrollRun> {
   try {
-    const raw = localStorage.getItem(RUNS_KEY);
+    const raw = readBusinessRaw(RUNS_KEY);
     if (raw) {
       const p = JSON.parse(raw) as Record<string, PayrollRun>;
       if (p && typeof p === "object") return p;
@@ -130,12 +131,12 @@ function loadAllRuns(): Record<string, PayrollRun> {
 
 function saveAllRuns(runs: Record<string, PayrollRun>) {
   markSystemDataActive();
-  localStorage.setItem(RUNS_KEY, compactPayrollRunsValue(JSON.stringify(runs)));
+  void writeBusinessRaw(RUNS_KEY, compactPayrollRunsValue(JSON.stringify(runs)));
 }
 
 function migrateLegacyPayroll(): Record<string, PayrollRun> | null {
   try {
-    const raw = localStorage.getItem(LEGACY_PAYROLL_KEY);
+    const raw = readBusinessRaw(LEGACY_PAYROLL_KEY);
     if (!raw) return null;
     const rows = JSON.parse(raw) as PayrollStoredRow[];
     if (!Array.isArray(rows) || rows.length === 0) return null;
@@ -148,7 +149,7 @@ function migrateLegacyPayroll(): Record<string, PayrollRun> | null {
       audit: [{ at: new Date().toISOString(), by: "system", action: "migrate", detail: "نقل الكشف القديم إلى الفترة الحالية" }],
     };
     const map = { [periodKey]: run };
-    localStorage.setItem(RUNS_KEY, JSON.stringify(map));
+    void writeBusinessRaw(RUNS_KEY, JSON.stringify(map));
     return map;
   } catch {
     return null;
@@ -244,13 +245,13 @@ type CommissionBag = Record<string, CommissionStoredRow[]>;
 
 function loadCommissionBag(): CommissionBag {
   try {
-    const raw = localStorage.getItem(COMMISSION_KEY);
+    const raw = readBusinessRaw(COMMISSION_KEY);
     if (raw) {
       const p = JSON.parse(raw) as CommissionBag | CommissionStoredRow[];
       if (Array.isArray(p)) return { default: p };
       if (p && typeof p === "object") return p;
     }
-    const legacy = localStorage.getItem(LEGACY_COMMISSION_KEY);
+    const legacy = readBusinessRaw(LEGACY_COMMISSION_KEY);
     if (legacy) {
       const p = JSON.parse(legacy) as CommissionStoredRow[];
       if (Array.isArray(p)) return { default: p };
@@ -292,7 +293,7 @@ export function saveCommissions(rows: CommissionStoredRow[], periodKey?: string)
   if (demo.length > 0) setDemoCommissions(key, demo);
   bag[key] = rows.filter((r) => !isPayrollDemoId(r.id)).map(recomputeCommission);
   if (bag[key].length > 0) markSystemDataActive();
-  localStorage.setItem(COMMISSION_KEY, JSON.stringify(bag));
+  void writeBusinessRaw(COMMISSION_KEY, JSON.stringify(bag));
 }
 
 export type AnnualIncentiveRow = {
@@ -332,13 +333,13 @@ type AnnualBag = Record<string, AnnualIncentiveRow[]>;
 
 function loadAnnualBag(): AnnualBag {
   try {
-    const raw = localStorage.getItem(ANNUAL_KEY);
+    const raw = readBusinessRaw(ANNUAL_KEY);
     if (raw) {
       const p = JSON.parse(raw) as AnnualBag | AnnualIncentiveRow[];
       if (Array.isArray(p)) return { default: p };
       if (p && typeof p === "object") return p;
     }
-    const legacy = localStorage.getItem(LEGACY_ANNUAL_KEY);
+    const legacy = readBusinessRaw(LEGACY_ANNUAL_KEY);
     if (legacy) {
       const p = JSON.parse(legacy) as AnnualIncentiveRow[];
       if (Array.isArray(p)) return { default: p };
@@ -380,7 +381,7 @@ export function saveAnnualIncentives(rows: AnnualIncentiveRow[], year?: number) 
   if (demo.length > 0) setDemoAnnual(key, demo);
   bag[key] = rows.filter((r) => !isPayrollDemoId(r.id)).map(recomputeAnnual);
   if (bag[key].length > 0) markSystemDataActive();
-  localStorage.setItem(ANNUAL_KEY, JSON.stringify(bag));
+  void writeBusinessRaw(ANNUAL_KEY, JSON.stringify(bag));
 }
 
 export type AnnualBonusPool = {
@@ -392,7 +393,7 @@ export type AnnualBonusPool = {
 
 export function loadAnnualPool(): AnnualBonusPool {
   try {
-    const raw = localStorage.getItem(ANNUAL_POOL_KEY);
+    const raw = readBusinessRaw(ANNUAL_POOL_KEY);
     if (raw) {
       const p = JSON.parse(raw) as AnnualBonusPool;
       const c = computeIslamAnnualBonus(n(p.bonusAmount), annualOpts());
@@ -418,7 +419,7 @@ export function loadAnnualPool(): AnnualBonusPool {
 export function saveAnnualPool(pool: AnnualBonusPool) {
   markSystemDataActive();
   const c = computeIslamAnnualBonus(n(pool.bonusAmount), annualOpts());
-  localStorage.setItem(
+  void writeBusinessRaw(
     ANNUAL_POOL_KEY,
     JSON.stringify({
       ...pool,
@@ -444,7 +445,7 @@ export type CustomPayrollItem = {
 
 export function loadCustomPayrollItems(): CustomPayrollItem[] {
   try {
-    const raw = localStorage.getItem(CUSTOM_ITEMS_KEY);
+    const raw = readBusinessRaw(CUSTOM_ITEMS_KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as CustomPayrollItem[];
     return Array.isArray(p) ? p : [];
@@ -455,7 +456,7 @@ export function loadCustomPayrollItems(): CustomPayrollItem[] {
 
 export function saveCustomPayrollItems(items: CustomPayrollItem[]) {
   markSystemDataActive();
-  localStorage.setItem(CUSTOM_ITEMS_KEY, JSON.stringify(items));
+  void writeBusinessRaw(CUSTOM_ITEMS_KEY, JSON.stringify(items));
 }
 
 export function customAmountsForEmployee(employeeId: string): {
@@ -505,7 +506,7 @@ export type EmployeeDebt = {
 
 export function loadEmployeeDebts(): EmployeeDebt[] {
   try {
-    const raw = localStorage.getItem(DEBTS_KEY);
+    const raw = readBusinessRaw(DEBTS_KEY);
     let stored: EmployeeDebt[] = [];
     if (raw) {
       const p = JSON.parse(raw) as EmployeeDebt[];
@@ -531,7 +532,7 @@ export function saveEmployeeDebts(rows: EmployeeDebt[]) {
   if (demo.length > 0) setDemoDebts(demo);
   const real = rows.filter((r) => !isPayrollDemoId(r.employeeId)).map(recomputeDebt);
   markSystemDataActive();
-  localStorage.setItem(DEBTS_KEY, JSON.stringify(real));
+  void writeBusinessRaw(DEBTS_KEY, JSON.stringify(real));
 }
 
 function debtMatchesEmployee(d: EmployeeDebt, employeeId: string, employeeName?: string) {

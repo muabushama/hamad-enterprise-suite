@@ -1,3 +1,22 @@
+import {
+  CHILD_DOC_FIELDS,
+  CHILD_TABLES,
+  FIELD_ALIASES,
+  SYSTEM_COLS,
+  TABLE_COLUMNS,
+  camelToSnake,
+  moneyValue,
+  pkColumn,
+  tableHas,
+} from "@/lib/db/columns";
+
+const SKIP_DOC_FIELDS = new Set(CHILD_DOC_FIELDS);
+for (const specs of Object.values(CHILD_TABLES)) {
+  for (const spec of specs) {
+    for (const field of spec.fields) SKIP_DOC_FIELDS.add(field);
+  }
+}
+
 /** KV storage key → relational table (list documents). */
 
 export const KV_TABLE: Record<string, string> = {
@@ -61,6 +80,8 @@ export const KV_TABLE: Record<string, string> = {
   erp_departments_v1: "erp_departments",
   erp_hr_work_locations_v1: "erp_work_locations",
   erp_hr_staff_accounts_v1: "erp_hr_staff_accounts",
+  erp_portal_logins_v1: "erp_portal_logins",
+  erp_maintenance_v1: "erp_maintenance_jobs",
   erp_hr_tasks_v1: "erp_hr_tasks",
   erp_hr_task_categories_v1: "erp_hr_task_categories",
   erp_hr_task_notifications_v1: "erp_hr_task_notifications",
@@ -175,4 +196,84 @@ export function stripCredentialFields(rec: Record<string, unknown>): Record<stri
   void password;
   void passwordHash;
   return rest;
+}
+
+export function flattenTree(docs: Record<string, unknown>[], parentId: string | null = null): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  for (const doc of docs) {
+    const children = Array.isArray(doc.children) ? (doc.children as Record<string, unknown>[]) : [];
+    const { children: _c, ...rest } = doc;
+    void _c;
+    out.push(parentId ? { ...rest, parentId } : rest);
+    if (children.length) out.push(...flattenTree(children, String(doc.id || "")));
+  }
+  return out;
+}
+
+function coerceColumn(table: string, col: string, value: unknown): unknown {
+  if (value == null) return null;
+  if (col.endsWith("_ids") || col === "family_members" || col === "custom_fields" || col === "cells" || col === "shipping") {
+    return value;
+  }
+  if (col.endsWith("_amount") || col === "qty" || col === "qty_in" || col === "qty_out" || col === "debit" || col === "credit" || col === "subtotal" || col === "discount" || col === "tax" || col === "total" || col === "net" || col === "opening_qty" || col === "opening_balance" || col === "balance") {
+    return moneyValue(value) ?? 0;
+  }
+  if (typeof value === "boolean" || typeof value === "number") return value;
+  if (Array.isArray(value) || (typeof value === "object" && value)) return value;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (col.endsWith("_date") || col === "contract_end" || col === "join_date" || col === "doc_date" || col === "session_date") {
+    return text.slice(0, 10);
+  }
+  return text;
+}
+
+export function documentToSqlRow(
+  table: string,
+  rec: Record<string, unknown>,
+  workspace: string,
+  opts?: { kind?: string; channel?: string; docKind?: string },
+): Record<string, unknown> {
+  const clean =
+    table === "erp_employees" || table === "erp_hr_staff_accounts" || table === "erp_portal_logins"
+      ? stripCredentialFields(rec)
+      : rec;
+  const cols = new Set(TABLE_COLUMNS[table]?.columns || []);
+  const pk = pkColumn(table);
+  const id = String(rec.id || rec.code || "");
+  const row: Record<string, unknown> = { workspace_id: workspace };
+  if (cols.has(pk)) row[pk] = id || rec[pk];
+  if (opts?.kind && cols.has("kind")) row.kind = opts.kind;
+  if (opts?.channel && cols.has("channel")) row.channel = opts.channel;
+  if (opts?.docKind && cols.has("doc_kind")) row.doc_kind = opts.docKind;
+
+  const extra: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(clean)) {
+    if (key === "id" || key === "code" || SKIP_DOC_FIELDS.has(key)) continue;
+    const snake = FIELD_ALIASES[key] || camelToSnake(key);
+    if (SYSTEM_COLS.has(snake)) continue;
+    if (cols.has(snake)) {
+      row[snake] = coerceColumn(table, snake, value);
+    } else if (key === "salary" && cols.has("salary_display")) {
+      row.salary_display = value == null ? null : String(value);
+      if (cols.has("salary_amount")) row.salary_amount = moneyValue(value);
+    } else if (key === "type" && cols.has("tx_type")) {
+      row.tx_type = value;
+    } else if (key === "amount" && cols.has("amount")) {
+      row.amount = moneyValue(value) ?? 0;
+      if (cols.has("amount_display") && typeof value === "string") row.amount_display = value;
+    } else {
+      extra[key] = value;
+    }
+  }
+  if (tableHas(table, "extra")) row.extra = extra;
+  return row;
+}
+
+export function childrenOf(rec: Record<string, unknown>, fields: string[]): Record<string, unknown>[] {
+  for (const field of fields) {
+    const value = rec[field];
+    if (Array.isArray(value)) return value as Record<string, unknown>[];
+  }
+  return [];
 }

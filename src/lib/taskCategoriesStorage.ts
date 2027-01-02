@@ -1,6 +1,7 @@
 import { ERP_SYNC_TOMBSTONE_KEY, parseTombstoneMap } from "@/lib/cloudSyncMerge";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import type { TaskBehavior } from "@/lib/hrTasksStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_task_categories_v1";
 export const TASK_CATEGORIES_CHANGED_EVENT = "erp-hr-task-categories-updated";
@@ -72,16 +73,16 @@ export function normalizeTaskCategories(rows: TaskCategoryRow[]): TaskCategoryRo
 
 export function loadTaskCategories(): TaskCategoryRow[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) {
-      localStorage.setItem(KEY, JSON.stringify(DEFAULT_TASK_CATEGORIES));
+      void writeBusinessRaw(KEY, JSON.stringify(DEFAULT_TASK_CATEGORIES));
       return DEFAULT_TASK_CATEGORIES;
     }
     const parsed = JSON.parse(raw) as TaskCategoryRow[];
     if (!Array.isArray(parsed)) return DEFAULT_TASK_CATEGORIES;
     const next = normalizeTaskCategories(parsed);
     if (JSON.stringify(next) !== JSON.stringify(parsed)) {
-      localStorage.setItem(KEY, JSON.stringify(next));
+      void writeBusinessRaw(KEY, JSON.stringify(next));
     }
     return next;
   } catch {
@@ -92,7 +93,7 @@ export function loadTaskCategories(): TaskCategoryRow[] {
 export function saveTaskCategories(rows: TaskCategoryRow[]) {
   const next = normalizeTaskCategories(rows);
   if (next.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(next));
+  void writeBusinessRaw(KEY, JSON.stringify(next));
   if (typeof window !== "undefined") window.dispatchEvent(new Event(TASK_CATEGORIES_CHANGED_EVENT));
 }
 

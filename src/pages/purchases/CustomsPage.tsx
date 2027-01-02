@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { usePersistentRows } from "@/hooks/usePersistentRows";
+import { readBusinessArray } from "@/lib/erpStore";
 import { SearchableSelect } from "@/components/SearchableSelect";
 
 type CustomsRow = {
@@ -58,15 +59,7 @@ export default function CustomsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<CustomsRow | null>(null);
 
-  const shipments = useMemo<ShipmentLite[]>(() => {
-    try {
-      const raw = localStorage.getItem("erp_shipments_v1");
-      const parsed = raw ? (JSON.parse(raw) as ShipmentLite[]) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }, [open]);
+  const shipments = useMemo<ShipmentLite[]>(() => readBusinessArray<ShipmentLite>("erp_shipments_v1", []), [open]);
 
   const openEdit = (row: CustomsRow) => {
     setEditItem(row);

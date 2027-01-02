@@ -1,0 +1,3545 @@
+{
+  "chart_of_accounts": {
+    "columns": [
+      "account_category",
+      "account_type",
+      "balance",
+      "code",
+      "cost_center",
+      "created_at",
+      "is_active",
+      "is_hidden",
+      "is_locked",
+      "is_system_account",
+      "main_section",
+      "name",
+      "name_en",
+      "nature",
+      "notes",
+      "opening_balance",
+      "parent_code",
+      "schema_version",
+      "statement",
+      "system_role",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "account_category",
+      "account_type",
+      "balance",
+      "code",
+      "cost_center",
+      "created_at",
+      "is_active",
+      "is_hidden",
+      "is_locked",
+      "is_system_account",
+      "main_section",
+      "name",
+      "name_en",
+      "nature",
+      "notes",
+      "opening_balance",
+      "parent_code",
+      "schema_version",
+      "statement",
+      "system_role",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "employee_chat_conversations": {
+    "columns": [
+      "created_at",
+      "id",
+      "last_message",
+      "last_message_at",
+      "participant_a",
+      "participant_b",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "id",
+      "last_message",
+      "last_message_at",
+      "participant_a",
+      "participant_b",
+      "workspace_id"
+    ]
+  },
+  "employee_chat_messages": {
+    "columns": [
+      "content",
+      "conversation_id",
+      "created_at",
+      "id",
+      "read_at",
+      "sender_id",
+      "workspace_id"
+    ],
+    "list": [
+      "content",
+      "conversation_id",
+      "created_at",
+      "id",
+      "read_at",
+      "sender_id",
+      "workspace_id"
+    ]
+  },
+  "erp_access_sessions": {
+    "columns": [
+      "created_at",
+      "device_id",
+      "employee_id",
+      "expires_at",
+      "id",
+      "refresh_token_hash",
+      "revoked_at",
+      "role"
+    ],
+    "list": [
+      "created_at",
+      "device_id",
+      "employee_id",
+      "expires_at",
+      "id",
+      "refresh_token_hash",
+      "revoked_at",
+      "role"
+    ]
+  },
+  "erp_accounting_audit": {
+    "columns": [
+      "action",
+      "after",
+      "at",
+      "by",
+      "created_at",
+      "entity",
+      "entity_id",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "action",
+      "after",
+      "at",
+      "by",
+      "created_at",
+      "entity",
+      "entity_id",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_accounting_governance": {
+    "columns": [
+      "base_currency",
+      "created_at",
+      "settings",
+      "updated_at",
+      "vat_rate",
+      "workspace_id"
+    ],
+    "list": [
+      "base_currency",
+      "created_at",
+      "updated_at",
+      "vat_rate",
+      "workspace_id"
+    ]
+  },
+  "erp_activity_branches": {
+    "columns": [
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "is_active",
+      "location",
+      "metadata",
+      "name",
+      "notes",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "is_active",
+      "location",
+      "metadata",
+      "name",
+      "notes",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_ai_learning": {
+    "columns": [
+      "created_at",
+      "examples",
+      "extra",
+      "facts",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "examples",
+      "facts",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_assets": {
+    "columns": [
+      "category",
+      "created_at",
+      "deleted_at",
+      "depreciation_amount",
+      "depreciation_display",
+      "extra",
+      "id",
+      "name",
+      "purchase_date",
+      "status",
+      "updated_at",
+      "value_amount",
+      "value_display",
+      "workspace_id"
+    ],
+    "list": [
+      "category",
+      "created_at",
+      "deleted_at",
+      "depreciation_amount",
+      "depreciation_display",
+      "id",
+      "name",
+      "purchase_date",
+      "status",
+      "updated_at",
+      "value_amount",
+      "value_display",
+      "workspace_id"
+    ]
+  },
+  "erp_attendance": {
+    "columns": [
+      "check_in",
+      "check_out",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "locations",
+      "session_date",
+      "status",
+      "updated_at",
+      "work_location_id",
+      "workspace_id"
+    ],
+    "list": [
+      "check_in",
+      "check_out",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "locations",
+      "session_date",
+      "status",
+      "updated_at",
+      "work_location_id",
+      "workspace_id"
+    ]
+  },
+  "erp_attendance_presence": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "heartbeat_at",
+      "id",
+      "session_id",
+      "updated_at",
+      "work_location_id",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "heartbeat_at",
+      "id",
+      "session_id",
+      "updated_at",
+      "work_location_id",
+      "workspace_id"
+    ]
+  },
+  "erp_brands": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "description",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "description",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_categories": {
+    "columns": [
+      "allow_subcategory",
+      "code",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "allow_subcategory",
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_checks": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_company_profile": {
+    "columns": [
+      "created_at",
+      "extra",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_complaints": {
+    "columns": [
+      "actions_taken",
+      "assigned_to",
+      "attachments",
+      "closure_notes",
+      "created_at",
+      "customer_contact_at",
+      "customer_name",
+      "customer_ref",
+      "deleted_at",
+      "department",
+      "details",
+      "extra",
+      "id",
+      "priority",
+      "problem_type",
+      "resolution_plan",
+      "satisfaction_score",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "actions_taken",
+      "assigned_to",
+      "attachments",
+      "closure_notes",
+      "created_at",
+      "customer_contact_at",
+      "customer_name",
+      "customer_ref",
+      "deleted_at",
+      "department",
+      "details",
+      "id",
+      "priority",
+      "problem_type",
+      "resolution_plan",
+      "satisfaction_score",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_container_plans": {
+    "columns": [
+      "baseline_containers",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "lines",
+      "mode",
+      "notes",
+      "result",
+      "shipment_id",
+      "shipment_name",
+      "strategy",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "baseline_containers",
+      "created_at",
+      "deleted_at",
+      "id",
+      "lines",
+      "mode",
+      "notes",
+      "result",
+      "shipment_id",
+      "shipment_name",
+      "strategy",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_container_shipment_lines": {
+    "columns": [
+      "id",
+      "name",
+      "product_id",
+      "qty",
+      "shipment_id",
+      "sku",
+      "workspace_id"
+    ],
+    "list": [
+      "id",
+      "name",
+      "product_id",
+      "qty",
+      "shipment_id",
+      "sku",
+      "workspace_id"
+    ]
+  },
+  "erp_container_shipments": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "last_plan_id",
+      "name",
+      "notes",
+      "purchase_invoice_id",
+      "source",
+      "supplier_id",
+      "supplier_name",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "last_plan_id",
+      "name",
+      "notes",
+      "purchase_invoice_id",
+      "source",
+      "supplier_id",
+      "supplier_name",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_container_types": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "door_height_mm",
+      "door_width_mm",
+      "extra",
+      "id",
+      "inner_height_mm",
+      "inner_length_mm",
+      "inner_width_mm",
+      "is_active",
+      "max_gross_weight_kg",
+      "max_payload_kg",
+      "name",
+      "name_en",
+      "rated_cbm",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "door_height_mm",
+      "door_width_mm",
+      "id",
+      "inner_height_mm",
+      "inner_length_mm",
+      "inner_width_mm",
+      "is_active",
+      "max_gross_weight_kg",
+      "max_payload_kg",
+      "name",
+      "name_en",
+      "rated_cbm",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_contract_alert_log": {
+    "columns": [
+      "employee_id",
+      "extra",
+      "id",
+      "sent_at",
+      "workspace_id"
+    ],
+    "list": [
+      "employee_id",
+      "id",
+      "sent_at",
+      "workspace_id"
+    ]
+  },
+  "erp_contracts": {
+    "columns": [
+      "clauses",
+      "created_at",
+      "created_on",
+      "deleted_at",
+      "extra",
+      "first_party",
+      "id",
+      "linked_ref",
+      "party_name",
+      "signatures",
+      "status",
+      "title",
+      "type",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "clauses",
+      "created_at",
+      "created_on",
+      "deleted_at",
+      "first_party",
+      "id",
+      "linked_ref",
+      "party_name",
+      "signatures",
+      "status",
+      "title",
+      "type",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_currency_rates": {
+    "columns": [
+      "buy",
+      "central",
+      "code",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "last_update",
+      "name",
+      "sell",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "buy",
+      "central",
+      "code",
+      "created_at",
+      "deleted_at",
+      "last_update",
+      "name",
+      "sell",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_customs": {
+    "columns": [
+      "amount",
+      "created_at",
+      "declaration_no",
+      "deleted_at",
+      "extra",
+      "id",
+      "notes",
+      "shipment_id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "declaration_no",
+      "deleted_at",
+      "id",
+      "notes",
+      "shipment_id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_departments": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_device_challenges": {
+    "columns": [
+      "action",
+      "consumed_at",
+      "employee_id",
+      "expires_at",
+      "id",
+      "nonce",
+      "public_key_thumbprint"
+    ],
+    "list": [
+      "action",
+      "consumed_at",
+      "employee_id",
+      "expires_at",
+      "id",
+      "nonce",
+      "public_key_thumbprint"
+    ]
+  },
+  "erp_dispatch": {
+    "columns": [
+      "approval_date",
+      "bay_name",
+      "column_name",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "extra",
+      "id",
+      "invoice_id",
+      "items_count",
+      "prepared_by",
+      "room_name",
+      "shelf_name",
+      "status",
+      "updated_at",
+      "warehouse_name",
+      "workspace_id"
+    ],
+    "list": [
+      "approval_date",
+      "bay_name",
+      "column_name",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "id",
+      "invoice_id",
+      "items_count",
+      "prepared_by",
+      "room_name",
+      "shelf_name",
+      "status",
+      "updated_at",
+      "warehouse_name",
+      "workspace_id"
+    ]
+  },
+  "erp_employee_devices": {
+    "columns": [
+      "android_version",
+      "device_model",
+      "employee_id",
+      "first_ip",
+      "id",
+      "key_id",
+      "last_ip",
+      "last_login_at",
+      "public_key",
+      "registered_at",
+      "status"
+    ],
+    "list": [
+      "android_version",
+      "device_model",
+      "employee_id",
+      "first_ip",
+      "id",
+      "key_id",
+      "last_ip",
+      "last_login_at",
+      "public_key",
+      "registered_at",
+      "status"
+    ]
+  },
+  "erp_employees": {
+    "columns": [
+      "activity_branch_id",
+      "address",
+      "annual_leave_days",
+      "assigned_warehouse_id",
+      "bank_account_holder",
+      "bank_account_number",
+      "bank_branch",
+      "bank_name",
+      "bank_swift",
+      "birth_date",
+      "blood_type",
+      "children_count",
+      "contract_end",
+      "created_at",
+      "custom_fields",
+      "default_attendance_location_id",
+      "deleted_at",
+      "department",
+      "department_id",
+      "district",
+      "driving_license",
+      "education",
+      "email1",
+      "email2",
+      "emergency_name",
+      "emergency_phone",
+      "extra",
+      "facebook",
+      "family_members",
+      "floating_attendance",
+      "gender",
+      "governorate",
+      "guardian_name",
+      "guardian_phone",
+      "has_dependents",
+      "iban",
+      "id",
+      "imo",
+      "instagram",
+      "insurance_date",
+      "insurance_number",
+      "insurance_status",
+      "join_date",
+      "login_email",
+      "marital_status",
+      "military_status",
+      "name",
+      "national_id",
+      "notes",
+      "overtime_after_hour",
+      "overtime_month_days",
+      "overtime_shift_hours",
+      "phone",
+      "phone2",
+      "phone3",
+      "position",
+      "primary_work_location_id",
+      "salary_amount",
+      "salary_code",
+      "salary_display",
+      "shift_id",
+      "short_name",
+      "spouse_name",
+      "status",
+      "tax_status",
+      "telegram",
+      "title",
+      "twitter",
+      "updated_at",
+      "updated_at_ms",
+      "viber",
+      "wechat",
+      "whatsapp",
+      "work_location_ids",
+      "workspace_id",
+      "youtube"
+    ],
+    "list": [
+      "activity_branch_id",
+      "address",
+      "annual_leave_days",
+      "assigned_warehouse_id",
+      "bank_account_holder",
+      "bank_account_number",
+      "bank_branch",
+      "bank_name",
+      "bank_swift",
+      "birth_date",
+      "blood_type",
+      "children_count",
+      "contract_end",
+      "created_at",
+      "default_attendance_location_id",
+      "deleted_at",
+      "department",
+      "department_id",
+      "district",
+      "driving_license",
+      "education",
+      "email1",
+      "email2",
+      "emergency_name",
+      "emergency_phone",
+      "facebook",
+      "floating_attendance",
+      "gender",
+      "governorate",
+      "guardian_name",
+      "guardian_phone",
+      "has_dependents",
+      "iban",
+      "id",
+      "imo",
+      "instagram",
+      "insurance_date",
+      "insurance_number",
+      "insurance_status",
+      "join_date",
+      "login_email",
+      "marital_status",
+      "military_status",
+      "name",
+      "national_id",
+      "notes",
+      "overtime_after_hour",
+      "overtime_month_days",
+      "overtime_shift_hours",
+      "phone",
+      "phone2",
+      "phone3",
+      "position",
+      "primary_work_location_id",
+      "salary_amount",
+      "salary_code",
+      "salary_display",
+      "shift_id",
+      "short_name",
+      "spouse_name",
+      "status",
+      "tax_status",
+      "telegram",
+      "title",
+      "twitter",
+      "updated_at",
+      "updated_at_ms",
+      "viber",
+      "wechat",
+      "whatsapp",
+      "work_location_ids",
+      "workspace_id",
+      "youtube"
+    ]
+  },
+  "erp_expenses": {
+    "columns": [
+      "amount",
+      "amount_display",
+      "category",
+      "created_at",
+      "created_by",
+      "deleted_at",
+      "description",
+      "doc_date",
+      "extra",
+      "id",
+      "pay_via",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "amount_display",
+      "category",
+      "created_at",
+      "created_by",
+      "deleted_at",
+      "description",
+      "doc_date",
+      "id",
+      "pay_via",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_goods_receipt_lines": {
+    "columns": [
+      "cost_price",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "name",
+      "product_id",
+      "qty",
+      "receipt_id",
+      "sku",
+      "unit_cost",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "cost_price",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "product_id",
+      "qty",
+      "receipt_id",
+      "sku",
+      "unit_cost",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_goods_receipts": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "purchase_invoice_id",
+      "received_on",
+      "status",
+      "updated_at",
+      "warehouse_manager",
+      "warehouse_name",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "purchase_invoice_id",
+      "received_on",
+      "status",
+      "updated_at",
+      "warehouse_manager",
+      "warehouse_name",
+      "workspace_id"
+    ]
+  },
+  "erp_google_payroll_live": {
+    "columns": [
+      "created_at",
+      "extra",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_google_payroll_runs": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "period_key",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "period_key",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_google_payroll_settings": {
+    "columns": [
+      "created_at",
+      "extra",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_google_payroll_snapshots": {
+    "columns": [
+      "at",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "period_key",
+      "reason",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "at",
+      "created_at",
+      "deleted_at",
+      "id",
+      "period_key",
+      "reason",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_kpi_reviews": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "period_key",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "period_key",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_policy": {
+    "columns": [
+      "created_at",
+      "settings",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_staff_accounts": {
+    "columns": [
+      "access_scope",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "login_email",
+      "name",
+      "permissions",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "login_email",
+      "name",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_task_assignees": {
+    "columns": [
+      "employee_id",
+      "role",
+      "task_id",
+      "workspace_id"
+    ],
+    "list": [
+      "employee_id",
+      "role",
+      "task_id",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_task_categories": {
+    "columns": [
+      "active",
+      "behavior",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "active",
+      "behavior",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "parent_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_task_notifications": {
+    "columns": [
+      "body",
+      "created_at",
+      "employee_id",
+      "id",
+      "kind",
+      "read_at",
+      "task_id",
+      "workspace_id"
+    ],
+    "list": [
+      "body",
+      "created_at",
+      "employee_id",
+      "id",
+      "kind",
+      "read_at",
+      "task_id",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_tasks": {
+    "columns": [
+      "activity_notes",
+      "approval",
+      "arrivals",
+      "assigned_by",
+      "assignee_id",
+      "assignee_ids",
+      "assignee_name",
+      "branch_id",
+      "category_id",
+      "checklist",
+      "code",
+      "completed_at",
+      "created_at",
+      "deleted_at",
+      "details",
+      "due_date",
+      "extra",
+      "id",
+      "invoice_id",
+      "invoice_prep_snapshot",
+      "location_id",
+      "members",
+      "priority",
+      "received_at",
+      "started_at",
+      "status",
+      "task_category",
+      "task_type",
+      "title",
+      "transfer_lines",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ],
+    "list": [
+      "assigned_by",
+      "assignee_id",
+      "assignee_ids",
+      "assignee_name",
+      "branch_id",
+      "category_id",
+      "code",
+      "completed_at",
+      "created_at",
+      "deleted_at",
+      "details",
+      "due_date",
+      "id",
+      "invoice_id",
+      "location_id",
+      "priority",
+      "received_at",
+      "started_at",
+      "status",
+      "task_category",
+      "task_type",
+      "title",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ]
+  },
+  "erp_hr_time_allowances": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "minutes",
+      "reason",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "minutes",
+      "reason",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_installments": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "due_date",
+      "extra",
+      "id",
+      "invoice_id",
+      "paid_amount",
+      "party_id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "due_date",
+      "id",
+      "invoice_id",
+      "paid_amount",
+      "party_id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_invoice_lines": {
+    "columns": [
+      "color_id",
+      "cost_price",
+      "created_at",
+      "deleted_at",
+      "discount",
+      "extra",
+      "id",
+      "invoice_id",
+      "line_no",
+      "line_total",
+      "name",
+      "product_id",
+      "qty",
+      "side",
+      "sku",
+      "unit",
+      "unit_price",
+      "updated_at",
+      "warehouse",
+      "workspace_id"
+    ],
+    "list": [
+      "color_id",
+      "cost_price",
+      "created_at",
+      "deleted_at",
+      "discount",
+      "id",
+      "invoice_id",
+      "line_no",
+      "line_total",
+      "name",
+      "product_id",
+      "qty",
+      "side",
+      "sku",
+      "unit",
+      "unit_price",
+      "updated_at",
+      "warehouse",
+      "workspace_id"
+    ]
+  },
+  "erp_invoices": {
+    "columns": [
+      "amount_display",
+      "branch",
+      "change_amount",
+      "channel",
+      "confirmed",
+      "created_at",
+      "credit_amount",
+      "deleted_at",
+      "discount",
+      "discount_pct",
+      "doc_date",
+      "doc_kind",
+      "extra",
+      "id",
+      "is_return",
+      "original_invoice_id",
+      "overpay_amount",
+      "paid_amount",
+      "party_id",
+      "party_name",
+      "payment_method",
+      "preparation_status",
+      "preparation_task_id",
+      "salesperson",
+      "status",
+      "subtotal",
+      "tax",
+      "tendered_amount",
+      "total",
+      "type",
+      "updated_at",
+      "warehouse",
+      "workspace_id"
+    ],
+    "list": [
+      "amount_display",
+      "branch",
+      "change_amount",
+      "channel",
+      "confirmed",
+      "created_at",
+      "credit_amount",
+      "deleted_at",
+      "discount",
+      "discount_pct",
+      "doc_date",
+      "doc_kind",
+      "id",
+      "is_return",
+      "original_invoice_id",
+      "overpay_amount",
+      "paid_amount",
+      "party_id",
+      "party_name",
+      "payment_method",
+      "preparation_status",
+      "preparation_task_id",
+      "salesperson",
+      "status",
+      "subtotal",
+      "tax",
+      "tendered_amount",
+      "total",
+      "type",
+      "updated_at",
+      "warehouse",
+      "workspace_id"
+    ]
+  },
+  "erp_journal_entries": {
+    "columns": [
+      "cost_center",
+      "created_at",
+      "created_by",
+      "currency",
+      "deleted_at",
+      "description",
+      "entry_date",
+      "exchange_rate",
+      "extra",
+      "id",
+      "party_id",
+      "party_name",
+      "party_type",
+      "posted_by",
+      "reference",
+      "reference_type",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "cost_center",
+      "created_at",
+      "created_by",
+      "currency",
+      "deleted_at",
+      "description",
+      "entry_date",
+      "exchange_rate",
+      "id",
+      "party_id",
+      "party_name",
+      "party_type",
+      "posted_by",
+      "reference",
+      "reference_type",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_journal_lines": {
+    "columns": [
+      "account_code",
+      "account_name",
+      "cost_center",
+      "created_at",
+      "credit",
+      "debit",
+      "description",
+      "entry_id",
+      "id",
+      "line_no",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "account_code",
+      "account_name",
+      "cost_center",
+      "created_at",
+      "credit",
+      "debit",
+      "description",
+      "entry_id",
+      "id",
+      "line_no",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_landed_costs": {
+    "columns": [
+      "created_at",
+      "customs",
+      "deleted_at",
+      "extra",
+      "freight",
+      "id",
+      "name",
+      "other",
+      "purchase_invoice_id",
+      "total",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "customs",
+      "deleted_at",
+      "freight",
+      "id",
+      "name",
+      "other",
+      "purchase_invoice_id",
+      "total",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_lcs": {
+    "columns": [
+      "amount",
+      "bank",
+      "created_at",
+      "currency",
+      "deleted_at",
+      "expiry",
+      "extra",
+      "id",
+      "number",
+      "opened_on",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "bank",
+      "created_at",
+      "currency",
+      "deleted_at",
+      "expiry",
+      "id",
+      "number",
+      "opened_on",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_leave_types": {
+    "columns": [
+      "active",
+      "created_at",
+      "deducts_pay",
+      "deleted_at",
+      "extra",
+      "id",
+      "kind",
+      "name",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "active",
+      "created_at",
+      "deducts_pay",
+      "deleted_at",
+      "id",
+      "kind",
+      "name",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_leaves": {
+    "columns": [
+      "category",
+      "created_at",
+      "days",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "from_date",
+      "from_time",
+      "hours",
+      "id",
+      "pay_type",
+      "reason",
+      "shift_id",
+      "status",
+      "to_date",
+      "to_time",
+      "type",
+      "updated_at",
+      "work_location_ids",
+      "workspace_id"
+    ],
+    "list": [
+      "category",
+      "created_at",
+      "days",
+      "deleted_at",
+      "employee_id",
+      "from_date",
+      "from_time",
+      "hours",
+      "id",
+      "pay_type",
+      "reason",
+      "shift_id",
+      "status",
+      "to_date",
+      "to_time",
+      "type",
+      "updated_at",
+      "work_location_ids",
+      "workspace_id"
+    ]
+  },
+  "erp_legacy_archive": {
+    "columns": [
+      "archived_at",
+      "payload",
+      "storage_key",
+      "workspace_id"
+    ],
+    "list": [
+      "archived_at",
+      "payload",
+      "storage_key",
+      "workspace_id"
+    ]
+  },
+  "erp_legal_cases": {
+    "columns": [
+      "amount",
+      "case_number",
+      "case_type",
+      "court_or_judge",
+      "created_at",
+      "deleted_at",
+      "description",
+      "documents",
+      "extra",
+      "filing_date",
+      "id",
+      "important_dates",
+      "lawyer",
+      "legal_notes",
+      "next_session",
+      "party_name",
+      "procedures",
+      "status",
+      "title",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "case_number",
+      "case_type",
+      "court_or_judge",
+      "created_at",
+      "deleted_at",
+      "description",
+      "documents",
+      "filing_date",
+      "id",
+      "important_dates",
+      "lawyer",
+      "legal_notes",
+      "next_session",
+      "party_name",
+      "procedures",
+      "status",
+      "title",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_location_history": {
+    "columns": [
+      "extra",
+      "from_bin",
+      "id",
+      "moved_at",
+      "product_id",
+      "sku",
+      "to_bin",
+      "workspace_id"
+    ],
+    "list": [
+      "from_bin",
+      "id",
+      "moved_at",
+      "product_id",
+      "sku",
+      "to_bin",
+      "workspace_id"
+    ]
+  },
+  "erp_maintenance_jobs": {
+    "columns": [
+      "appointment_at",
+      "charged_to_customer",
+      "chassis_no",
+      "completed_date",
+      "created_at",
+      "customer",
+      "customer_approved",
+      "deleted_at",
+      "discount",
+      "extra",
+      "fault_type",
+      "id",
+      "invoice_ref",
+      "labor_hours",
+      "labor_rate",
+      "maintenance_type",
+      "notes",
+      "parts_cost",
+      "phone",
+      "product",
+      "product_code",
+      "received_date",
+      "status",
+      "technician",
+      "updated_at",
+      "warranty_status",
+      "workspace_id"
+    ],
+    "list": [
+      "appointment_at",
+      "charged_to_customer",
+      "chassis_no",
+      "completed_date",
+      "created_at",
+      "customer",
+      "customer_approved",
+      "deleted_at",
+      "discount",
+      "fault_type",
+      "id",
+      "invoice_ref",
+      "labor_hours",
+      "labor_rate",
+      "maintenance_type",
+      "notes",
+      "parts_cost",
+      "phone",
+      "product",
+      "product_code",
+      "received_date",
+      "status",
+      "technician",
+      "updated_at",
+      "warranty_status",
+      "workspace_id"
+    ]
+  },
+  "erp_media": {
+    "columns": [
+      "byte_size",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "kind",
+      "owner_id",
+      "owner_table",
+      "updated_at",
+      "url",
+      "workspace_id"
+    ],
+    "list": [
+      "byte_size",
+      "created_at",
+      "deleted_at",
+      "id",
+      "kind",
+      "owner_id",
+      "owner_table",
+      "updated_at",
+      "url",
+      "workspace_id"
+    ]
+  },
+  "erp_migration_exceptions": {
+    "columns": [
+      "created_at",
+      "payload",
+      "reason",
+      "record_id",
+      "source_key",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "payload",
+      "reason",
+      "record_id",
+      "source_key",
+      "workspace_id"
+    ]
+  },
+  "erp_migration_id_map": {
+    "columns": [
+      "source_id",
+      "source_key",
+      "table_name",
+      "target_id",
+      "workspace_id"
+    ],
+    "list": [
+      "source_id",
+      "source_key",
+      "table_name",
+      "target_id",
+      "workspace_id"
+    ]
+  },
+  "erp_mindmap_layout": {
+    "columns": [
+      "created_at",
+      "extra",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_notifications": {
+    "columns": [
+      "at",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "message",
+      "read",
+      "title",
+      "type",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "at",
+      "created_at",
+      "deleted_at",
+      "id",
+      "message",
+      "read",
+      "title",
+      "type",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_ops_audit": {
+    "columns": [
+      "action",
+      "at",
+      "by",
+      "created_at",
+      "extra",
+      "id",
+      "module",
+      "record_id",
+      "summary",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "action",
+      "at",
+      "by",
+      "created_at",
+      "id",
+      "module",
+      "record_id",
+      "summary",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_origin_countries": {
+    "columns": [
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_parties": {
+    "columns": [
+      "category",
+      "code_prefix",
+      "commercial_reg",
+      "created_at",
+      "credit_limit",
+      "currency",
+      "deleted_at",
+      "email",
+      "extra",
+      "group_id",
+      "id",
+      "kind",
+      "name",
+      "next_product_seq",
+      "opening_balance",
+      "phone",
+      "phone2",
+      "salesperson",
+      "status",
+      "tax_number",
+      "type",
+      "updated_at",
+      "wallet_balance",
+      "workspace_id"
+    ],
+    "list": [
+      "category",
+      "code_prefix",
+      "commercial_reg",
+      "created_at",
+      "credit_limit",
+      "currency",
+      "deleted_at",
+      "email",
+      "group_id",
+      "id",
+      "kind",
+      "name",
+      "next_product_seq",
+      "opening_balance",
+      "phone",
+      "phone2",
+      "salesperson",
+      "status",
+      "tax_number",
+      "type",
+      "updated_at",
+      "wallet_balance",
+      "workspace_id"
+    ]
+  },
+  "erp_payment_plan_installments": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "plan_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "plan_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payment_plans": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "party_id",
+      "party_kind",
+      "start_date",
+      "total_amount",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "party_id",
+      "party_kind",
+      "start_date",
+      "total_amount",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_advances": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "notes",
+      "requested_at",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "notes",
+      "requested_at",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_annual_incentives": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "updated_at",
+      "workspace_id",
+      "year"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "updated_at",
+      "workspace_id",
+      "year"
+    ]
+  },
+  "erp_payroll_annual_pools": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "updated_at",
+      "workspace_id",
+      "year"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "id",
+      "updated_at",
+      "workspace_id",
+      "year"
+    ]
+  },
+  "erp_payroll_column_labels": {
+    "columns": [
+      "created_at",
+      "id",
+      "labels",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_commissions": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "period_key",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "period_key",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_custom_items": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "kind",
+      "label",
+      "period_key",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "kind",
+      "label",
+      "period_key",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_debts": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "employee_id",
+      "extra",
+      "id",
+      "reason",
+      "remaining",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "employee_id",
+      "id",
+      "reason",
+      "remaining",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_islam_settings": {
+    "columns": [
+      "created_at",
+      "extra",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_lines": {
+    "columns": [
+      "base_salary",
+      "cells",
+      "created_at",
+      "deductions",
+      "deleted_at",
+      "employee_id",
+      "employee_name",
+      "extra",
+      "id",
+      "incentives",
+      "insurance",
+      "job_title",
+      "net",
+      "run_id",
+      "tax",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "base_salary",
+      "created_at",
+      "deductions",
+      "deleted_at",
+      "employee_id",
+      "employee_name",
+      "id",
+      "incentives",
+      "insurance",
+      "job_title",
+      "net",
+      "run_id",
+      "tax",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_runs": {
+    "columns": [
+      "audit",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "journal_ref",
+      "paid_at",
+      "period_key",
+      "settings_snapshot",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "journal_ref",
+      "paid_at",
+      "period_key",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_sheet_layout": {
+    "columns": [
+      "created_at",
+      "id",
+      "layout",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_sheet_removed": {
+    "columns": [
+      "created_at",
+      "extra",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_payroll_sync_events": {
+    "columns": [
+      "action",
+      "at",
+      "created_at",
+      "detail",
+      "extra",
+      "id",
+      "period_key",
+      "source",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "action",
+      "at",
+      "created_at",
+      "detail",
+      "id",
+      "period_key",
+      "source",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_performance_adjustments": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "extra",
+      "id",
+      "reason",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "employee_id",
+      "id",
+      "reason",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_period_closings": {
+    "columns": [
+      "balances",
+      "close_date",
+      "close_type",
+      "created_at",
+      "deleted_at",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "balances",
+      "close_date",
+      "close_type",
+      "created_at",
+      "deleted_at",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_portal_logins": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_pos_discount_requests": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_product_barcodes": {
+    "columns": [
+      "barcode",
+      "created_at",
+      "product_id",
+      "workspace_id"
+    ],
+    "list": [
+      "barcode",
+      "created_at",
+      "product_id",
+      "workspace_id"
+    ]
+  },
+  "erp_product_branch_stock": {
+    "columns": [
+      "branch_id",
+      "created_at",
+      "extra",
+      "product_id",
+      "qty",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "branch_id",
+      "created_at",
+      "product_id",
+      "qty",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_product_colors": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "name",
+      "product_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "product_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_product_components": {
+    "columns": [
+      "color",
+      "component_product_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "kind",
+      "name",
+      "product_id",
+      "qty",
+      "sku",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "color",
+      "component_product_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "kind",
+      "name",
+      "product_id",
+      "qty",
+      "sku",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_product_locations": {
+    "columns": [
+      "bin_id",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "layout_id",
+      "product_id",
+      "qty",
+      "reason",
+      "sku",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "bin_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "layout_id",
+      "product_id",
+      "qty",
+      "reason",
+      "sku",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_product_prices": {
+    "columns": [
+      "amount",
+      "color",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "group_id",
+      "id",
+      "is_default",
+      "kind",
+      "label",
+      "product_id",
+      "source",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "color",
+      "created_at",
+      "deleted_at",
+      "group_id",
+      "id",
+      "is_default",
+      "kind",
+      "label",
+      "product_id",
+      "source",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_product_sale_units": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "height_cm",
+      "id",
+      "inner_units",
+      "length_cm",
+      "pieces_per_unit",
+      "product_id",
+      "unit_name",
+      "updated_at",
+      "width_cm",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "height_cm",
+      "id",
+      "inner_units",
+      "length_cm",
+      "pieces_per_unit",
+      "product_id",
+      "unit_name",
+      "updated_at",
+      "width_cm",
+      "workspace_id"
+    ]
+  },
+  "erp_product_suppliers": {
+    "columns": [
+      "code_prefix",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "is_primary",
+      "notes",
+      "origin_country",
+      "product_code",
+      "product_id",
+      "supplier_id",
+      "supplier_product_name",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "code_prefix",
+      "created_at",
+      "deleted_at",
+      "id",
+      "is_primary",
+      "notes",
+      "origin_country",
+      "product_code",
+      "product_id",
+      "supplier_id",
+      "supplier_product_name",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_products": {
+    "columns": [
+      "allow_split_sale",
+      "barcode_type",
+      "category_id",
+      "created_at",
+      "default_sale_price",
+      "deleted_at",
+      "description",
+      "extra",
+      "id",
+      "image_url",
+      "image_url_2",
+      "last_purchase_date",
+      "last_purchase_price",
+      "min_qty_alert",
+      "name_ar",
+      "name_en",
+      "not_for_sale",
+      "opening_qty",
+      "opening_unit_cost",
+      "origin_country_id",
+      "pack_kind",
+      "pdf_url",
+      "pending_placement",
+      "pieces_per_unit",
+      "product_type",
+      "sale_mode",
+      "set_pieces",
+      "shipping",
+      "show_in_sales",
+      "side_kind",
+      "sku",
+      "specs",
+      "statement",
+      "stock_entry_mode",
+      "unit_id",
+      "updated_at",
+      "warehouse_sku",
+      "workspace_id"
+    ],
+    "list": [
+      "allow_split_sale",
+      "barcode_type",
+      "category_id",
+      "created_at",
+      "default_sale_price",
+      "deleted_at",
+      "description",
+      "id",
+      "last_purchase_date",
+      "last_purchase_price",
+      "min_qty_alert",
+      "name_ar",
+      "name_en",
+      "not_for_sale",
+      "opening_qty",
+      "opening_unit_cost",
+      "origin_country_id",
+      "pack_kind",
+      "pending_placement",
+      "pieces_per_unit",
+      "product_type",
+      "sale_mode",
+      "set_pieces",
+      "show_in_sales",
+      "side_kind",
+      "sku",
+      "specs",
+      "statement",
+      "stock_entry_mode",
+      "unit_id",
+      "updated_at",
+      "warehouse_sku",
+      "workspace_id"
+    ]
+  },
+  "erp_promissory_notes": {
+    "columns": [
+      "amount",
+      "collected_amount",
+      "created_at",
+      "deleted_at",
+      "due_date",
+      "extra",
+      "id",
+      "issue_date",
+      "number",
+      "party_id",
+      "party_kind",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "collected_amount",
+      "created_at",
+      "deleted_at",
+      "due_date",
+      "id",
+      "issue_date",
+      "number",
+      "party_id",
+      "party_kind",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_purchase_invoice_lines": {
+    "columns": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "invoice_id",
+      "name",
+      "product_id",
+      "qty",
+      "room",
+      "shelf",
+      "sku",
+      "unit_price",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ],
+    "list": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "id",
+      "invoice_id",
+      "name",
+      "product_id",
+      "qty",
+      "room",
+      "shelf",
+      "sku",
+      "unit_price",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ]
+  },
+  "erp_purchase_invoices": {
+    "columns": [
+      "amount_egp",
+      "amount_foreign",
+      "confirmed",
+      "created_at",
+      "currency",
+      "deleted_at",
+      "discount",
+      "doc_date",
+      "exchange_rate",
+      "extra",
+      "id",
+      "invoice_kind",
+      "paid_amount",
+      "shipping_type",
+      "status",
+      "subtotal_egp",
+      "supplier_id",
+      "supplier_name",
+      "tax",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount_egp",
+      "amount_foreign",
+      "confirmed",
+      "created_at",
+      "currency",
+      "deleted_at",
+      "discount",
+      "doc_date",
+      "exchange_rate",
+      "id",
+      "invoice_kind",
+      "paid_amount",
+      "shipping_type",
+      "status",
+      "subtotal_egp",
+      "supplier_id",
+      "supplier_name",
+      "tax",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_purchase_returns": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "extra",
+      "id",
+      "invoice_id",
+      "qty",
+      "sku",
+      "status",
+      "supplier_id",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "id",
+      "invoice_id",
+      "qty",
+      "sku",
+      "status",
+      "supplier_id",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_real_estate": {
+    "columns": [
+      "area_display",
+      "area_m2",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "name",
+      "rent_amount",
+      "rent_display",
+      "status",
+      "type",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "area_display",
+      "area_m2",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "rent_amount",
+      "rent_display",
+      "status",
+      "type",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_receipts": {
+    "columns": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "extra",
+      "id",
+      "purchase_invoice_ref",
+      "room",
+      "shelf",
+      "status",
+      "supplier_id",
+      "updated_at",
+      "warehouse",
+      "workspace_id"
+    ],
+    "list": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "id",
+      "purchase_invoice_ref",
+      "room",
+      "shelf",
+      "status",
+      "supplier_id",
+      "updated_at",
+      "warehouse",
+      "workspace_id"
+    ]
+  },
+  "erp_sales_groups": {
+    "columns": [
+      "active",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "price_field",
+      "sort_order",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "active",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "price_field",
+      "sort_order",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_sales_returns": {
+    "columns": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "extra",
+      "id",
+      "invoice_id",
+      "party_id",
+      "qty",
+      "reason",
+      "sku",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "id",
+      "invoice_id",
+      "party_id",
+      "qty",
+      "reason",
+      "sku",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_serials": {
+    "columns": [
+      "chassis_no",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "motor_no",
+      "sku",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "chassis_no",
+      "created_at",
+      "deleted_at",
+      "id",
+      "motor_no",
+      "sku",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_shifts": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "end_time",
+      "id",
+      "name",
+      "split",
+      "start_time",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "end_time",
+      "id",
+      "name",
+      "split",
+      "start_time",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_shipments": {
+    "columns": [
+      "carrier",
+      "created_at",
+      "deleted_at",
+      "eta",
+      "extra",
+      "id",
+      "name",
+      "notes",
+      "status",
+      "tracking",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "carrier",
+      "created_at",
+      "deleted_at",
+      "eta",
+      "id",
+      "name",
+      "notes",
+      "status",
+      "tracking",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_side_kinds": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "label_a",
+      "label_b",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "label_a",
+      "label_b",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_slotting_plans": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "layout_id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "layout_id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_slotting_rules": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "layout_id",
+      "rule",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "layout_id",
+      "rule",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_stock_balances": {
+    "columns": [
+      "updated_by"
+    ],
+    "list": [
+      "updated_by"
+    ]
+  },
+  "erp_stock_holds": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "line_id",
+      "product_name",
+      "qty",
+      "session_id",
+      "sku",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "id",
+      "line_id",
+      "product_name",
+      "qty",
+      "session_id",
+      "sku",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_stock_lots": {
+    "columns": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "lot_ref",
+      "min_qty",
+      "product_id",
+      "qty",
+      "received_at",
+      "room",
+      "sale_price",
+      "shelf",
+      "sku",
+      "status",
+      "unit",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ],
+    "list": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "id",
+      "lot_ref",
+      "min_qty",
+      "product_id",
+      "qty",
+      "received_at",
+      "room",
+      "sale_price",
+      "shelf",
+      "sku",
+      "status",
+      "unit",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ]
+  },
+  "erp_stock_movements": {
+    "columns": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "id",
+      "moved_on",
+      "note",
+      "product_id",
+      "product_name",
+      "qty_in",
+      "qty_out",
+      "ref_id",
+      "ref_type",
+      "room",
+      "sale_price",
+      "shelf",
+      "sku",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ],
+    "list": [
+      "bay",
+      "col",
+      "created_at",
+      "deleted_at",
+      "id",
+      "moved_on",
+      "note",
+      "product_id",
+      "product_name",
+      "qty_in",
+      "qty_out",
+      "ref_id",
+      "ref_type",
+      "room",
+      "sale_price",
+      "shelf",
+      "sku",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ]
+  },
+  "erp_stocktake_sessions": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "extra",
+      "id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "id",
+      "status",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_suggestions": {
+    "columns": [
+      "category",
+      "content",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "rejection_reason",
+      "reviewer_notes",
+      "status",
+      "submitter_name",
+      "submitter_type",
+      "title",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "category",
+      "content",
+      "created_at",
+      "deleted_at",
+      "id",
+      "rejection_reason",
+      "reviewer_notes",
+      "status",
+      "submitter_name",
+      "submitter_type",
+      "title",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_supplier_groups": {
+    "columns": [
+      "active",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "sort_order",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "active",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "sort_order",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_transfers": {
+    "columns": [
+      "by",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "extra",
+      "from_bay",
+      "from_col",
+      "from_room",
+      "from_shelf",
+      "from_warehouse",
+      "id",
+      "qty",
+      "sku",
+      "to_bay",
+      "to_col",
+      "to_room",
+      "to_shelf",
+      "to_warehouse",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "by",
+      "created_at",
+      "deleted_at",
+      "doc_date",
+      "from_bay",
+      "from_col",
+      "from_room",
+      "from_shelf",
+      "from_warehouse",
+      "id",
+      "qty",
+      "sku",
+      "to_bay",
+      "to_col",
+      "to_room",
+      "to_shelf",
+      "to_warehouse",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_treasury_transactions": {
+    "columns": [
+      "amount",
+      "amount_display",
+      "created_at",
+      "created_by",
+      "deleted_at",
+      "description",
+      "extra",
+      "finalized",
+      "id",
+      "party_id",
+      "pay_via",
+      "reference",
+      "status",
+      "tx_date",
+      "tx_type",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "amount",
+      "amount_display",
+      "created_at",
+      "created_by",
+      "deleted_at",
+      "description",
+      "finalized",
+      "id",
+      "party_id",
+      "pay_via",
+      "reference",
+      "status",
+      "tx_date",
+      "tx_type",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_units": {
+    "columns": [
+      "allow_fractions",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "name",
+      "pieces_per_unit",
+      "short_name",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "allow_fractions",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "pieces_per_unit",
+      "short_name",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "erp_warehouse_layouts": {
+    "columns": [
+      "created_at",
+      "deleted_at",
+      "dims",
+      "extra",
+      "id",
+      "name",
+      "racks",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ],
+    "list": [
+      "created_at",
+      "deleted_at",
+      "dims",
+      "id",
+      "name",
+      "racks",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ]
+  },
+  "erp_warehouse_nodes": {
+    "columns": [
+      "bay_kind",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "node_type",
+      "parent_id",
+      "sort_order",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ],
+    "list": [
+      "bay_kind",
+      "created_at",
+      "deleted_at",
+      "id",
+      "name",
+      "node_type",
+      "parent_id",
+      "sort_order",
+      "updated_at",
+      "warehouse_id",
+      "workspace_id"
+    ]
+  },
+  "erp_warehouses": {
+    "columns": [
+      "branch_id",
+      "capacity",
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "is_active",
+      "location",
+      "manager_name",
+      "name",
+      "notes",
+      "type",
+      "updated_at",
+      "used",
+      "workspace_id",
+      "year"
+    ],
+    "list": [
+      "branch_id",
+      "capacity",
+      "code",
+      "created_at",
+      "deleted_at",
+      "id",
+      "is_active",
+      "location",
+      "manager_name",
+      "name",
+      "notes",
+      "type",
+      "updated_at",
+      "used",
+      "workspace_id",
+      "year"
+    ]
+  },
+  "erp_work_locations": {
+    "columns": [
+      "activity_branch_id",
+      "created_at",
+      "deleted_at",
+      "extra",
+      "id",
+      "kind",
+      "lat",
+      "lng",
+      "name",
+      "radius_meters",
+      "single_punch",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "activity_branch_id",
+      "created_at",
+      "deleted_at",
+      "id",
+      "kind",
+      "lat",
+      "lng",
+      "name",
+      "radius_meters",
+      "single_punch",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "google_oauth_tokens": {
+    "columns": [
+      "access_expires_at",
+      "access_token",
+      "account_name",
+      "connected_at",
+      "email",
+      "refresh_token",
+      "updated_at",
+      "workspace_id"
+    ],
+    "list": [
+      "access_expires_at",
+      "access_token",
+      "account_name",
+      "connected_at",
+      "email",
+      "refresh_token",
+      "updated_at",
+      "workspace_id"
+    ]
+  },
+  "profiles": {
+    "columns": [
+      "id"
+    ],
+    "list": [
+      "id"
+    ]
+  },
+  "user_roles": {
+    "columns": [
+      "id"
+    ],
+    "list": [
+      "id"
+    ]
+  }
+}

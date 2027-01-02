@@ -9,6 +9,7 @@ import type {
 import type { StoredAttendanceRow } from "@/lib/attendanceStorage";
 import { computeIslamAnnualBonus, computeIslamCommission, fmtMoney, n } from "@/lib/islamPayrollEngine";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const PAYROLL_DEMO_KEY = "erp_payroll_demo_bundle_v1";
 export const PAYROLL_DEMO_PREFIX = "DEMO-ISL-";
@@ -39,7 +40,7 @@ const emptyBundle = (): PayrollDemoBundle => ({
 
 export function loadPayrollDemoBundle(): PayrollDemoBundle | null {
   try {
-    const raw = localStorage.getItem(PAYROLL_DEMO_KEY);
+    const raw = readBusinessRaw(PAYROLL_DEMO_KEY);
     if (!raw) return null;
     const p = JSON.parse(raw) as PayrollDemoBundle;
     if (!p || !Array.isArray(p.employees) || p.employees.length === 0) return null;
@@ -59,7 +60,7 @@ export function loadPayrollDemoBundle(): PayrollDemoBundle | null {
 }
 
 function saveBundle(bundle: PayrollDemoBundle) {
-  localStorage.setItem(PAYROLL_DEMO_KEY, JSON.stringify(bundle));
+  void writeBusinessRaw(PAYROLL_DEMO_KEY, JSON.stringify(bundle));
 }
 
 export function hasPayrollDemoData(): boolean {

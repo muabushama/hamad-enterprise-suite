@@ -37,6 +37,7 @@ import { mergeCatalogById, purgeDefaultSeedCatalogFromStorage, sanitizeCatalogSt
 import { applyMandatoryProductsReset } from "@/lib/productsReset";
 import { LOGIN_REMEMBER_KEY, markRememberedLoginCloudWiped, purgeRememberedLogin, rememberedLoginNeedsCloudWipe } from "@/lib/loginRemember";
 import { isTemnaMobileApp, shouldSyncKeyOnMobile } from "@/lib/mobileAppShell";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import {
   ERP_SYNC_TOMBSTONE_KEY,
   applyTombstonesToValue,
@@ -149,6 +150,11 @@ let remoteStripTombstones: TombstoneMap | null = null;
 let nativeSetItem: typeof Storage.prototype.setItem | null = null;
 let nativeGetItem: typeof Storage.prototype.getItem | null = null;
 let nativeRemoveItem: typeof Storage.prototype.removeItem | null = null;
+let nativeLocalStorageRef: Storage | null = null;
+
+function nativeStorage(): Storage | null {
+  return nativeLocalStorageRef || (typeof window !== "undefined" ? window.localStorage : null);
+}
 let committedHydrated = false;
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -409,7 +415,7 @@ async function fetchJson(url: string, init?: RequestInit, timeoutMs = 8000) {
 
 function readMeta(): SyncMeta {
   try {
-    const raw = localStorage.getItem(META_KEY);
+    const raw = readNativeLocal(META_KEY);
     const parsed = raw ? (JSON.parse(raw) as SyncMeta) : {};
     const now = Date.now();
     const out: SyncMeta = {};
@@ -424,13 +430,17 @@ function readMeta(): SyncMeta {
 
 function writeLocalNative(key: string, value: string) {
   const set = nativeSetItem || Storage.prototype.setItem;
-  set.call(localStorage, key, value);
+  const target = nativeStorage();
+  if (!target) return;
+  set.call(target, key, value);
 }
 
 function readNativeLocal(key: string): string | null {
   const get = nativeGetItem || Storage.prototype.getItem;
+  const target = nativeStorage();
+  if (!target) return null;
   try {
-    return get.call(localStorage, key);
+    return get.call(target, key);
   } catch {
     return null;
   }
@@ -439,7 +449,7 @@ function readNativeLocal(key: string): string | null {
 function removeNativeLocal(key: string) {
   const remove = nativeRemoveItem || Storage.prototype.removeItem;
   try {
-    remove.call(localStorage, key);
+    remove.call(nativeStorage() as Storage, key);
   } catch {
     /* ignore */
   }
@@ -464,7 +474,7 @@ function writeMeta(meta: SyncMeta) {
 
 function readOutbox(): Record<string, PendingChange> {
   try {
-    const raw = localStorage.getItem(OUTBOX_KEY);
+    const raw = readNativeLocal(OUTBOX_KEY);
     return raw ? (JSON.parse(raw) as Record<string, PendingChange>) : {};
   } catch {
     return {};
@@ -535,14 +545,14 @@ function writeOutbox(outbox: Record<string, PendingChange>) {
       if (!isQuotaExceededError(error) && i === 0) break;
       if (i === 0) {
         reclaimLocalStorageSpace(
-          (key) => Storage.prototype.removeItem.call(localStorage, key),
-          (key, value) => Storage.prototype.setItem.call(localStorage, key, value),
+          (key) => Storage.prototype.removeItem.call(nativeStorage() as Storage, key),
+          (key, value) => Storage.prototype.setItem.call(nativeStorage() as Storage, key, value),
         );
       }
     }
   }
   try {
-    Storage.prototype.removeItem.call(localStorage, OUTBOX_KEY);
+    Storage.prototype.removeItem.call(nativeStorage() as Storage, OUTBOX_KEY);
   } catch {
     /* quota already exhausted */
   }
@@ -580,7 +590,7 @@ export function clampSyncTimestamp(ts: number, now = Date.now()): number {
 }
 
 function readLastSeen(): number {
-  return clampSyncTimestamp(Number(localStorage.getItem(LAST_SEEN_KEY) || 0) || 0);
+  return clampSyncTimestamp(Number(readNativeLocal(LAST_SEEN_KEY) || 0) || 0);
 }
 
 function writeLastSeen(ts: number) {
@@ -595,6 +605,7 @@ function touchMeta(key: string, ts = Date.now()) {
 
 function shouldSyncKey(key: string): boolean {
   if (!key.startsWith("erp_") || EXCLUDED_KEYS.has(key)) return false;
+  if (isBusinessDatasetKey(key)) return false;
   if (isTemnaMobileApp() && !shouldSyncKeyOnMobile(key)) return false;
   return true;
 }
@@ -1300,15 +1311,15 @@ export function forceLocalStorageSet(key: string, value: string) {
     const setNative = nativeSetItem || Storage.prototype.setItem;
     const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
     try {
-      setNative.call(localStorage, key, stored);
+      setNative.call(nativeStorage() as Storage, key, stored);
     } catch (error) {
       if (!isQuotaExceededError(error)) throw error;
       warnQuotaOnce(key, error);
       reclaimLocalStorageSpace(
-        (itemKey) => removeNative.call(localStorage, itemKey),
-        (itemKey, itemValue) => setNative.call(localStorage, itemKey, itemValue),
+        (itemKey) => removeNative.call(nativeStorage() as Storage, itemKey),
+        (itemKey, itemValue) => setNative.call(nativeStorage() as Storage, itemKey, itemValue),
       );
-      setNative.call(localStorage, key, compactStorageValue(key, stored));
+      setNative.call(nativeStorage() as Storage, key, compactStorageValue(key, stored));
     }
     if (shouldSyncKey(key)) void durableSet(key, stored);
   }
@@ -1321,7 +1332,7 @@ export async function pushAttendanceNow(requiredIds: Array<string | number> = []
   const key = "erp_attendance_v2";
   const rawLocal =
     (explicitPayload && !isAbsentSyncValue(explicitPayload) ? explicitPayload : null) ??
-    (typeof localStorage === "undefined" ? null : localStorage.getItem(key));
+    (typeof localStorage === "undefined" ? null : readBusinessRaw(key));
   const local = rawLocal == null ? null : normalizeAttendanceValue(rawLocal);
   if (local == null || local === "[]") {
     throw new Error("لا يوجد حضور للرفع");
@@ -1348,7 +1359,7 @@ export async function pushAttendanceNow(requiredIds: Array<string | number> = []
       forceLocalStorageSet(key, merged);
     } catch {
       try {
-        localStorage.setItem(key, merged);
+        void writeBusinessRaw(key, merged);
       } catch {
         /* push still uses merged in-memory */
       }
@@ -1578,26 +1589,26 @@ function writeLocalProtected(key: string, value: string) {
   const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
   try {
     if (stored === "") {
-      removeNative.call(localStorage, key);
+      removeNative.call(nativeStorage() as Storage, key);
       dropCommitted(key);
     } else {
-      setNative.call(localStorage, key, stored);
+      setNative.call(nativeStorage() as Storage, key, stored);
       putCommitted(key, stored, Date.now(), source);
     }
   } catch (error) {
     if (isQuotaExceededError(error)) {
       warnQuotaOnce(key, error);
       reclaimLocalStorageSpace(
-        (itemKey) => removeNative.call(localStorage, itemKey),
-        (itemKey, itemValue) => setNative.call(localStorage, itemKey, itemValue),
+        (itemKey) => removeNative.call(nativeStorage() as Storage, itemKey),
+        (itemKey, itemValue) => setNative.call(nativeStorage() as Storage, itemKey, itemValue),
       );
       try {
         if (stored === "") {
-          removeNative.call(localStorage, key);
+          removeNative.call(nativeStorage() as Storage, key);
           dropCommitted(key);
         } else {
           const compacted = compactStorageValue(key, stored);
-          setNative.call(localStorage, key, compacted);
+          setNative.call(nativeStorage() as Storage, key, compacted);
           putCommitted(key, compacted, Date.now(), source);
         }
       } catch (retry) {
@@ -1629,7 +1640,7 @@ export function clearLocalSyncKeys(keys: string[], opts?: { clearLastSeen?: bool
     writeMeta(meta);
     if (opts?.clearLastSeen) {
       const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
-      removeNative.call(localStorage, LAST_SEEN_KEY);
+      removeNative.call(nativeStorage() as Storage, LAST_SEEN_KEY);
     }
   } finally {
     applyingRemote = false;
@@ -1646,7 +1657,7 @@ export function applyAuthoritativeSyncRows(rows: CloudSyncKvRow[]): boolean {
   remoteStripTombstones = {};
   try {
     for (const row of rows) {
-      if (!shouldSyncKey(row.storage_key)) continue;
+      if (!isBusinessDatasetKey(row.storage_key) && !shouldSyncKey(row.storage_key)) continue;
       const remoteValue = row.value ?? "";
       const remoteTs = Number(row.updated_at_ms) || 0;
       const localVal = currentDatasetValue(row.storage_key);
@@ -1803,14 +1814,14 @@ function applyRemoteRows(rows: SyncRow[], _forceRemote = false): boolean {
     const removeNative = nativeRemoveItem || Storage.prototype.removeItem;
     const setNative = nativeSetItem || Storage.prototype.setItem;
     reclaimLocalStorageSpace(
-      (itemKey) => removeNative.call(localStorage, itemKey),
-      (itemKey, itemValue) => setNative.call(localStorage, itemKey, itemValue),
+      (itemKey) => removeNative.call(nativeStorage() as Storage, itemKey),
+      (itemKey, itemValue) => setNative.call(nativeStorage() as Storage, itemKey, itemValue),
     );
     incoming = [...incoming].sort((a, b) => remoteApplyPriority(a.storage_key) - remoteApplyPriority(b.storage_key));
     const cursorRows: SyncRow[] = tombstoneRow ? [tombstoneRow] : [];
 
     for (const row of incoming) {
-      if (!shouldSyncKey(row.storage_key)) continue;
+      if (!isBusinessDatasetKey(row.storage_key) && !shouldSyncKey(row.storage_key)) continue;
       if (row.storage_key === ERP_SYNC_TOMBSTONE_KEY) continue;
       const remoteValue = row.value ?? "";
       const remoteTs = Number(row.updated_at_ms) || 0;
@@ -1847,6 +1858,10 @@ function applyRemoteRows(rows: SyncRow[], _forceRemote = false): boolean {
       }
 
       if (pending?.kind === "set" && pending.updated_at_ms > remoteTs && !liveUnion && !(pendingEmpty && remoteHasData)) {
+        if (isBusinessDatasetKey(row.storage_key) && pending.value != null) {
+          writeCommittedOnly(row.storage_key, pending.value, "pending");
+          changed = true;
+        }
         markCursor();
         continue;
       }
@@ -1947,11 +1962,9 @@ export async function pullCloudData(full = false, force = false, keys?: string[]
   const run = (async () => {
     emitCloudHydrateEvent();
     try {
-      const { hydrateAllSql, hydrateDomain } = await import("@/lib/db/hydrate");
+      const { hydrateDomain } = await import("@/lib/db/hydrate");
       if (keys?.length) {
         await Promise.all(keys.map((key) => hydrateDomain(key).catch(() => undefined)));
-      } else {
-        await hydrateAllSql();
       }
       lastPullSucceeded = true;
       lastPullError = null;
@@ -2000,7 +2013,7 @@ export async function pushEmptyProductKeys(): Promise<void> {
   const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
   for (const key of PRODUCT_WIPE_KEYS) {
     if (!shouldSyncKey(key)) continue;
-    const value = localStorage.getItem(key) ?? "[]";
+    const value = readBusinessRaw(key) ?? "[]";
     touchMeta(key, ts);
     pending.push({ key, value, updated_at_ms: ts });
   }
@@ -2041,7 +2054,7 @@ export async function pushEmptyGooglePayrollKeys(): Promise<void> {
   const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
   for (const key of GOOGLE_PAYROLL_WIPE_KEYS) {
     if (!shouldSyncKey(key)) continue;
-    const value = localStorage.getItem(key);
+    const value = readBusinessRaw(key);
     if (value == null) continue;
     touchMeta(key, ts);
     pending.push({ key, value, updated_at_ms: ts });
@@ -2071,7 +2084,7 @@ export async function pushEmptyHrKeys(): Promise<void> {
   const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
   for (const key of listHrWipeKeys()) {
     if (!shouldSyncKey(key)) continue;
-    const value = localStorage.getItem(key);
+    const value = readBusinessRaw(key);
     if (value == null) continue;
     touchMeta(key, ts);
     pending.push({ key, value, updated_at_ms: ts });
@@ -2115,7 +2128,7 @@ export async function pushEmptyOperationalKeys(): Promise<void> {
   const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
   for (const key of EMPTY_ARRAY_KEYS) {
     if (isPreservedWipeKey(key) || !shouldSyncKey(key)) continue;
-    const value = localStorage.getItem(key) ?? "[]";
+    const value = readBusinessRaw(key) ?? "[]";
     touchMeta(key, ts);
     pending.push({ key, value, updated_at_ms: ts });
   }
@@ -2395,6 +2408,7 @@ function installLifecycleHooks() {
 export function installStorageCloudBridge() {
   if (bridgeInstalled || typeof window === "undefined") return;
   bridgeInstalled = true;
+  nativeLocalStorageRef = window.localStorage;
 
   const proto = Storage.prototype;
   const originalSetItem = proto.setItem;
@@ -2405,82 +2419,77 @@ export function installStorageCloudBridge() {
   nativeGetItem = originalGetItem;
   nativeRemoveItem = originalRemoveItem;
 
-    proto.getItem = function getItem(key: string) {
-    if (this === localStorage && isBusinessDatasetKey(key)) {
+  const isLocalStore = (storage: Storage) => {
+    if (typeof window === "undefined" || !storage) return false;
+    try {
+      if (storage === window.sessionStorage) return false;
+      if (storage === window.localStorage) return true;
+    } catch {
+      return false;
+    }
+    return storage instanceof Storage;
+  };
+  const targetStore = (storage: Storage) => {
+    try {
+      if (storage === window.sessionStorage) return storage;
+    } catch {
+      /* ignore */
+    }
+    return nativeStorage() || storage;
+  };
+
+  proto.getItem = function getItem(key: string) {
+    if (isLocalStore(this) && isBusinessDatasetKey(key)) {
       return peekCommitted(key);
     }
-    return originalGetItem.call(this, key);
+    return originalGetItem.call(targetStore(this), key);
   };
 
   proto.setItem = function setItem(key: string, value: string) {
-    if (this === localStorage && key === LOGIN_REMEMBER_KEY) {
-      originalRemoveItem.call(this, key);
+    if (isLocalStore(this) && key === LOGIN_REMEMBER_KEY) {
+      originalRemoveItem.call(targetStore(this), key);
       return;
     }
-    const business = this === localStorage && isBusinessDatasetKey(key);
-    let stored = this === localStorage && !business ? compactStorageValue(key, value) : value;
-    if (this === localStorage && key === "erp_product_catalog_v1") {
-      try {
-        stored = sanitizeCatalogStorageValue(stored);
-      } catch {
-        /* keep write */
-      }
+    if (isLocalStore(this) && isBusinessDatasetKey(key)) {
+      putCommitted(key, value, Date.now(), applyingRemote ? "server" : "local");
+      originalRemoveItem.call(targetStore(this), key);
+      return;
     }
+    let stored = isLocalStore(this) ? compactStorageValue(key, value) : value;
     if (
-      this === localStorage &&
+      isLocalStore(this) &&
       shouldSyncKey(key) &&
       key !== ERP_SYNC_TOMBSTONE_KEY &&
       !URGENT_STOCK_PUSH_KEYS.has(key)
     ) {
-      const previous = business ? peekCommitted(key) ?? originalGetItem.call(this, key) : originalGetItem.call(this, key);
-      if (business) {
-        /* SQL is authority; do not array-union or revive emptied lists. */
-      } else {
-        const prepared = prepareStoredArrayValue(key, previous, stored, readTombstones());
-        stored = compactStorageValue(key, prepared.value);
-        if (prepared.tombstonesChanged) {
-          const tombstoneJson = stringifyTombstoneMap(prepared.tombstones);
-          originalSetItem.call(this, ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
-          void durableSet(ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
-          queueCloudPush(ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
-        }
+      const previous = originalGetItem.call(targetStore(this), key);
+      const prepared = prepareStoredArrayValue(key, previous, stored, readTombstones());
+      stored = compactStorageValue(key, prepared.value);
+      if (prepared.tombstonesChanged) {
+        const tombstoneJson = stringifyTombstoneMap(prepared.tombstones);
+        originalSetItem.call(targetStore(this), ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
+        void durableSet(ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
+        queueCloudPush(ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
       }
-    }
-    if (business) {
-      putCommitted(key, stored, Date.now(), applyingRemote ? "server" : "pending");
-      originalRemoveItem.call(this, key);
-      void durableDelete(key);
-      if (!applyingRemote && workspaceFromJwt()) {
-        void import("@/lib/db/write").then((m) => m.saveBusiness(key, stored));
-      }
-      if (!applyingRemote && STOCK_SYNC_KEYS.has(key)) broadcastTabKeys("stock", [key]);
-      if (key === "erp_employees_v1") {
-        try {
-          window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
-        } catch {
-          /* ignore */
-        }
-      }
-      return;
     }
     try {
-      originalSetItem.call(this, key, stored);
+      originalSetItem.call(targetStore(this), key, stored);
     } catch (error) {
-      if (this !== localStorage || !isQuotaExceededError(error)) throw error;
+      if (!isLocalStore(this) || !isQuotaExceededError(error)) throw error;
       warnQuotaOnce(key, error);
       reclaimLocalStorageSpace(
-        (k) => originalRemoveItem.call(localStorage, k),
-        (k, v) => originalSetItem.call(localStorage, k, v),
+        (k) => originalRemoveItem.call(nativeStorage() as Storage, k),
+        (k, v) => originalSetItem.call(nativeStorage() as Storage, k, v),
       );
       stored = compactStorageValue(key, stored);
       try {
-        originalSetItem.call(this, key, stored);
+        originalSetItem.call(targetStore(this), key, stored);
       } catch (retryError) {
         warnQuotaOnce(key, retryError);
         return;
       }
     }
-    if (this === localStorage) {
+    if (isLocalStore(this)) {
       if (shouldSyncKey(key)) {
         putCommitted(key, stored, Date.now(), applyingRemote ? "server" : "pending");
         void durableSet(key, stored);
@@ -2491,20 +2500,53 @@ export function installStorageCloudBridge() {
   };
 
   proto.removeItem = function removeItem(key: string) {
-    originalRemoveItem.call(this, key);
-    if (this === localStorage) {
+    originalRemoveItem.call(targetStore(this), key);
+    if (isLocalStore(this)) {
       dropCommitted(key);
       queueCloudRemove(key);
     }
   };
 
-  proto.clear = function clear() {
-    if (this === localStorage) {
+  proto.clear = function clear(this: Storage) {
+    if (isLocalStore(this)) {
       cancelPendingBusinessWrites();
       clearCommittedCache();
     }
-    return originalClear.call(this);
+    return originalClear.call(targetStore(this));
   };
+
+  try {
+    const ls = window.localStorage;
+    const setLocal = (key: string, value: string) => {
+      if (isBusinessDatasetKey(key)) {
+        putCommitted(key, value, Date.now(), applyingRemote ? "server" : "local");
+        originalRemoveItem.call(ls, key);
+        return;
+      }
+      proto.setItem.call(ls, key, value);
+    };
+    const getLocal = (key: string) => {
+      if (isBusinessDatasetKey(key)) return peekCommitted(key);
+      return proto.getItem.call(ls, key);
+    };
+    const removeLocal = (key: string) => {
+      if (isBusinessDatasetKey(key)) dropCommitted(key);
+      proto.removeItem.call(ls, key);
+    };
+    const assign = (name: "getItem" | "setItem" | "removeItem" | "clear", fn: (...args: never[]) => unknown) => {
+      try {
+        Object.defineProperty(ls, name, { configurable: true, writable: true, value: fn });
+      } catch {
+        (ls as unknown as Record<string, unknown>)[name] = fn;
+      }
+    };
+    assign("getItem", getLocal as never);
+    assign("setItem", setLocal as never);
+    assign("removeItem", removeLocal as never);
+    assign("clear", (() => proto.clear.call(ls)) as never);
+  } catch {
+    /* jsdom / opaque Storage */
+  }
 
   window.addEventListener("storage", (event) => {
     const key = event.key;
@@ -2553,7 +2595,7 @@ async function importCloudflareToSupabaseOnce(): Promise<void> {
       .eq("storage_key", "erp_cf_migrated_v1")
       .maybeSingle();
     if (data?.storage_key) {
-      Storage.prototype.setItem.call(localStorage, CLOUDFLARE_MIGRATED_KEY, "supabase");
+      Storage.prototype.setItem.call(nativeStorage() as Storage, CLOUDFLARE_MIGRATED_KEY, "supabase");
       return;
     }
   } catch {
@@ -2588,7 +2630,7 @@ async function importCloudflareToSupabaseOnce(): Promise<void> {
   } catch {
     /* marker is best-effort */
   }
-  Storage.prototype.setItem.call(localStorage, CLOUDFLARE_MIGRATED_KEY, "supabase");
+  Storage.prototype.setItem.call(nativeStorage() as Storage, CLOUDFLARE_MIGRATED_KEY, "supabase");
 }
 
 let markCloudHydrated: (ok: boolean) => void = () => undefined;
@@ -2621,8 +2663,8 @@ export function getCloudHydrateSnapshot() {
 export async function retryCloudHydrate(): Promise<void> {
   emitCloudHydrateEvent();
   try {
-    const { hydrateAllSql } = await import("@/lib/db/hydrate");
-    await hydrateAllSql();
+    const { startErpRealtime } = await import("@/lib/db/realtime");
+    startErpRealtime();
     initialHydrateOk = true;
     lastPullSucceeded = true;
     lastPullError = null;
@@ -2690,9 +2732,7 @@ async function startCloudLive(): Promise<void> {
 
 export async function resumeCloudSyncAfterLogin(): Promise<void> {
   try {
-    const { hydrateAllSql } = await import("@/lib/db/hydrate");
     const { startErpRealtime } = await import("@/lib/db/realtime");
-    await hydrateAllSql();
     startErpRealtime();
     committedHydrated = true;
     initialHydrateOk = true;
@@ -2746,9 +2786,7 @@ export async function initializeCloudSync(): Promise<void> {
       console.warn("[cloudSync] access token hydrate failed", error);
     }
     try {
-      const { hydrateAllSql } = await import("@/lib/db/hydrate");
       const { startErpRealtime } = await import("@/lib/db/realtime");
-      await hydrateAllSql();
       startErpRealtime();
       committedHydrated = true;
       initialHydrateOk = true;
@@ -2757,7 +2795,7 @@ export async function initializeCloudSync(): Promise<void> {
       settleCloudHydrate(true);
       return;
     } catch (error) {
-      console.warn("[cloudSync] SQL hydrate failed", error);
+      console.warn("[cloudSync] SQL realtime failed", error);
       backend = "supabase";
       lastPullSucceeded = false;
       lastPullError = error instanceof Error ? error.message : "تعذر تحميل البيانات";

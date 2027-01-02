@@ -8,6 +8,7 @@ import { compactStorageValue } from "@/lib/localStorageQuota";
 import { GOOGLE_PAYROLL_RESET_PUSH_KEY, clearGooglePayrollCleared, markGooglePayrollCleared, markSystemDataActive } from "@/lib/systemDataBackup";
 import { addTombstoneIds } from "@/lib/cloudSyncMerge";
 import { dropPayrollLiveSnapshots } from "@/lib/payrollLiveSnapshot";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const GOOGLE_PAYROLL_KEY = "erp_google_payroll_v1";
 export const GOOGLE_PAYROLL_SETTINGS_KEY = "erp_google_payroll_settings_v1";
@@ -155,7 +156,7 @@ export type GooglePayrollSnapshot = {
 
 function readJson<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = readBusinessRaw(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -180,7 +181,7 @@ function notifyGooglePayrollChanged() {
 
 function writeJson(key: string, value: unknown) {
   markSystemDataActive();
-  localStorage.setItem(key, compactStorageValue(key, JSON.stringify(value)));
+  void writeBusinessRaw(key, compactStorageValue(key, JSON.stringify(value)));
   notifyGooglePayrollChanged();
 }
 

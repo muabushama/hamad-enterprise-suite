@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -36,12 +35,8 @@ import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { OriginCountrySelect } from "@/components/OriginCountrySelect";
-import {
-  loadInventory,
-  saveInventory,
-  DEFAULT_INVENTORY,
-  type InventoryItem,
-} from "@/lib/inventoryStorage";
+import { DEFAULT_INVENTORY, type InventoryItem } from "@/lib/inventoryStorage";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { useAuth } from "@/hooks/useAuth";
 import { useWarehouseStructure } from "@/hooks/useWarehouseStructure";
 import { DEFAULT_COLUMN_NAME, effectiveColumnName, loadWarehouses } from "@/lib/warehouses";
@@ -63,9 +58,7 @@ export default function InventoryPage() {
     return loadActivityBranches();
   });
   const [branchFilter, setBranchFilter] = useState<string>("all");
-  const [items, setItems] = useState<InventoryItem[]>(() =>
-    loadInventory(DEFAULT_INVENTORY)
-  );
+  const [items, setItems] = usePersistentRows<InventoryItem>("erp_inventory_v1", DEFAULT_INVENTORY);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<InventoryItem | null>(null);
   const [reviewItem, setReviewItem] = useState<InventoryItem | null>(null);
@@ -83,21 +76,6 @@ export default function InventoryPage() {
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<InventoryItem | null>(null);
-  const persistReady = useRef(false);
-
-  useEffect(() => {
-    const refresh = () => setItems(loadInventory());
-    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-  }, []);
-
-  useEffect(() => {
-    if (!persistReady.current) {
-      persistReady.current = true;
-      return;
-    }
-    saveInventory(items);
-  }, [items]);
 
   const warehouseOptions = warehouseStructure.map((w) => w.name);
   const selectedWh = warehouseStructure.find((w) => w.name === form.warehouseName);

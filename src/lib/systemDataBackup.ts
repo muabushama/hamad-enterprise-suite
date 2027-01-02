@@ -1,5 +1,6 @@
 import type { Account } from "@/lib/accounts";
 import { chartOfAccountsSeed } from "@/lib/chartOfAccounts";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const SYSTEM_DATA_WIPED_KEY = "erp_system_data_wiped";
 export const CLIENT_READY_KEY = "erp_client_ready_v2";
@@ -155,7 +156,7 @@ export const EMPTY_ARRAY_KEYS = [
 
 function readSavedChart(): Account[] | null {
   try {
-    const raw = localStorage.getItem(ACCOUNTS_KEY);
+    const raw = readBusinessRaw(ACCOUNTS_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Account[];
     if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((a) => a.code.includes("."))) return null;
@@ -304,15 +305,15 @@ export function importSystemBackupFromText(text: string): BackupPayload {
 }
 
 function persistPayrollSettingsIfMissing() {
-  const raw = localStorage.getItem(PAYROLL_SETTINGS_KEY);
+  const raw = readBusinessRaw(PAYROLL_SETTINGS_KEY);
   if (raw && raw !== "[]" && raw !== "{}" && raw !== "null") return;
   localStorage.removeItem(PAYROLL_SETTINGS_KEY);
 }
 
 export function wipeAllSystemData() {
   const savedChart = readSavedChart();
-  const savedPayrollSettings = localStorage.getItem(PAYROLL_SETTINGS_KEY);
-  const savedContainerTypes = localStorage.getItem(CONTAINER_TYPES_KEY);
+  const savedPayrollSettings = readBusinessRaw(PAYROLL_SETTINGS_KEY);
+  const savedContainerTypes = readBusinessRaw(CONTAINER_TYPES_KEY);
 
   collectErpKeysToWipe().forEach((key) => localStorage.removeItem(key));
 
@@ -321,17 +322,17 @@ export function wipeAllSystemData() {
     localStorage.setItem(key, "[]");
   });
 
-  localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(chartAfterWipe(savedChart)));
+  void writeBusinessRaw(ACCOUNTS_KEY, JSON.stringify(chartAfterWipe(savedChart)));
   localStorage.setItem(ACCOUNTS_SCHEMA_KEY, ACCOUNTS_SCHEMA_VERSION);
   localStorage.setItem("erp_accounting_schema_version", ACCOUNTS_SCHEMA_VERSION);
 
   if (savedPayrollSettings && savedPayrollSettings !== "[]" && savedPayrollSettings !== "{}") {
-    localStorage.setItem(PAYROLL_SETTINGS_KEY, savedPayrollSettings);
+    void writeBusinessRaw(PAYROLL_SETTINGS_KEY, savedPayrollSettings);
   } else {
     persistPayrollSettingsIfMissing();
   }
   if (savedContainerTypes && savedContainerTypes !== "[]" && savedContainerTypes !== "{}") {
-    localStorage.setItem(CONTAINER_TYPES_KEY, savedContainerTypes);
+    void writeBusinessRaw(CONTAINER_TYPES_KEY, savedContainerTypes);
   }
 
   localStorage.removeItem("erp_demo_data_enabled");

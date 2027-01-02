@@ -1,4 +1,5 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const UNITS_KEY = "erp_product_units_v1";
 const BRANDS_KEY = "erp_product_brands_v2";
@@ -211,7 +212,7 @@ function normalizeBrand(b: Partial<ProductBrand> & { name?: string }): ProductBr
 
 export function loadUnits(fallback: ProductUnit[] = DEFAULT_UNITS): ProductUnit[] {
   try {
-    const raw = localStorage.getItem(UNITS_KEY);
+    const raw = readBusinessRaw(UNITS_KEY);
     if (!raw) return isSeedDataDisabled() ? [] : fallback;
     const p = JSON.parse(raw) as Partial<ProductUnit>[];
     if (!Array.isArray(p)) return isSeedDataDisabled() ? [] : fallback;
@@ -226,7 +227,7 @@ export function saveUnits(rows: ProductUnit[]) {
   const piece = DEFAULT_UNITS.find((u) => isPieceUnit(u))!;
   const withPiece = rows.some(isPieceUnit) ? rows : [piece, ...rows];
   const normalized = recomputeAllUnitPieces(withPiece.map(normalizeUnit));
-  localStorage.setItem(UNITS_KEY, JSON.stringify(normalized));
+  void writeBusinessRaw(UNITS_KEY, JSON.stringify(normalized));
   try {
     window.dispatchEvent(new CustomEvent("erp-units-changed"));
   } catch {
@@ -251,10 +252,10 @@ export function piecesForUnitName(name: string): number {
 
 export function loadBrands(fallback: ProductBrand[] = DEFAULT_BRANDS): ProductBrand[] {
   try {
-    let raw = localStorage.getItem(BRANDS_KEY);
+    let raw = readBusinessRaw(BRANDS_KEY);
     if (!raw) {
       // ترحيل من الإصدار القديم بدون شجرة
-      const legacy = localStorage.getItem(BRANDS_KEY_LEGACY);
+      const legacy = readBusinessRaw(BRANDS_KEY_LEGACY);
       if (legacy) {
         const old = JSON.parse(legacy) as Partial<ProductBrand>[];
         if (Array.isArray(old) && old.length) {
@@ -274,7 +275,7 @@ export function loadBrands(fallback: ProductBrand[] = DEFAULT_BRANDS): ProductBr
 
 export function saveBrands(rows: ProductBrand[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(BRANDS_KEY, JSON.stringify(rows.map(normalizeBrand)));
+  void writeBusinessRaw(BRANDS_KEY, JSON.stringify(rows.map(normalizeBrand)));
 }
 
 export function findBrandById(id: string): ProductBrand | undefined {

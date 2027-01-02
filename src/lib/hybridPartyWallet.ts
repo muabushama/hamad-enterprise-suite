@@ -1,8 +1,9 @@
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 const KEY = "erp_customer_suppliers_v1";
 
 function patch(id: string, field: "walletBalanceCustomer" | "walletBalanceSupplier", delta: number): number | null {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return null;
     const rows = JSON.parse(raw) as Array<Record<string, unknown>>;
     if (!Array.isArray(rows) || !rows.some((r) => r.id === id)) return null;
@@ -12,7 +13,7 @@ function patch(id: string, field: "walletBalanceCustomer" | "walletBalanceSuppli
       nextWallet = Math.max(0, Math.round((Number(r[field]) || 0) + delta));
       return { ...r, [field]: nextWallet };
     });
-    localStorage.setItem(KEY, JSON.stringify(next));
+    void writeBusinessRaw(KEY, JSON.stringify(next));
     return nextWallet;
   } catch {
     return null;

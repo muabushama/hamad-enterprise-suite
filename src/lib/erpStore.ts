@@ -1,0 +1,88 @@
+import { peekCommitted, putCommitted } from "@/lib/erpCommittedCache";
+import { isBusinessDatasetKey } from "@/lib/erpStorage";
+import {
+  persistJson,
+  pendingBusinessWrite,
+  type ListOpts,
+} from "@/lib/db/records";
+
+export { pendingBusinessWrite };
+
+export function readBusinessRaw(key: string): string | null {
+  return peekCommitted(key);
+}
+
+export function readBusinessArray<T>(key: string, fallback: T[] = []): T[] {
+  const raw = readBusinessRaw(key);
+  if (raw == null) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function readBusinessObject<T extends object>(key: string, fallback: T): T {
+  const raw = readBusinessRaw(key);
+  if (raw == null) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function reportPersistError(key: string, err: unknown) {
+  console.warn("[erpStore] persist failed", key, err);
+  if (import.meta.env.MODE === "test") return;
+  void import("sonner")
+    .then(({ toast }) => {
+      toast.error(err instanceof Error ? err.message : "تعذر حفظ البيانات على الخادم");
+    })
+    .catch(() => undefined);
+}
+
+export function writeBusinessRaw(key: string, value: string): boolean {
+  void persistJson(key, value).catch((err) => reportPersistError(key, err));
+  return true;
+}
+
+export async function writeBusinessRawAuthoritative(key: string, value: string): Promise<void> {
+  await persistJson(key, value);
+}
+
+export async function persistBusinessRecord(key: string, rec: Record<string, unknown>) {
+  const { upsertRecord } = await import("@/lib/db/records");
+  const result = await upsertRecord(key, rec);
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+
+export async function removeBusinessRecord(key: string, id: string) {
+  const { deleteRecord } = await import("@/lib/db/records");
+  const result = await deleteRecord(key, id);
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+
+export function writeBusinessArray<T>(key: string, rows: T[]): boolean {
+  return writeBusinessRaw(key, JSON.stringify(rows));
+}
+
+export async function writeBusinessArrayAuthoritative<T>(key: string, rows: T[]): Promise<void> {
+  await writeBusinessRawAuthoritative(key, JSON.stringify(rows));
+}
+
+export function writeBusinessObject(key: string, value: unknown): boolean {
+  return writeBusinessRaw(key, JSON.stringify(value));
+}
+
+/** Test helper: seed cache without SQL. */
+export function seedBusiness(key: string, value: unknown) {
+  if (!isBusinessDatasetKey(key)) return;
+  putCommitted(key, typeof value === "string" ? value : JSON.stringify(value), Date.now(), "local");
+}
+
+export type { ListOpts };

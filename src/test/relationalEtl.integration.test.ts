@@ -33,6 +33,12 @@ describeDocker("isolated KV ETL", () => {
         );
         expect(inv.rows[0].channel).toBe("pos");
         expect(inv.rows[0].party_name).toBe("عميل POS");
+        const extra = await client.query(`SELECT extra FROM public.erp_products WHERE id='P-1'`);
+        expect(extra.rows[0].extra.sku).toBeUndefined();
+        expect(extra.rows[0].extra.nameAr).toBeUndefined();
+        const empExtra = await client.query(`SELECT extra FROM public.erp_employees WHERE id='EMP-1'`);
+        expect(empExtra.rows[0].extra.loginPassword).toBeUndefined();
+        expect(empExtra.rows[0].extra.loginPasswordHash).toBeUndefined();
         const secrets = await client.query(`SELECT count(*)::int AS n FROM private.erp_auth_secrets`);
         expect(secrets.rows[0].n).toBe(1);
         const log = await client.query(`SELECT count(*)::int AS n FROM public.erp_payroll_sync_events`);

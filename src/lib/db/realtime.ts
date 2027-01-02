@@ -1,7 +1,8 @@
 import { supabase } from "@/integrations/supabase/client";
-import { hydrateDomain } from "@/lib/db/hydrate";
-import { DOCUMENT_SINGLETON_KEYS, KV_TABLE, SINGLETON_KEYS } from "@/lib/db/mappers";
-import { peekCommitted, putCommitted } from "@/lib/erpCommittedCache";
+import { DOCUMENT_SINGLETON_KEYS, KV_TABLE, SINGLETON_KEYS, rowToKvDocument } from "@/lib/db/mappers";
+import { erpQueryClient, erpQueryKey } from "@/lib/db/queryClient";
+import { patchCommittedRecord } from "@/lib/db/records";
+import { permissionScopeFromJwt, workspaceFromJwt } from "@/lib/db/workspace";
 
 const TABLE_KEYS = new Map<string, string[]>();
 for (const [key, table] of Object.entries(KV_TABLE)) {
@@ -24,34 +25,36 @@ let started = false;
 let channel: ReturnType<typeof supabase.channel> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
-function emit(keys: string[]) {
+function emit(keys: string[], id?: string) {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event("erp-cloud-hydrate"));
-  window.dispatchEvent(new CustomEvent("erp-cloud-data-updated", { detail: { keys } }));
+  window.dispatchEvent(new CustomEvent("erp-cloud-data-updated", { detail: { keys, id } }));
 }
 
-function dropRecordFromCache(key: string, id: string) {
-  const raw = peekCommitted(key);
-  if (!raw || !id) return;
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (Array.isArray(parsed)) {
-      putCommitted(
-        key,
-        JSON.stringify(parsed.filter((row) => String((row as { id?: string })?.id || "") !== id)),
-        Date.now(),
-        "server",
-      );
-      return;
-    }
-    if (parsed && typeof parsed === "object") {
-      const bag = { ...(parsed as Record<string, unknown>) };
-      delete bag[id];
-      putCommitted(key, JSON.stringify(bag), Date.now(), "server");
-    }
-  } catch {
-    /* rehydrate below */
+function applyRealtime(table: string, eventType: "INSERT" | "UPDATE" | "DELETE", row: Record<string, unknown> | undefined) {
+  const keys = TABLE_KEYS.get(table) || [];
+  const id = String(row?.id || row?.code || "");
+  if (!id) {
+    emit(keys);
+    return;
   }
+  const doc = row ? rowToKvDocument(row) : null;
+  for (const key of keys) {
+    patchCommittedRecord(key, id, eventType === "DELETE" ? null : doc, eventType);
+    const client = erpQueryClient();
+    if (!client) continue;
+    client.setQueriesData({ queryKey: erpQueryKey(key) }, (old) => {
+      if (!old) return old;
+      if (Array.isArray(old)) {
+        if (eventType === "DELETE") return old.filter((item) => String((item as { id?: string }).id) !== id);
+        const hit = old.some((item) => String((item as { id?: string }).id) === id);
+        return hit
+          ? old.map((item) => (String((item as { id?: string }).id) === id ? { ...item, ...doc, id } : item))
+          : [...old, { ...doc, id }];
+      }
+      return old;
+    });
+  }
+  emit(keys, id);
 }
 
 function scheduleReconnect() {
@@ -60,29 +63,21 @@ function scheduleReconnect() {
     reconnectTimer = null;
     started = false;
     startErpRealtime();
-    const keys = [...new Set([...TABLE_KEYS.values()].flat())];
-    void Promise.all(keys.map((key) => hydrateDomain(key).catch(() => undefined))).then(() => emit(keys));
   }, 1500);
 }
 
 export function startErpRealtime() {
   if (started || typeof window === "undefined") return;
   started = true;
-  channel = supabase.channel("erp-sql-cache");
-  const tables = [...TABLE_KEYS.keys()];
-  for (const table of tables) {
+  channel = supabase.channel("erp-sql-records");
+  for (const table of TABLE_KEYS.keys()) {
     channel.on(
       "postgres_changes",
       { event: "*", schema: "public", table },
       (payload) => {
-        const keys = TABLE_KEYS.get(table) || [];
-        if (payload.eventType === "DELETE") {
-          const rec = payload.old as { id?: string } | undefined;
-          if (rec?.id) {
-            for (const key of keys) dropRecordFromCache(key, rec.id);
-          }
-        }
-        void Promise.all(keys.map((key) => hydrateDomain(key).catch(() => undefined))).then(() => emit(keys));
+        const eventType = payload.eventType as "INSERT" | "UPDATE" | "DELETE";
+        const row = (eventType === "DELETE" ? payload.old : payload.new) as Record<string, unknown> | undefined;
+        applyRealtime(table, eventType, row);
       },
     );
   }
@@ -105,3 +100,6 @@ export function stopErpRealtime() {
     channel = null;
   }
 }
+
+void workspaceFromJwt;
+void permissionScopeFromJwt;

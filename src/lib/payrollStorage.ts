@@ -26,6 +26,7 @@ import { payrollCodesMatch, payrollRowMatchesEmployee } from "@/lib/payrollRowMa
 import { stampChangedPayrollRows } from "@/lib/payrollRowVersion";
 import { publishPayrollLiveSnapshots } from "@/lib/payrollLiveSnapshot";
 import { isQuotaExceededError, reclaimLocalStorageSpace, warnQuotaOnce } from "@/lib/localStorageQuota";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_payroll_v1";
 const SHEET_REMOVED_KEY = PAYROLL_SHEET_REMOVED_SYNC_KEY;
@@ -34,7 +35,7 @@ type RemovedMap = Record<string, string[]>;
 
 function readRemovedMap(): RemovedMap {
   try {
-    const raw = localStorage.getItem(SHEET_REMOVED_KEY);
+    const raw = readBusinessRaw(SHEET_REMOVED_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -51,7 +52,7 @@ function readRemovedMap(): RemovedMap {
 
 function writeRemovedMap(map: RemovedMap) {
   markSystemDataActive();
-  localStorage.setItem(SHEET_REMOVED_KEY, JSON.stringify({ updatedAtMs: Date.now(), ...map }));
+  void writeBusinessRaw(SHEET_REMOVED_KEY, JSON.stringify({ updatedAtMs: Date.now(), ...map }));
 }
 
 let payrollRestoreGuardUntil = 0;
@@ -554,7 +555,7 @@ export function loadPayroll(periodKey?: string): PayrollStoredRow[] {
     }
     let stored: PayrollStoredRow[] = run?.rows || [];
     if (key === currentPeriodKey()) {
-      const raw = localStorage.getItem(KEY);
+      const raw = readBusinessRaw(KEY);
       if (raw) {
         try {
           const p = JSON.parse(raw) as PayrollStoredRow[];
@@ -645,13 +646,13 @@ export function savePayroll(
   if (key === currentPeriodKey()) {
     if (nextRows.length > 0) markSystemDataActive();
     try {
-      localStorage.setItem(KEY, JSON.stringify(nextRows));
+      void writeBusinessRaw(KEY, JSON.stringify(nextRows));
     } catch (error) {
       if (!isQuotaExceededError(error)) throw error;
       warnQuotaOnce(KEY, error);
       reclaimLocalStorageSpace();
       try {
-        localStorage.setItem(KEY, JSON.stringify(nextRows));
+        void writeBusinessRaw(KEY, JSON.stringify(nextRows));
       } catch (retry) {
         warnQuotaOnce(KEY, retry);
       }
@@ -678,7 +679,7 @@ export function loadStoredPayrollRows(periodKey?: string): PayrollStoredRow[] {
   if (run?.rows?.length) return run.rows;
   if (key === currentPeriodKey()) {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = readBusinessRaw(KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PayrollStoredRow[];
         if (Array.isArray(parsed) && parsed.length) return parsed;

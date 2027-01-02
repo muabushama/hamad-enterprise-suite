@@ -21,6 +21,8 @@ import { loadCustomers, getCustomerOpening } from "@/lib/customersStorage";
 import { loadSuppliers, getSupplierOpeningEgp } from "@/lib/suppliersStorage";
 import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 import { loadPurchaseInvoiceRows, loadPurchaseReturnRows } from "@/lib/purchaseInvoicesStorage";
+import { useCachedErpRows, useErpReport } from "@/lib/db/queries";
+import { readBusinessArray } from "@/lib/erpStore";
 
 const SECTIONS: MainSection[] = ["assets", "equity", "liabilities", "revenue", "expenses"];
 
@@ -53,7 +55,8 @@ interface StatementLine {
 }
 
 export default function FinancialReportsPage() {
-  const accounts = loadAccounts();
+  const serverFin = useErpReport<Array<{ code: string; debit: number; credit: number; net: number }>>("financial");
+  const accounts = useCachedErpRows<Account>("erp_accounts_v3", loadAccounts());
   const [tick, setTick] = useState(0);
   useEffect(() => {
     syncMissingJournalsFromDocuments();
@@ -78,6 +81,13 @@ export default function FinancialReportsPage() {
 
   // حركة الحسابات من القيود المرحّلة
   const journalMap = useMemo(() => {
+    if (Array.isArray(serverFin.data) && serverFin.data.length) {
+      const map: Record<string, { debit: number; credit: number }> = {};
+      for (const row of serverFin.data) {
+        map[row.code] = { debit: Number(row.debit) || 0, credit: Number(row.credit) || 0 };
+      }
+      return map;
+    }
     const map: Record<string, { debit: number; credit: number }> = {};
     entries.forEach((e) =>
       e.lines.forEach((l) => {
@@ -88,7 +98,7 @@ export default function FinancialReportsPage() {
       })
     );
     return map;
-  }, [entries]);
+  }, [entries, serverFin.data]);
 
   // الرصيد الفعلي لكل حساب = الرصيد الافتتاحي + حركة القيود
   const accountRows: ReportRow[] = useMemo(() => {
@@ -192,8 +202,7 @@ export default function FinancialReportsPage() {
     );
     let salesReturnsFallback = 0;
     try {
-      const raw = localStorage.getItem("erp_sales_returns_rows_v1");
-      const rows = raw ? JSON.parse(raw) : [];
+      const rows = readBusinessArray<any>("erp_sales_returns_rows_v1", []);
       if (Array.isArray(rows)) {
         salesReturnsFallback = rows.reduce((sum, row) => sum + parseMoney(row.amount), 0);
       }

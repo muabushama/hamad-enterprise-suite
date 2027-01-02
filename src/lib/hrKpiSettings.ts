@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_kpi_settings_v2";
 
@@ -204,7 +205,7 @@ function migrateWeights(_stored?: Partial<Record<KpiAxisKey, number>>): Record<K
 
 export function loadKpiSettings(): KpiSettings {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return { ...DEFAULT_KPI_SETTINGS, policy: { ...DEFAULT_KPI_POLICY }, deductions: { ...DEFAULT_KPI_DEDUCTIONS } };
     const p = JSON.parse(raw) as Partial<KpiSettings> & { weights?: Partial<Record<KpiAxisKey, number>> };
     const weights = migrateWeights(p?.weights);
@@ -236,7 +237,7 @@ export function loadKpiSettings(): KpiSettings {
 export function saveKpiSettings(next: KpiSettings): KpiSettings {
   markSystemDataActive();
   const locked: KpiSettings = { ...next, weights: { ...DEFAULT_KPI_SETTINGS.weights } };
-  localStorage.setItem(KEY, JSON.stringify(locked));
+  void writeBusinessRaw(KEY, JSON.stringify(locked));
   return locked;
 }
 

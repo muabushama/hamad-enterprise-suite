@@ -4,11 +4,12 @@ import { DataTable } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Edit } from "lucide-react";
-import { loadCatalog, DEFAULT_CATALOG, type CatalogProduct } from "@/lib/productCatalogStorage";
+import { DEFAULT_CATALOG, type CatalogProduct } from "@/lib/productCatalogStorage";
+import { useCachedErpRows } from "@/lib/db/queries";
 
 export default function ProductsCatalogPage() {
   const navigate = useNavigate();
-  const rows = loadCatalog(DEFAULT_CATALOG);
+  const rows = useCachedErpRows<CatalogProduct>("erp_product_catalog_v1", DEFAULT_CATALOG);
 
   const columns = [
     { key: "nameAr", label: "المنتج" },

@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_origin_countries_v2";
 
@@ -228,7 +229,7 @@ export function isWorldCountry(name: string): boolean {
 
 function loadDeletedCustomNames(): string[] {
   try {
-    const raw = localStorage.getItem(DELETED_KEY);
+    const raw = readBusinessRaw(DELETED_KEY);
     const parsed = raw ? (JSON.parse(raw) as string[]) : [];
     return Array.isArray(parsed) ? parsed.filter((n) => typeof n === "string" && n.trim()) : [];
   } catch {
@@ -241,13 +242,13 @@ export function rememberDeletedOriginName(name: string) {
   if (!n || isWorldCountry(n)) return;
   const set = new Set(loadDeletedCustomNames());
   set.add(n);
-  localStorage.setItem(DELETED_KEY, JSON.stringify([...set]));
+  void writeBusinessRaw(DELETED_KEY, JSON.stringify([...set]));
 }
 
 export function forgetDeletedOriginName(name: string) {
   const n = name.trim();
   const next = loadDeletedCustomNames().filter((x) => x !== n);
-  localStorage.setItem(DELETED_KEY, JSON.stringify(next));
+  void writeBusinessRaw(DELETED_KEY, JSON.stringify(next));
 }
 
 function migrateLegacyOnce() {
@@ -257,11 +258,11 @@ function migrateLegacyOnce() {
     return;
   }
   try {
-    const legacy = localStorage.getItem(LEGACY_KEY);
+    const legacy = readBusinessRaw(LEGACY_KEY);
     if (legacy) {
       const old = JSON.parse(legacy) as OriginCountry[];
       if (Array.isArray(old)) {
-        const current = localStorage.getItem(KEY);
+        const current = readBusinessRaw(KEY);
         const currentRows: OriginCountry[] = current ? JSON.parse(current) : [];
         const names = new Set((Array.isArray(currentRows) ? currentRows : []).map((c) => c.name));
         const deleted = new Set(loadDeletedCustomNames());
@@ -269,7 +270,7 @@ function migrateLegacyOnce() {
           (c) => c?.name?.trim() && !isWorldCountry(c.name.trim()) && !names.has(c.name.trim()) && !deleted.has(c.name.trim())
         );
         if (extras.length) {
-          localStorage.setItem(KEY, JSON.stringify([...(Array.isArray(currentRows) ? currentRows : []), ...extras]));
+          void writeBusinessRaw(KEY, JSON.stringify([...(Array.isArray(currentRows) ? currentRows : []), ...extras]));
         }
       }
     }
@@ -307,7 +308,7 @@ function loadCustomExtras(): OriginCountry[] {
   const deleted = new Set(loadDeletedCustomNames());
   const extras: OriginCountry[] = [];
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as OriginCountry[];
       if (Array.isArray(parsed)) {
@@ -341,8 +342,8 @@ export function loadOriginCountries(_fallback: OriginCountry[] = WORLD_COUNTRIES
 export function ensureWorldCountriesPersisted(): OriginCountry[] {
   const all = mergeWithWorld(loadCustomExtras());
   const next = JSON.stringify(all);
-  if (localStorage.getItem(KEY) !== next) {
-    localStorage.setItem(KEY, next);
+  if (readBusinessRaw(KEY) !== next) {
+    void writeBusinessRaw(KEY, next);
     markSystemDataActive();
   }
   return all;
@@ -352,7 +353,7 @@ export function saveOriginCountries(rows: OriginCountry[]) {
   // احفظ مع ضمان بقاء كل دول العالم
   const all = mergeWithWorld(rows);
   if (all.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(all));
+  void writeBusinessRaw(KEY, JSON.stringify(all));
 }
 
 export function originId(): string {

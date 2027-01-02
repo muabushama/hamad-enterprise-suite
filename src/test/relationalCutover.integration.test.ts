@@ -100,6 +100,14 @@ describeDocker("relational cutover integrity", () => {
       await asPostgres(client);
       const kv = await client.query(`SELECT count(*)::int AS n FROM public.erp_sync_kv`);
       expect(kv.rows[0].n).toBe(0);
+
+      await asPostgres(client);
+      await client.query(`SELECT public.erp_set_kv_write_freeze($1, true, $2)`, ["ws-a", "cutover-test"]);
+      await expect(
+        client.query(
+          `INSERT INTO public.erp_sync_kv (workspace_id, storage_key, value, updated_at_ms) VALUES ('ws-a','erp_employees_v1','[]',1)`,
+        ),
+      ).rejects.toThrow(/erp_kv_write_frozen/);
     } finally {
       await client.end();
       await db.stop();

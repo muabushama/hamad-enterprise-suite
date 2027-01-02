@@ -9,6 +9,7 @@ import { purgeSeedSerials } from "@/lib/serialsStorage";
 import { runSalaryRepair } from "@/lib/salaryRepair";
 import { migratePlaintextPasswords } from "@/lib/passwordMigration";
 import { purgeDefaultSeedEmployeesFromStorage } from "@/lib/employeesStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 import { purgeDefaultSeedCatalogFromStorage, recoverCatalogFromLocalBackup } from "@/lib/productCatalogStorage";
 import { applyMandatoryProductsReset } from "@/lib/productsReset";
 import { purgeRememberedLogin } from "@/lib/loginRemember";
@@ -45,7 +46,7 @@ function isIslamSheetPlaceholder(row: { name?: string }) {
 function clearIslamSheetSeed() {
   try {
     const removed = new Set<string>();
-    const empRaw = localStorage.getItem("erp_employees_v1");
+    const empRaw = readBusinessRaw("erp_employees_v1");
     if (empRaw) {
       const list = JSON.parse(empRaw) as { id?: string; name?: string }[];
       if (Array.isArray(list)) {
@@ -57,22 +58,21 @@ function clearIslamSheetSeed() {
           return true;
         });
         if (removed.size > 0) {
-          if (next.length === 0) localStorage.removeItem("erp_employees_v1");
-          else localStorage.setItem("erp_employees_v1", JSON.stringify(next));
+          writeBusinessRaw("erp_employees_v1", JSON.stringify(next));
         }
       }
     }
     const drop = (rows: { id?: string; name?: string }[]) =>
       rows.filter((r) => !removed.has(String(r.id || "")) && !isIslamSheetPlaceholder(r));
-    const payRaw = localStorage.getItem("erp_payroll_v1");
+    const payRaw = readBusinessRaw("erp_payroll_v1");
     if (payRaw) {
       const rows = JSON.parse(payRaw);
       if (Array.isArray(rows)) {
         const next = drop(rows);
-        if (next.length !== rows.length) localStorage.setItem("erp_payroll_v1", JSON.stringify(next));
+        if (next.length !== rows.length) writeBusinessRaw("erp_payroll_v1", JSON.stringify(next));
       }
     }
-    const runsRaw = localStorage.getItem("erp_payroll_runs_v1");
+    const runsRaw = readBusinessRaw("erp_payroll_runs_v1");
     if (runsRaw) {
       const bag = JSON.parse(runsRaw) as Record<string, { rows?: { id?: string; name?: string }[] }>;
       if (bag && typeof bag === "object") {
@@ -85,7 +85,7 @@ function clearIslamSheetSeed() {
             changed = true;
           }
         }
-        if (changed) localStorage.setItem("erp_payroll_runs_v1", JSON.stringify(bag));
+        if (changed) writeBusinessRaw("erp_payroll_runs_v1", JSON.stringify(bag));
       }
     }
     localStorage.removeItem("erp_islam_jan2026_seed_v2");

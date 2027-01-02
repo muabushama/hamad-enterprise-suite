@@ -36,10 +36,10 @@ import { loadActivityBranches, assignWarehouseBranch, ensureBranchWarehouseSync,
 import { recomputeWarehouseOccupancy, warehouseEffectiveCapacity } from "@/lib/warehouseOccupancy";
 import {
   loadInventory,
-  saveInventory,
   DEFAULT_INVENTORY,
   type InventoryItem,
 } from "@/lib/inventoryStorage";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { SearchableSelect } from "@/components/SearchableSelect";
 import { loadEmployees, DEFAULT_EMPLOYEES } from "@/lib/employeesStorage";
 import { filterWarehousesByScope } from "@/lib/accessScope";
@@ -57,8 +57,9 @@ export default function WarehouseManagementPage() {
     () => loadEmployees(DEFAULT_EMPLOYEES).filter((e) => e.status !== "inactive"),
     []
   );
-  const [inventoryRows, setInventoryRows] = useState<InventoryItem[]>(() =>
-    loadInventory(DEFAULT_INVENTORY)
+  const [inventoryRows, setInventoryRows] = usePersistentRows<InventoryItem>(
+    "erp_inventory_v1",
+    DEFAULT_INVENTORY,
   );
   const skipWarehousePersist = useRef(true);
 
@@ -91,9 +92,6 @@ export default function WarehouseManagementPage() {
     saveWarehouses(warehouses);
     notifyWarehousesUpdated();
   }, [warehouses]);
-  useEffect(() => {
-    saveInventory(inventoryRows);
-  }, [inventoryRows]);
   const [expanded, setExpanded] = useState<Set<string>>(
     () => new Set(loadWarehouses().map((w) => w.id))
   );

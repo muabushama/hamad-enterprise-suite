@@ -13,7 +13,8 @@ import HomeScreenPage from "./pages/HomeScreenPage";
 import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
 import { isMobileShellPath, isTemnaMobileApp } from "./lib/mobileAppShell";
 import { PageModuleSkeleton } from "@/components/erp-loading";
-import { useErpQueryBridge } from "@/lib/db/queries";
+import { useErpQueryBridge, useEnsureDomains } from "@/lib/db/queries";
+import { domainsForPath } from "@/lib/db/routeDomains";
 
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -133,6 +134,8 @@ const queryClient = new QueryClient();
 
 function ErpDataLayer() {
   useErpQueryBridge();
+  const location = useLocation();
+  useEnsureDomains(domainsForPath(location.pathname));
   return null;
 }
 
@@ -415,11 +418,11 @@ const App = () => (
     <NotificationsProvider>
       <AuthProvider>
         <QueryClientProvider client={queryClient}>
-          <ErpDataLayer />
           <TooltipProvider>
             <Toaster />
             <Sonner />
             <BrowserRouter>
+              <ErpDataLayer />
               <Routes>
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/*" element={<ProtectedRoutes />} />

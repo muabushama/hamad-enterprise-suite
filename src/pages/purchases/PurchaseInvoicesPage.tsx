@@ -64,6 +64,8 @@ import {
 } from "@/lib/warehouses";
 import { filterWarehousesByScope } from "@/lib/accessScope";
 import { useAuth } from "@/hooks/useAuth";
+import { useErpRecords } from "@/lib/db/queries";
+import { persistBusinessRecord, readBusinessRaw } from "@/lib/erpStore";
 import { MultiBrandCascadeSelect, resolveBrandLinks, withBrandLinks } from "@/components/BrandCascadeSelect";
 import { CategoryCascadeSelect } from "@/components/CategoryCascadeSelect";
 import { OriginCountrySelect } from "@/components/OriginCountrySelect";
@@ -651,6 +653,7 @@ export default function PurchaseInvoicesPage() {
   const isNewRoute = /\/purchases\/invoices\/(?:local|import)\/new$/.test(location.pathname);
   const isFormRoute = isNewRoute || Boolean(routeInvoiceId);
 
+  const invoicesQuery = useErpRecords<PurchaseInvoiceRow>("erp_purchase_invoice_rows_v1", { select: "detail" });
   const [invoices, setInvoices] = useState<PurchaseInvoiceRow[]>(() => loadPurchaseInvoiceRows());
   const invoicesHydrated = useRef(false);
   const applyingCloudInvoices = useRef(false);
@@ -718,6 +721,12 @@ export default function PurchaseInvoicesPage() {
   }, []);
 
   useEffect(() => {
+    if (!invoicesQuery.data?.rows) return;
+    applyingCloudInvoices.current = true;
+    setInvoices(invoicesQuery.data.rows);
+  }, [invoicesQuery.data]);
+
+  useEffect(() => {
     if (!invoicesHydrated.current) {
       invoicesHydrated.current = true;
       return;
@@ -726,7 +735,7 @@ export default function PurchaseInvoicesPage() {
       applyingCloudInvoices.current = false;
       return;
     }
-    if (localStorage.getItem("erp_purchase_invoice_rows_v1") === JSON.stringify(invoices)) return;
+    if (readBusinessRaw("erp_purchase_invoice_rows_v1") === JSON.stringify(invoices)) return;
     savePurchaseInvoiceRows(invoices);
   }, [invoices]);
 
@@ -1124,6 +1133,9 @@ export default function PurchaseInvoicesPage() {
             invoiceKind: form.invoiceKind,
           });
         }
+        void persistBusinessRecord("erp_purchase_invoice_rows_v1", updated as unknown as Record<string, unknown>).catch((err) =>
+          toast.error(err instanceof Error ? err.message : String(err)),
+        );
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? updated : inv)));
         upsertPurchaseInvoiceDoc(updated);
       } catch (err) {
@@ -1153,6 +1165,9 @@ export default function PurchaseInvoicesPage() {
         items: syncedItems,
         ...extraMeta,
       };
+      void persistBusinessRecord("erp_purchase_invoice_rows_v1", newInv as unknown as Record<string, unknown>).catch((err) =>
+        toast.error(err instanceof Error ? err.message : String(err)),
+      );
       setInvoices([newInv, ...invoices]);
       upsertPurchaseInvoiceDoc(newInv);
       toast.success("تم حفظ فاتورة الشراء كمسودة — اضغط اعتماد في القائمة لتسميع القيود");
@@ -3125,6 +3140,11 @@ export default function PurchaseInvoicesPage() {
               return;
             }
             setInvoices(invoices.filter((item) => item.id !== deleteItem.id));
+            void import("@/lib/erpStore").then((m) =>
+              m.removeBusinessRecord("erp_purchase_invoice_rows_v1", deleteItem.id).catch((err) =>
+                toast.error(err instanceof Error ? err.message : String(err)),
+              ),
+            );
             toast.success("تم حذف الفاتورة وإلغاء تسميعها (بما فيه السداد)");
             setDeleteItem(null);
           }

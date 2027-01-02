@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { PageHeader } from "@/components/PageHeader";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -17,7 +18,7 @@ import {
   accountCategoryLabels, costCenterOptions, systemRoleLabels,
   mainSectionLabels, mainSectionColors, statementLabels,
   getChildren, getLevel, getAllDescendantCodes, calcGroupBalance,
-  formatCurrency, generateNextCode, loadAccounts, saveAccounts,
+  formatCurrency, generateNextCode, loadAccounts,
 } from "@/lib/accounts";
 import { getAccountCurrentBalanceRaw, getJournalEntries, JOURNAL_UPDATED_EVENT } from "@/lib/journalEntries";
 import { printTable } from "@/lib/printUtils";
@@ -136,17 +137,13 @@ const STATEMENT_GROUPS: { statement: FinancialStatement; roots: string[] }[] = [
 ];
 
 export default function AccountsPage() {
-  const [accounts, setAccounts] = useState<Account[]>(() => loadAccounts());
+  const [accounts, setAccounts] = usePersistentRows<Account>("erp_accounts_v3", loadAccounts());
   const [expanded, setExpanded] = useState<Set<string>>(new Set(["1", "2", "3", "4", "5"]));
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<string>("all");
   const [filterSection, setFilterSection] = useState<string>("all");
   const [showHidden, setShowHidden] = useState(false);
   const [journalTick, setJournalTick] = useState(0);
-
-  useEffect(() => {
-    saveAccounts(accounts);
-  }, [accounts]);
 
   useEffect(() => {
     const bump = () => setJournalTick((t) => t + 1);

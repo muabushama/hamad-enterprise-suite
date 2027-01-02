@@ -4,6 +4,7 @@ import { useErpDataRevision, useErpLoadState } from "@/hooks/useErpLoadState";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buildProfitLossReport, buildPurchasesReport, buildSalesReport } from "@/lib/reportsEngine";
+import { useErpReport } from "@/lib/db/queries";
 import { printTable } from "@/lib/printUtils";
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -17,7 +18,11 @@ function Row({ label, value }: { label: string; value: string }) {
 
 export default function CommercialReportsPage() {
   const revision = useErpDataRevision();
-  const pl = useMemo(() => buildProfitLossReport(), [revision]);
+  const serverPl = useErpReport<Record<string, number>>("profit_loss");
+  const pl = useMemo(
+    () => (serverPl.data && Object.keys(serverPl.data).length ? serverPl.data : buildProfitLossReport()) as ReturnType<typeof buildProfitLossReport>,
+    [revision, serverPl.data],
+  );
   const purchases = useMemo(() => buildPurchasesReport(), [revision]);
   const sales = useMemo(() => buildSalesReport(), [revision]);
   const { status, retry } = useErpLoadState({

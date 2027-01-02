@@ -1,5 +1,6 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { getItemQty } from "@/lib/stockMovementsStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_sales_stock_holds_v1";
 export const DISCOUNT_HOLD_PREFIX = "POSDISC-";
@@ -44,7 +45,7 @@ export function mergeStockHoldsPreferLocalCart(localRaw: string | null, remoteRa
 
 function loadHolds(): StockHold[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const p = JSON.parse(raw) as StockHold[];
     return Array.isArray(p) ? p : [];
@@ -55,7 +56,7 @@ function loadHolds(): StockHold[] {
 
 function saveHolds(rows: StockHold[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function newHoldSessionId(): string {

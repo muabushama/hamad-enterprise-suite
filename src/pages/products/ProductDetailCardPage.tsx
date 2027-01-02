@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useCachedErpRows } from "@/lib/db/queries";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ArrowRight, Edit, Package } from "lucide-react";
 import {
-  loadCatalog,
   DEFAULT_CATALOG,
   resolveSupplierLinks,
   resolveSaleUnits,
@@ -53,10 +53,10 @@ export default function ProductDetailCardPage() {
   const { productId } = useParams();
   const navigate = useNavigate();
 
+  const catalog = useCachedErpRows<CatalogProduct>("erp_product_catalog_v1", DEFAULT_CATALOG);
   const product = useMemo(() => {
-    const rows = loadCatalog(DEFAULT_CATALOG);
-    return rows.find((r) => r.id === productId) ?? null;
-  }, [productId]);
+    return catalog.find((r) => r.id === productId) ?? null;
+  }, [catalog, productId]);
 
   const sku = product?.warehouseSku || product?.sku || "";
   const stockCard = useMemo(() => (sku ? getItemCard(sku) : null), [sku]);

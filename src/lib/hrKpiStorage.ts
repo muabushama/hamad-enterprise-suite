@@ -1,4 +1,5 @@
 import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_hr_kpi_reviews_v1";
 
@@ -26,7 +27,7 @@ export type KpiReview = {
 
 export function loadKpiReviews(): KpiReview[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as KpiReview[];
     return Array.isArray(parsed) ? parsed.filter((r) => r && r.employeeId && r.periodKey) : [];
@@ -37,7 +38,7 @@ export function loadKpiReviews(): KpiReview[] {
 
 export function saveKpiReviews(rows: KpiReview[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function findKpiReview(employeeId: string, periodKey: string): KpiReview | undefined {

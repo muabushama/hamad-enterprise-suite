@@ -9,8 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Package } from "lucide-react";
 import { printTable } from "@/lib/printUtils";
 import { getItemCard } from "@/lib/stockMovementsStorage";
-import { loadInventory, DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
-import { loadCatalog, DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
+import { DEFAULT_INVENTORY } from "@/lib/inventoryStorage";
+import { DEFAULT_CATALOG } from "@/lib/productCatalogStorage";
+import { useCachedErpRows } from "@/lib/db/queries";
 
 const refLabels: Record<string, string> = {
   purchase_invoice: "فاتورة شراء",
@@ -25,8 +26,8 @@ const refLabels: Record<string, string> = {
 export default function ItemCardPage() {
   const { sku } = useParams();
   const navigate = useNavigate();
-  const inventory = useMemo(() => loadInventory(DEFAULT_INVENTORY), []);
-  const catalog = useMemo(() => loadCatalog(DEFAULT_CATALOG), []);
+  const inventory = useCachedErpRows("erp_inventory_v1", DEFAULT_INVENTORY);
+  const catalog = useCachedErpRows("erp_product_catalog_v1", DEFAULT_CATALOG);
   const [search, setSearch] = useState("");
 
   const options = useMemo(() => {

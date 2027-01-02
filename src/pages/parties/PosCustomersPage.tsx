@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -9,8 +10,6 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { printTable } from "@/lib/printUtils";
 import {
-  loadCustomers,
-  saveCustomers,
   nextCustomerId,
   type Customer,
 } from "@/lib/customersStorage";
@@ -22,16 +21,13 @@ import { Eye, Pencil, Trash2 } from "lucide-react";
 
 export default function PosCustomersPage() {
   const navigate = useNavigate();
-  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomers());
+  const [customers, setCustomers] = usePersistentRows<Customer>("erp_customers_v1", []);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [viewing, setViewing] = useState<Customer | null>(null);
   const [deleteItem, setDeleteItem] = useState<Customer | null>(null);
   const [form, setForm] = useState({ name: "", phone: "", email: "" });
 
-  useEffect(() => {
-    saveCustomers(customers);
-  }, [customers]);
 
   const [invoiceTick, setInvoiceTick] = useState(0);
   useEffect(() => {

@@ -1,5 +1,6 @@
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import type { CatalogProduct } from "@/lib/productCatalogStorage";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_sales_groups_v2";
 const LEGACY_KEY = "erp_sales_groups_v1";
@@ -60,7 +61,7 @@ function normalizeGroup(g: Partial<SalesGroup>, index = 0): SalesGroup {
 
 export function loadSalesGroups(): SalesGroup[] {
   try {
-    const raw = localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY);
+    const raw = readBusinessRaw(KEY) || readBusinessRaw(LEGACY_KEY);
     if (!raw) return isSeedDataDisabled() ? [] : DEFAULT_GROUPS.map(normalizeGroup);
     const p = JSON.parse(raw) as Partial<SalesGroup>[];
     if (!Array.isArray(p) || !p.length) {
@@ -85,7 +86,7 @@ export function loadSalesGroups(): SalesGroup[] {
         unique.push(g);
       }
     }
-    if (!localStorage.getItem(KEY) || collapsed) saveSalesGroups(unique);
+    if (!readBusinessRaw(KEY) || collapsed) saveSalesGroups(unique);
     return unique;
   } catch {
     return isSeedDataDisabled() ? [] : DEFAULT_GROUPS.map(normalizeGroup);
@@ -94,7 +95,7 @@ export function loadSalesGroups(): SalesGroup[] {
 
 export function saveSalesGroups(rows: SalesGroup[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows.map((g, i) => normalizeGroup(g, i))));
+  void writeBusinessRaw(KEY, JSON.stringify(rows.map((g, i) => normalizeGroup(g, i))));
 }
 
 export function activeSalesGroups(): SalesGroup[] {

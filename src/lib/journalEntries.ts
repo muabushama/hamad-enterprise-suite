@@ -10,6 +10,7 @@ import {
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadSalesInvoiceRows } from "@/lib/salesInvoicesStorage";
 import { loadPurchaseInvoiceRows } from "@/lib/purchaseInvoicesStorage";
+import { readBusinessRaw, writeBusinessRawAuthoritative } from "@/lib/erpStore";
 
 const KEY = "erp_journal_entries_v3";
 const SEED_JOURNAL_IDS = new Set(["JE-001", "JE-002", "JE-003", "JE-004", "JE-005", "JE-006"]);
@@ -183,7 +184,7 @@ function dropSeedJournals(rows: JournalEntry[]): JournalEntry[] {
 
 function load(): JournalEntry[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     // بعد مسح البيانات: لا ترجع Seed، لكن اقرأ أي قيود حقيقية محفوظة
     if (!raw) return isSeedDataDisabled() ? [] : seedEntries;
     const parsed = JSON.parse(raw) as JournalEntry[];
@@ -206,7 +207,9 @@ function load(): JournalEntry[] {
 
 function save(rows: JournalEntry[]) {
   if (rows.length > 0) markSystemDataActive();
-  localStorage.setItem(KEY, JSON.stringify(rows));
+  void writeBusinessRawAuthoritative(KEY, JSON.stringify(rows)).catch((err) => {
+    console.warn("[journal] persist failed", err);
+  });
   notifyJournalUpdated();
 }
 

@@ -1,6 +1,7 @@
 import { hashAccountPassword, matchesAccountPassword, normalizeLoginId, type DemoSession } from "@/lib/demoAuth";
 import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { employeeMatchesPayrollCode } from "@/lib/payrollRowMatch";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 const KEY = "erp_portal_logins_v1";
 
@@ -15,7 +16,7 @@ export { normalizeLoginId };
 
 export function loadPortalLogins(): PortalLogin[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = readBusinessRaw(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as PortalLogin[];
     return Array.isArray(parsed) ? parsed.filter((x) => x?.employeeId && x.loginEmail && x.loginPasswordHash) : [];
@@ -26,7 +27,7 @@ export function loadPortalLogins(): PortalLogin[] {
 
 export function savePortalLogins(rows: PortalLogin[]): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify(rows));
+    void writeBusinessRaw(KEY, JSON.stringify(rows));
     return true;
   } catch {
     return false;

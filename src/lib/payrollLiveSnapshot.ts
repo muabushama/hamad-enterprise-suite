@@ -9,6 +9,7 @@ import {
 import type { PayrollStoredRow } from "@/lib/payrollStorage";
 import { ensureEmployeesFromPayrollRows } from "@/lib/payrollEmployeeEnsure";
 import { compactLiveSnapshotsValue, isQuotaExceededError, reclaimLocalStorageSpace, warnQuotaOnce } from "@/lib/localStorageQuota";
+import { readBusinessRaw, writeBusinessRaw } from "@/lib/erpStore";
 
 export const PAYROLL_LIVE_SNAPSHOT_KEY = "erp_payroll_live_employees_v1";
 
@@ -33,7 +34,7 @@ type LiveStoreV2 = {
 
 function loadStore(): LiveStoreV2 {
   try {
-    const raw = localStorage.getItem(PAYROLL_LIVE_SNAPSHOT_KEY);
+    const raw = readBusinessRaw(PAYROLL_LIVE_SNAPSHOT_KEY);
     if (!raw) return { v: 2, items: [] };
     const compacted = compactLiveSnapshotsValue(raw);
     const parsed = JSON.parse(compacted) as LiveStoreV2;
@@ -47,13 +48,13 @@ function loadStore(): LiveStoreV2 {
 function writeStore(store: LiveStoreV2) {
   const payload = compactLiveSnapshotsValue(JSON.stringify(store));
   try {
-    localStorage.setItem(PAYROLL_LIVE_SNAPSHOT_KEY, payload);
+    void writeBusinessRaw(PAYROLL_LIVE_SNAPSHOT_KEY, payload);
   } catch (error) {
     if (!isQuotaExceededError(error)) throw error;
     warnQuotaOnce(PAYROLL_LIVE_SNAPSHOT_KEY, error);
     reclaimLocalStorageSpace();
     try {
-      localStorage.setItem(PAYROLL_LIVE_SNAPSHOT_KEY, payload);
+      void writeBusinessRaw(PAYROLL_LIVE_SNAPSHOT_KEY, payload);
     } catch (retry) {
       warnQuotaOnce(PAYROLL_LIVE_SNAPSHOT_KEY, retry);
     }

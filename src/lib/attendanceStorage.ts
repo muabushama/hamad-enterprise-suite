@@ -1,4 +1,4 @@
-import { flushCloudSyncNow, forceLocalStorageSet, pinLocalSyncKey, pushAttendanceNow } from "@/lib/cloudSync";
+import { forceLocalStorageSet, pinLocalSyncKey } from "@/lib/cloudSync";
 import { markSystemDataActive } from "@/lib/systemDataBackup";
 import { parseSyncObjectArray, syncValueRecordIds, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
 import {
@@ -8,6 +8,7 @@ import {
 } from "@/lib/localStorageQuota";
 import { ownerEmployeeId } from "@/lib/attendanceMatch";
 import type { StoredEmployee } from "@/lib/employeesStorage";
+import { readBusinessRaw, writeBusinessRaw, writeBusinessRawAuthoritative } from "@/lib/erpStore";
 
 const KEY = "erp_attendance_v2";
 export const ATTENDANCE_KEY = KEY;
@@ -97,7 +98,7 @@ function mapAttendanceRows(raw: string): StoredAttendanceRow[] {
 
 export function loadAttendance(_fallback: StoredAttendanceRow[] = []): StoredAttendanceRow[] {
   try {
-    const local = localStorage.getItem(KEY);
+    const local = readBusinessRaw(KEY);
     const memory = recallAttendanceFull();
     if (memory) rememberAttendanceFull(memory);
     if (local) rememberAttendanceFull(local);
@@ -127,14 +128,14 @@ export function saveAttendance(rows: StoredAttendanceRow[]) {
   const windowPayload = compactAttendanceValue(payload);
   const windowIds = syncValueRecordIds(windowPayload);
   try {
-    localStorage.setItem(KEY, payload);
+    void writeBusinessRaw(KEY, payload);
   } catch {
     /* quota — force compact window below */
   }
-  if (windowIds.some((id) => !syncValueRecordIds(localStorage.getItem(KEY)).includes(id))) {
+  if (windowIds.some((id) => !syncValueRecordIds(readBusinessRaw(KEY)).includes(id))) {
     forceLocalStorageSet(KEY, windowPayload);
   }
-  if (windowIds.some((id) => !syncValueRecordIds(localStorage.getItem(KEY)).includes(id))) {
+  if (windowIds.some((id) => !syncValueRecordIds(readBusinessRaw(KEY)).includes(id))) {
     throw new Error("ما قدرناش نحفظ البصمة على الجهاز — مساحة التخزين ممتلئة. الأرشيف الأقدم موجود على السحابة.");
   }
   try {
@@ -153,18 +154,20 @@ export function saveAttendance(rows: StoredAttendanceRow[]) {
 
 export function persistAttendance(rows: StoredAttendanceRow[]) {
   pinLocalSyncKey(ATTENDANCE_KEY, 20_000);
-  saveAttendance(rows);
-  void flushCloudSyncNow().catch(() => {});
+  const stamped = saveAttendance(rows);
+  void writeBusinessRawAuthoritative(KEY, JSON.stringify(stamped)).catch(() => {});
 }
 
 export async function persistAttendanceAndPush(rows: StoredAttendanceRow[], requiredIds: AttendanceId[] = []) {
   pinLocalSyncKey(ATTENDANCE_KEY, 20_000);
-  const stamped = saveAttendance(rows);
+  const marked = requiredIds.length
+    ? rows.map((row) =>
+        requiredIds.some((id) => attendanceIdEq(row.id, id)) ? { ...row, punch: true } : row,
+      )
+    : rows;
+  const stamped = saveAttendance(marked);
   const payload = JSON.stringify(stamped);
-  await pushAttendanceNow(
-    requiredIds.length ? requiredIds : stamped.slice(0, 1).map((row) => row.id),
-    payload,
-  );
+  await writeBusinessRawAuthoritative(KEY, payload);
 }
 
 /** اربط بصمات التطبيق اللي اتحفظت بإيميل/اسم بالموظف الصحيح */
