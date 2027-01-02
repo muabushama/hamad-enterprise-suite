@@ -1,101 +1,566 @@
 {
-  "checkpoint": "c218ad3+",
+  "checkpoint": "a6d86ec+",
   "ranAt": "2027-01-02",
-  "method": "Browser automation on localhost:8080 with SQL verify via authenticated erpTable",
+  "method": "Browser automation on localhost:8080 (main tab + same-origin iframes) with SQL verify via authenticated erpTable / RPCs. Catalog import via DataTransfer File on hidden input.",
   "notes": [
-    "Demo employee purge 24→16 is owner-approved; extra live employees were not deleted.",
-    "Employee portal login: 0 of 17 have portal passwords — session test skipped to avoid mutating HR credentials.",
-    "Empty warehouse persist was blocked after it soft-deleted 9 warehouses; rows were undeleted the same session."
+    "Continues a6d86ec; did not re-run the 642 unit tests. Targeted vitest: relationalDataLayer, staffAccessScope, portalLogins, accounting, productCatalogSheet.",
+    "Demo employee purge 24→16 remains owner-approved; live employee count after temp cleanup was 17 (AUDIT-EMP-TMP soft-deleted only).",
+    "Temp AUDIT-EMP-TMP / AUDIT-HR-TMP created for RoleRouteGuard tests then soft-deleted. Real employee credentials were not modified.",
+    "AUDIT journals reversed with erp_reverse_journal (REV pairs posted). Confirmed AUDIT-INV/POS invoices left in place (RPC-only, no delete). AUDIT-TX posted; RLS blocks DELETE; offset by JE-AUDIT-TX-REV.",
+    "AUDIT stock zeroed with erp_adjust_stock. GRN line qty now maps from invoiceQty/allocations (was 0 because generic qty defaulted first).",
+    "/login is a documented session-drop blocker; permission tests used writeDemoSession.",
+    "Empty warehouse persist was previously blocked after accidental soft-delete; not repeated."
+  ],
+  "defectsFixedThisContinuation": [
+    "acceptance-coverage.json missing commas",
+    "erp_goods_receipt_lines qty ignored invoiceQty/allocations after generic qty=0 default",
+    "AccountsPage persistEmployees/persistStaff now await SQL before toast"
   ],
   "routes": [
-    {"path": "/", "status": "Untested", "evidence": "Not re-opened this continuation"},
-    {"path": "/home", "status": "Untested"},
-    {"path": "/sales/invoices", "status": "Passed", "evidence": "Prior session created AUDIT-INV-20270102 confirmed in erp_invoices"},
-    {"path": "/sales/pending", "status": "Untested"},
-    {"path": "/sales/quotes", "status": "Untested"},
-    {"path": "/sales/returns", "status": "Fixed", "evidence": "Page loaded; Excel+Print clicked; persist of AUDIT-RET-20270102 posted after RPC-after-upsert fix; JE-AUDIT-RET present"},
-    {"path": "/sales/installments", "status": "Untested"},
-    {"path": "/sales/checks", "status": "Untested"},
-    {"path": "/sales/promissory-notes", "status": "Untested"},
-    {"path": "/sales/pos", "status": "Fixed", "evidence": "Crashed (list || []) is not iterable on innerUnits; Array.isArray guards; reloaded POS with cart, walk-in customer, AUDIT SKU qty 17"},
-    {"path": "/sales/pos/invoices", "status": "Passed", "evidence": "AUDIT-POS-20270102 confirmed in erp_invoices channel=pos"},
-    {"path": "/sales/pos/discounts", "status": "Untested"},
-    {"path": "/sales/pos/customers", "status": "Untested"},
-    {"path": "/parties/customers", "status": "Passed", "evidence": "AUDIT-C-20270102 in erp_parties"},
-    {"path": "/parties/suppliers", "status": "Passed", "evidence": "AUDIT-S-20270102 in erp_parties"},
-    {"path": "/parties/customer-suppliers", "status": "Untested"},
-    {"path": "/parties/supplier-groups", "status": "Untested"},
-    {"path": "/parties/opening-stock", "status": "Passed", "evidence": "Opening adjust created stock then sales/POS reduced qty"},
-    {"path": "/products/all", "status": "Passed", "evidence": "Loaded AUDIT product; Excel export clicked; import file control present (OS picker not injectable)"},
-    {"path": "/products/new", "status": "Passed", "evidence": "Prior session persistBusinessRecord catalog"},
-    {"path": "/products/units", "status": "Untested"},
-    {"path": "/products/brands", "status": "Untested"},
-    {"path": "/products/origins", "status": "Untested"},
-    {"path": "/products/categories", "status": "Untested"},
-    {"path": "/products/sales-groups", "status": "Untested"},
-    {"path": "/purchases/invoices/local", "status": "Passed", "evidence": "AUDIT-PO-20270102 in erp_purchase_invoices; JE-AUDIT-PO posted"},
-    {"path": "/purchases/invoices/import", "status": "Untested"},
-    {"path": "/purchases/shipments", "status": "Untested"},
-    {"path": "/purchases/customs", "status": "Untested"},
-    {"path": "/purchases/lcs", "status": "Untested"},
-    {"path": "/purchases/landed-cost", "status": "Untested"},
-    {"path": "/purchases/currency", "status": "Untested"},
-    {"path": "/warehouse/inventory", "status": "Untested"},
-    {"path": "/warehouse/receipts", "status": "Untested"},
-    {"path": "/warehouse/goods-receipts", "status": "Passed", "evidence": "Page loaded with print, excel, and new GRN actions; SQL had 0 GRN rows after audit cleanup"},
-    {"path": "/warehouse/dispatch", "status": "Untested"},
-    {"path": "/warehouse/transfer", "status": "Untested"},
-    {"path": "/warehouse/item-card", "status": "Untested"},
-    {"path": "/warehouse/management", "status": "Fixed", "evidence": "9 warehouses restored after accidental empty persist; AUDIT nodes persisted; new-warehouse dialog opened"},
-    {"path": "/warehouse/branches", "status": "Untested"},
-    {"path": "/warehouse/slotting-setup", "status": "Untested"},
-    {"path": "/warehouse/product-tree", "status": "Untested"},
-    {"path": "/warehouse/placement", "status": "Untested"},
-    {"path": "/stocktake", "status": "Untested"},
-    {"path": "/finance/treasury", "status": "Fixed", "evidence": "Crashed s.replace on numeric SQL amount; String() coerce; AUDIT-TX posted then delete denied by RLS"}
-    {"path": "/finance/accounts", "status": "Untested"},
-    {"path": "/finance/expenses", "status": "Untested"},
-    {"path": "/finance/reports", "status": "Untested"},
-    {"path": "/finance/commercial-reports", "status": "Untested"},
-    {"path": "/finance/journal", "status": "Passed", "evidence": "Loaded; balanced 1,273,049; manual journal dialog opened; AUDIT journals in SQL"},
-    {"path": "/finance/payment-plans", "status": "Untested"},
-    {"path": "/finance/treemap", "status": "Untested"},
-    {"path": "/hr/employees", "status": "Passed", "evidence": "List loaded with print/excel/new/permissions; SQL employees not restored from demo purge"},
-    {"path": "/hr/employees/new", "status": "Untested"},
-    {"path": "/hr/employees/shifts", "status": "Untested"},
-    {"path": "/hr/employees/departments", "status": "Untested"},
-    {"path": "/hr/employees/holidays", "status": "Untested"},
-    {"path": "/hr/attendance", "status": "Passed", "evidence": "Prior session AUDIT attendance row"},
-    {"path": "/hr/attendance/today", "status": "Untested"},
-    {"path": "/hr/locations", "status": "Untested"},
-    {"path": "/hr/leave-policy", "status": "Untested"},
-    {"path": "/hr/leaves", "status": "Untested"},
-    {"path": "/hr/payroll", "status": "Passed", "evidence": "2026-10 lines preserved; 2027-01 EMP-025 net 1000 audit line"},
-    {"path": "/hr/payroll-2", "status": "Untested"},
-    {"path": "/hr/payroll/commission", "status": "Untested"},
-    {"path": "/hr/payroll/annual", "status": "Untested"},
-    {"path": "/hr/payroll/reports", "status": "Untested"},
-    {"path": "/hr/debts", "status": "Untested"},
-    {"path": "/hr/google-sheets", "status": "Untested"},
-    {"path": "/hr/tasks", "status": "Untested"},
-    {"path": "/hr/task-categories", "status": "Untested"},
-    {"path": "/hr/kpis", "status": "Untested"},
-    {"path": "/support/tickets", "status": "Untested"},
-    {"path": "/support/suggestions", "status": "Untested"},
-    {"path": "/maintenance", "status": "Untested"},
-    {"path": "/maintenance/jobcards", "status": "Untested"},
-    {"path": "/realestate", "status": "Untested"},
-    {"path": "/assets", "status": "Untested"},
-    {"path": "/messages", "status": "Untested"},
-    {"path": "/tools/voice-search", "status": "Untested"},
-    {"path": "/legal/cases", "status": "Untested"},
-    {"path": "/legal/contracts", "status": "Untested"},
-    {"path": "/admin/audit", "status": "Untested"},
-    {"path": "/admin/accounts", "status": "Passed", "evidence": "Admin permissions tab + employee portal tab; 0 portal passwords assigned"},
-    {"path": "/admin/settings", "status": "Passed", "evidence": "Route opened (hydration spinner then admin settings)"}
-    {"path": "/containers", "status": "Untested"},
-    {"path": "/ai/assistant", "status": "Untested"},
-    {"path": "/ai/insights", "status": "Untested"},
-    {"path": "/login", "status": "Untested", "evidence": "Would drop admin session"}
+    {
+      "path": "/",
+      "status": "Passed",
+      "evidence": "Dashboard chrome loaded, no crash"
+    },
+    {
+      "path": "/admin/accounts",
+      "status": "Passed",
+      "evidence": "persistEmployees/persistStaff now await SQL; temp AUDIT-EMP-TMP and AUDIT-HR-TMP created then soft-deleted"
+    },
+    {
+      "path": "/admin/audit",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: كل الإجراءات"
+    },
+    {
+      "path": "/admin/settings",
+      "status": "Passed",
+      "evidence": "Route opened (hydration spinner then admin settings)"
+    },
+    {
+      "path": "/ai/assistant",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تحديث البيانات"
+    },
+    {
+      "path": "/ai/insights",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: توقع 3 شهور"
+    },
+    {
+      "path": "/assets",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: أصل جديد"
+    },
+    {
+      "path": "/containers",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تحسين تحميل جديد"
+    },
+    {
+      "path": "/containers/ai",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تحميل تلقائي"
+    },
+    {
+      "path": "/containers/candidates",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: اقترح لي المنتجات"
+    },
+    {
+      "path": "/containers/manual",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: حفظ الخطة"
+    },
+    {
+      "path": "/containers/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: حفظ الشحنة"
+    },
+    {
+      "path": "/containers/reports",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تحسين تحميل جديد"
+    },
+    {
+      "path": "/containers/results",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: ابدأ تحسين"
+    },
+    {
+      "path": "/containers/shipments",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: شحنة تجريبية"
+    },
+    {
+      "path": "/containers/types",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: نوع جديد"
+    },
+    {
+      "path": "/containers/vision",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: صور/فيديو/موديل 3D"
+    },
+    {
+      "path": "/finance/accounts",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/finance/commercial-reports",
+      "status": "Passed",
+      "evidence": "Loaded with print/excel"
+    },
+    {
+      "path": "/finance/expenses",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: مصروف جديد"
+    },
+    {
+      "path": "/finance/journal",
+      "status": "Passed",
+      "evidence": "Loaded; balanced 1,273,049; manual journal dialog opened; AUDIT journals in SQL"
+    },
+    {
+      "path": "/finance/payment-plans",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: خطة جديدة"
+    },
+    {
+      "path": "/finance/reports",
+      "status": "Passed",
+      "evidence": "Loaded; print/excel; balance sheet and income statement widgets opened"
+    },
+    {
+      "path": "/finance/treasury",
+      "status": "Passed",
+      "evidence": "Page loaded after String() amount fix; new-transaction dialog opened (وارد/بنك/تسجيل وترحيل). AUDIT-TX remains posted; JE reversed by erp_reverse_journal. RLS still blocks DELETE"
+    },
+    {
+      "path": "/finance/treemap",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: توسيع/طي"
+    },
+    {
+      "path": "/home",
+      "status": "Passed",
+      "evidence": "Home screen module cards loaded"
+    },
+    {
+      "path": "/hr/attendance",
+      "status": "Passed",
+      "evidence": "HR-only staff redirected here from /sales/invoices and /hr/payroll; employee portal also redirected from sales"
+    },
+    {
+      "path": "/hr/attendance/record/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/hr/attendance/today",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: غائبون (5)"
+    },
+    {
+      "path": "/hr/debts",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: مديونية جديدة"
+    },
+    {
+      "path": "/hr/employees",
+      "status": "Passed",
+      "evidence": "List loaded with print/excel/new/permissions; SQL employees not restored from demo purge"
+    },
+    {
+      "path": "/hr/employees/departments",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: قسم أساسي جديد"
+    },
+    {
+      "path": "/hr/employees/departments/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/hr/employees/holidays",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: فترة عطلة جديدة"
+    },
+    {
+      "path": "/hr/employees/holidays/period/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تفاصيل الفترة"
+    },
+    {
+      "path": "/hr/employees/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/hr/employees/shifts",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/employees/shifts/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/hr/google-sheets",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/kpis",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: لوحة الفريق"
+    },
+    {
+      "path": "/hr/leave-policy",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إضافة نوع"
+    },
+    {
+      "path": "/hr/leaves",
+      "status": "Passed",
+      "evidence": "Employee portal allowed; stayed on /hr/leaves as AUDIT-EMP-TMP"
+    },
+    {
+      "path": "/hr/leaves/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/hr/locations",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: مكان عمل جديد"
+    },
+    {
+      "path": "/hr/locations/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/hr/payroll",
+      "status": "Passed",
+      "evidence": "2026-10 lines preserved; 2027-01 EMP-025 net 1000 audit line"
+    },
+    {
+      "path": "/hr/payroll-2",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/payroll/annual",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/payroll/commission",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/payroll/reports",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/task-categories",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تصنيف"
+    },
+    {
+      "path": "/hr/tasks",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/hr/tasks/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/legal/cases",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: قضية جديدة"
+    },
+    {
+      "path": "/legal/contracts",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: عقد جديد"
+    },
+    {
+      "path": "/login",
+      "status": "Blocker",
+      "evidence": "Navigating here drops admin session; not retested in this continuation. Permission tests used writeDemoSession instead"
+    },
+    {
+      "path": "/maintenance",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: طلب صيانة"
+    },
+    {
+      "path": "/maintenance/jobcards",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: تذكرة جديدة"
+    },
+    {
+      "path": "/messages",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: محادثة جديدة"
+    },
+    {
+      "path": "/parties/customer-suppliers",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: عميل مورد جديد"
+    },
+    {
+      "path": "/parties/customers",
+      "status": "Passed",
+      "evidence": "AUDIT-C-20270102 in erp_parties"
+    },
+    {
+      "path": "/parties/opening-stock",
+      "status": "Passed",
+      "evidence": "Opening adjust created stock then sales/POS reduced qty"
+    },
+    {
+      "path": "/parties/supplier-groups",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: طريقة توريد جديدة"
+    },
+    {
+      "path": "/parties/suppliers",
+      "status": "Passed",
+      "evidence": "AUDIT-S-20270102 in erp_parties"
+    },
+    {
+      "path": "/products/all",
+      "status": "Passed",
+      "evidence": "Catalog xlsx built in-page and dispatched via DataTransfer on hidden file input; AUDIT-IMP-SKU-20270102 added in erp_products (opening qty rejected: no warehouse in client cache)"
+    },
+    {
+      "path": "/products/brands",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إضافة علامة"
+    },
+    {
+      "path": "/products/card",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: كارت التفاصيل"
+    },
+    {
+      "path": "/products/categories",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: صنف أساسي جديد"
+    },
+    {
+      "path": "/products/new",
+      "status": "Passed",
+      "evidence": "Prior session persistBusinessRecord catalog"
+    },
+    {
+      "path": "/products/origins",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إضافة بلد"
+    },
+    {
+      "path": "/products/sales-groups",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: طريقة بيع جديدة"
+    },
+    {
+      "path": "/products/units",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إضافة وحدة"
+    },
+    {
+      "path": "/purchases/currency",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: عملة جديدة"
+    },
+    {
+      "path": "/purchases/customs",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إفراج جديد"
+    },
+    {
+      "path": "/purchases/invoices/import",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list"
+    },
+    {
+      "path": "/purchases/invoices/import/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form"
+    },
+    {
+      "path": "/purchases/invoices/local",
+      "status": "Passed",
+      "evidence": "AUDIT-PO-GRN-20270102 unpaid in SQL; list showed invoice; persistProductImage PNG pipeline returned data URL"
+    },
+    {
+      "path": "/purchases/invoices/local/new",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: form route loaded"
+    },
+    {
+      "path": "/purchases/landed-cost",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: حساب جديد"
+    },
+    {
+      "path": "/purchases/lcs",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: اعتماد جديد"
+    },
+    {
+      "path": "/purchases/shipments",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list"
+    },
+    {
+      "path": "/realestate",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: عقار جديد"
+    },
+    {
+      "path": "/sales/checks",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list chrome"
+    },
+    {
+      "path": "/sales/installments",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list chrome"
+    },
+    {
+      "path": "/sales/invoices",
+      "status": "Passed",
+      "evidence": "Prior session created AUDIT-INV-20270102 confirmed in erp_invoices"
+    },
+    {
+      "path": "/sales/invoices/new",
+      "status": "Passed",
+      "evidence": "Full new-invoice form: customer, cash, إنهاء الفاتورة"
+    },
+    {
+      "path": "/sales/pending",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list chrome"
+    },
+    {
+      "path": "/sales/pos",
+      "status": "Fixed",
+      "evidence": "Crashed (list || []) is not iterable on innerUnits; Array.isArray guards; reloaded POS with cart, walk-in customer, AUDIT SKU qty 17"
+    },
+    {
+      "path": "/sales/pos/customers",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: print/excel/عميل POS سريع"
+    },
+    {
+      "path": "/sales/pos/discounts",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: admin list"
+    },
+    {
+      "path": "/sales/pos/invoices",
+      "status": "Passed",
+      "evidence": "AUDIT-POS-20270102 confirmed in erp_invoices channel=pos"
+    },
+    {
+      "path": "/sales/promissory-notes",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list chrome"
+    },
+    {
+      "path": "/sales/quotes",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list chrome"
+    },
+    {
+      "path": "/sales/returns",
+      "status": "Fixed",
+      "evidence": "Page loaded; Excel+Print clicked; persist of AUDIT-RET-20270102 posted after RPC-after-upsert fix; JE-AUDIT-RET present"
+    },
+    {
+      "path": "/stocktake",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: جرد جديد"
+    },
+    {
+      "path": "/support/suggestions",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: مقترح جديد"
+    },
+    {
+      "path": "/support/tickets",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: شكوى جديدة"
+    },
+    {
+      "path": "/tools/voice-search",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: اضغط وتحدث"
+    },
+    {
+      "path": "/warehouse/branches",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: فرع جديد"
+    },
+    {
+      "path": "/warehouse/dispatch",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إذن صرف جديد"
+    },
+    {
+      "path": "/warehouse/goods-receipts",
+      "status": "Fixed",
+      "evidence": "GRN dialog opened; AUDIT-GRN-B insert-then-erp_receive_goods after mapper qty fix; SQL qty=3 stock=3 then reversed to 0"
+    },
+    {
+      "path": "/warehouse/inventory",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list"
+    },
+    {
+      "path": "/warehouse/item-card",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: اختر صنفاً"
+    },
+    {
+      "path": "/warehouse/management",
+      "status": "Fixed",
+      "evidence": "9 warehouses restored after accidental empty persist; AUDIT nodes persisted; new-warehouse dialog opened"
+    },
+    {
+      "path": "/warehouse/placement",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/warehouse/product-tree",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/warehouse/receipts",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: list"
+    },
+    {
+      "path": "/warehouse/slotting-setup",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: page"
+    },
+    {
+      "path": "/warehouse/transfer",
+      "status": "Passed",
+      "evidence": "Same-origin iframe crawl, no crash, actions: إذن نقل جديد"
+    }
   ]
 }

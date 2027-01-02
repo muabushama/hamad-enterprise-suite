@@ -273,7 +273,8 @@ function applyRequiredFallbacks(
     row.unit_price = moneyValue(rec.unitPrice ?? rec.unit_price ?? rec.price ?? rec.salePrice) ?? 0;
   }
   if (cols.has("qty") && row.qty == null) {
-    row.qty = moneyValue(rec.qty ?? rec.quantity) ?? 0;
+    const qty = moneyValue(rec.qty ?? rec.quantity ?? rec.invoiceQty);
+    if (qty != null) row.qty = qty;
   }
   if (cols.has("account_code") && (row.account_code == null || row.account_code === "")) {
     const account = rec.account;
@@ -320,6 +321,26 @@ function applyRequiredFallbacks(
   if (table === "erp_stock_holds" && (row.session_id == null || row.session_id === "")) {
     const sessionId = firstNonEmpty(rec.sessionId, rec.session_id, rec.holdId, rec.cartId, rec.id);
     if (sessionId) row.session_id = sessionId;
+  }
+  if (table === "erp_goods_receipts") {
+    if (!row.purchase_invoice_id) {
+      row.purchase_invoice_id = firstNonEmpty(rec.purchaseInvoiceRef, rec.purchaseInvoiceId, rec.invoiceVoucherId, rec.invoiceId);
+    }
+    if (!row.received_on) {
+      const received = firstNonEmpty(rec.receivedOn, rec.received_on, rec.date, rec.docDate);
+      if (received) row.received_on = String(received).slice(0, 10);
+    }
+    if (!row.warehouse_name) row.warehouse_name = firstNonEmpty(rec.warehouseName, rec.warehouse);
+    if (!row.warehouse_manager) row.warehouse_manager = firstNonEmpty(rec.warehouseManager, rec.managerName, "audit");
+  }
+  if (table === "erp_goods_receipt_lines") {
+    const alloc = Array.isArray(rec.allocations)
+      ? (rec.allocations as Array<{ qty?: unknown }>).reduce((sum, a) => sum + (Number(a.qty) || 0), 0)
+      : 0;
+    const derived = moneyValue(rec.qty ?? rec.invoiceQty ?? alloc);
+    if (derived != null && (row.qty == null || Number(row.qty) === 0)) row.qty = derived;
+    if (!row.sku) row.sku = firstNonEmpty(rec.sku, rec.productId);
+    if (!row.name) row.name = firstNonEmpty(rec.name, rec.sku, rec.productId, "صنف");
   }
   if ((table === "erp_sales_returns" || table === "erp_purchase_returns") && Array.isArray(rec.items) && rec.items[0]) {
     const item = rec.items[0] as Record<string, unknown>;

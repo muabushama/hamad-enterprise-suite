@@ -96,6 +96,12 @@ export async function postJournal(payload: unknown) {
   return callRpc("erp_post_journal", { p_workspace: ws, p_payload: payload ?? {} });
 }
 
+export async function reverseJournal(entryId: string) {
+  const ws = workspaceFromJwt();
+  if (!ws) throw new Error("workspace claim required");
+  return callRpc("erp_reverse_journal", { p_workspace: ws, p_entry_id: entryId });
+}
+
 export async function punchAttendance(payload: unknown) {
   const ws = workspaceFromJwt();
   if (!ws) throw new Error("workspace claim required");

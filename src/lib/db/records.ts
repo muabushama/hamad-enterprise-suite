@@ -697,7 +697,8 @@ export async function upsertRecord(key: string, rec: Record<string, unknown>): P
     if (!table) throw new Error(`unmapped domain ${key}`);
     const id = recordId(rec);
     if (!id) throw new Error("record id required");
-    const rpcNeedsExistingRow = table === "erp_sales_returns" || table === "erp_purchase_returns";
+    const rpcNeedsExistingRow =
+      table === "erp_sales_returns" || table === "erp_purchase_returns" || table === "erp_goods_receipts";
     if (!rpcNeedsExistingRow && (await writeViaRpc(key, table, rec))) {
       patchCommittedRecord(key, id, rec, "UPDATE");
       return { ok: true, id };

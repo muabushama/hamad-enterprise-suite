@@ -44,7 +44,7 @@ export function loadHrStaff(): HrStaffRecord[] {
 }
 
 export function saveHrStaff(rows: HrStaffRecord[]) {
-  void writeBusinessRaw(
+  return writeBusinessRaw(
     KEY,
     JSON.stringify(
       rows.map((row) => ({

@@ -225,6 +225,20 @@ describe("relational data layer", () => {
     expect(item.qty).toBe(2);
     expect(item.unit_price).toBe(15.5);
 
+    const grnLine = documentToSqlRow(
+      "erp_goods_receipt_lines",
+      {
+        id: "GL-1",
+        sku: "SKU-1",
+        name: "صنف",
+        invoiceQty: 3,
+        allocations: [{ employeeName: "عامل", qty: 3 }],
+      },
+      "eltemna-group",
+    );
+    expect(grnLine.qty).toBe(3);
+    expect(grnLine.sku).toBe("SKU-1");
+
     const attendance = documentToSqlRow(
       "erp_attendance",
       { id: "A-1", employeeId: "EMP-061", date: "2026-01-02" },

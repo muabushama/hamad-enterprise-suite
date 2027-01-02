@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Edit, KeyRound, Plus, Shield, Trash2, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { OWNER_ADMIN_EMAIL, accountHasLogin, hashAccountPassword } from "@/lib/demoAuth";
-import { DEFAULT_EMPLOYEES, loadEmployees, type StoredEmployee } from "@/lib/employeesStorage";
+import { DEFAULT_EMPLOYEES, loadEmployees, saveEmployees, type StoredEmployee } from "@/lib/employeesStorage";
 import { usePersistentRows } from "@/hooks/usePersistentRows";
 import { loadPortalLogins, normalizeLoginId, removePortalLogin, upsertPortalLogin } from "@/lib/portalLogins";
 import { employeeAccountLabel } from "@/lib/payrollEmployeeEnsure";
@@ -65,12 +65,14 @@ export default function AccountsPage() {
   const [staffScope, setStaffScope] = useState<AccessScope>(emptyAccessScope());
   const [staffDelete, setStaffDelete] = useState<HrStaffRecord | null>(null);
 
-  const persistEmployees = (next: StoredEmployee[]) => {
+  const persistEmployees = async (next: StoredEmployee[]) => {
+    const ok = await saveEmployees(next);
+    if (!ok) throw new Error("تعذر حفظ حسابات الموظفين على الخادم");
     setEmployees(next);
   };
-  const persistStaff = (next: HrStaffRecord[]) => {
+  const persistStaff = async (next: HrStaffRecord[]) => {
+    await saveHrStaff(next);
     setStaff(next);
-    saveHrStaff(next);
   };
 
   const portalIds = useMemo(() => new Set(loadPortalLogins().map((x) => x.employeeId)), [employees]);
@@ -146,7 +148,7 @@ export default function AccountsPage() {
       loginEmail: email,
       loginPasswordHash: hash,
     });
-    persistEmployees(next);
+    await persistEmployees(next);
     toast.success("تم حفظ حساب بوابة الموظف — ادخل بالبريد أو كود الموظف وكلمة المرور");
     setEmpDialog(false);
   };
@@ -193,7 +195,7 @@ export default function AccountsPage() {
     }
     const newHash = pwd ? await hashAccountPassword(pwd) : undefined;
     if (staffEdit) {
-      persistStaff(
+      await persistStaff(
         staff.map((x) =>
           x.id === staffEdit.id
             ? {
@@ -210,7 +212,7 @@ export default function AccountsPage() {
       );
       toast.success("تم تحديث حساب الموظف الإداري");
     } else {
-      persistStaff([
+      await persistStaff([
         {
           id: `HR-${Date.now()}`,
           name: staffForm.name.trim(),
@@ -531,11 +533,13 @@ export default function AccountsPage() {
         title="حذف الحساب الإداري"
         description="هل تريد حذف هذا الحساب؟ لن يتمكن المستخدم من الدخول بعدها."
         onConfirm={() => {
-          if (staffDelete) {
-            persistStaff(staff.filter((x) => x.id !== staffDelete.id));
-            toast.success("تم حذف الحساب");
-            setStaffDelete(null);
-          }
+          if (!staffDelete) return;
+          void persistStaff(staff.filter((x) => x.id !== staffDelete.id))
+            .then(() => {
+              toast.success("تم حذف الحساب");
+              setStaffDelete(null);
+            })
+            .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
         }}
       />
 
@@ -547,16 +551,18 @@ export default function AccountsPage() {
         title="إيقاف حساب بوابة الموظف"
         description="سيتم حذف بريد الدخول وكلمة المرور. بيانات الموظف تبقى كما هي."
         onConfirm={() => {
-          if (empClear) {
-            removePortalLogin(empClear.id);
-            persistEmployees(
-              employees.map((x) =>
-                x.id === empClear.id ? { ...x, loginEmail: undefined, loginPassword: undefined, loginPasswordHash: undefined } : x
-              )
-            );
-            toast.success("تم إيقاف حساب الدخول");
-            setEmpClear(null);
-          }
+          if (!empClear) return;
+          removePortalLogin(empClear.id);
+          void persistEmployees(
+            employees.map((x) =>
+              x.id === empClear.id ? { ...x, loginEmail: undefined, loginPassword: undefined, loginPasswordHash: undefined } : x
+            )
+          )
+            .then(() => {
+              toast.success("تم إيقاف حساب الدخول");
+              setEmpClear(null);
+            })
+            .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
         }}
       />
     </div>
