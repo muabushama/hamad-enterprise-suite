@@ -105,7 +105,7 @@ describe("server-authoritative cloud apply", () => {
         },
       }),
     );
-    expect(collectLocalPushRows().find((row) => row.key === CATALOG)?.updated_at_ms).toBe(1_700_000_000_000);
+    expect(collectLocalPushRows().some((row) => row.key === CATALOG)).toBe(false);
   });
 
   it("advances last_seen after applying remote that used to lose to localTs", () => {

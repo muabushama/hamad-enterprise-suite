@@ -1,6 +1,4 @@
 import { useEffect } from "react";
-import { supabaseKv } from "@/integrations/supabase/client";
-import { ERP_CLOUD_ORIGIN, ERP_SYNC_API_URL } from "@/lib/cloudEndpoints";
 import {
   applyAuthoritativeSyncRows,
   applyRemoteSyncRows,
@@ -14,85 +12,19 @@ import { ATTENDANCE_PRESENCE_KEY, ERP_ATTENDANCE_PRESENCE_EVENT } from "@/lib/at
 import { durableDelete } from "@/lib/durableLocalBackup";
 import { ERP_EMPLOYEES_CHANGED_EVENT, sanitizeEmployeesStorageValue } from "@/lib/employeesStorage";
 import { ERP_GOOGLE_PAYROLL_EVENT } from "@/lib/googlePayrollStorage";
-import { coerceSyncValue } from "@/lib/cloudSyncMerge";
 import { HR_DIRECT_FLAG_KEY, HR_DIRECT_KEYS } from "@/lib/hrDirectKeys";
 import { HR_PURGED_EMPLOYEES_KEY, mergePurgedStorageValue } from "@/lib/hrPurgedEmployees";
 import { ERP_PAYROLL_CHANGED_EVENT, isPayrollLocalEditFresh } from "@/lib/payrollStorage";
 
-const WORKSPACE_ID = import.meta.env.VITE_ERP_WORKSPACE_ID || "eltemna-group";
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const db = supabaseKv as any;
-const HR_POLL_MS = 20_000;
-const ATTENDANCE_POLL_MS = 12_000;
 const ATTENDANCE_LIVE_KEYS = [ATTENDANCE_KEY, ATTENDANCE_PRESENCE_KEY] as const;
 const PUNCH_SITE_KEYS = ["erp_employees_v1", "erp_hr_work_locations_v1", "erp_hr_shifts_v1"] as const;
 const PUNCH_CONTEXT_KEYS = [...ATTENDANCE_LIVE_KEYS, ...PUNCH_SITE_KEYS] as const;
 
-function cacheBustUrl(url: string) {
-  const join = url.includes("?") ? "&" : "?";
-  return `${url}${join}t=${Date.now()}`;
-}
-
-/** PostgREST `in` list: unquoted identifiers. Do not add `t=` — unknown params become column filters and 400. */
+/** Legacy URL helper kept for tests; HR reads go through SQL hydrate. */
 export function supabaseKvInUrl(baseUrl: string, workspaceId: string, keys: readonly string[]) {
   const origin = baseUrl.replace(/\/$/, "");
   const inList = keys.filter(Boolean).join(",");
   return `${origin}/rest/v1/erp_sync_kv?select=storage_key,value,updated_at_ms&workspace_id=eq.${encodeURIComponent(workspaceId)}&storage_key=in.(${inList})`;
-}
-
-function supabaseHeaders(): Record<string, string> {
-  const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
-  return {
-    apikey: key,
-    Authorization: `Bearer ${key}`,
-    "Cache-Control": "no-cache",
-    Pragma: "no-cache",
-  };
-}
-
-function apiHeaders(): Record<string, string> {
-  const token = import.meta.env.VITE_ERP_API_TOKEN;
-  return {
-    "Cache-Control": "no-cache",
-    Pragma: "no-cache",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
-async function fetchJson(url: string, headers: Record<string, string>, timeoutMs = 20_000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { cache: "no-store", headers, signal: controller.signal });
-    const text = await response.text();
-    let body: unknown = null;
-    try {
-      body = text ? JSON.parse(text) : null;
-    } catch {
-      body = null;
-    }
-    return { response, body };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function asRows(raw: unknown, keys: readonly string[] = HR_DIRECT_KEYS): CloudSyncKvRow[] {
-  const list = Array.isArray(raw) ? raw : Array.isArray((raw as { keys?: unknown })?.keys) ? (raw as { keys: unknown[] }).keys : [];
-  const wanted = new Set<string>(keys);
-  const rows: CloudSyncKvRow[] = [];
-  for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const row = item as { storage_key?: unknown; value?: unknown; updated_at_ms?: unknown };
-    const key = String(row.storage_key || "");
-    if (!wanted.has(key)) continue;
-    rows.push({
-      storage_key: key,
-      value: coerceSyncValue(row.value) ?? "",
-      updated_at_ms: Number(row.updated_at_ms) || 0,
-    });
-  }
-  return rows;
 }
 
 export async function purgePoisonedHrCursor(): Promise<boolean> {
@@ -105,33 +37,24 @@ export async function purgePoisonedHrCursor(): Promise<boolean> {
 }
 
 async function fetchKeysFromServer(keys: readonly string[]): Promise<CloudSyncKvRow[]> {
-  const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
-  const supabaseKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
-  if (supabaseUrl && supabaseKey) {
+  const { hydrateDomain } = await import("@/lib/db/hydrate");
+  const { committedMeta, peekCommitted } = await import("@/lib/erpCommittedCache");
+  const rows: CloudSyncKvRow[] = [];
+  for (const key of keys) {
     try {
-      const { data, error } = await db
-        .from("erp_sync_kv")
-        .select("storage_key,value,updated_at_ms")
-        .eq("workspace_id", WORKSPACE_ID)
-        .in("storage_key", [...keys]);
-      if (!error && data) {
-        const rows = asRows(data, keys);
-        if (rows.length || Array.isArray(data)) return rows;
-      }
+      await hydrateDomain(key);
     } catch (error) {
-      console.warn("[hrDirectFetch] supabase client read failed", error);
+      console.warn("[hrDirectFetch] SQL hydrate failed", key, error);
     }
-    const { response, body } = await fetchJson(supabaseKvInUrl(supabaseUrl, WORKSPACE_ID, keys), supabaseHeaders());
-    if (response.ok) return asRows(body, keys);
+    const value = peekCommitted(key);
+    if (value == null) continue;
+    rows.push({
+      storage_key: key,
+      value,
+      updated_at_ms: committedMeta(key)?.updatedAtMs || Date.now(),
+    });
   }
-
-  if (ERP_CLOUD_ORIGIN || ERP_SYNC_API_URL) {
-    const url = cacheBustUrl(`${ERP_SYNC_API_URL}?workspace=${encodeURIComponent(WORKSPACE_ID)}`);
-    const { response, body } = await fetchJson(url, apiHeaders());
-    if (response.ok) return asRows(body, keys);
-  }
-
-  throw new Error("تعذر جلب بيانات الموارد البشرية من السحابة");
+  return rows;
 }
 
 export async function fetchHrKeysFromServer(): Promise<CloudSyncKvRow[]> {
@@ -169,9 +92,6 @@ export function useAttendanceServerRefresh(enabled = true) {
       }
     };
     void run();
-    const timer = setInterval(() => {
-      void run();
-    }, ATTENDANCE_POLL_MS);
     const onFocus = () => {
       void run();
     };
@@ -182,7 +102,6 @@ export function useAttendanceServerRefresh(enabled = true) {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -241,9 +160,6 @@ export function useHrServerRefresh(enabled = true, onAfter?: (ok: boolean) => vo
       }
     };
     void run();
-    const timer = setInterval(() => {
-      void run();
-    }, HR_POLL_MS);
     const onFocus = () => {
       void run();
     };
@@ -254,7 +170,6 @@ export function useHrServerRefresh(enabled = true, onAfter?: (ok: boolean) => vo
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };

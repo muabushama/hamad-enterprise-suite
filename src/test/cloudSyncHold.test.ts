@@ -12,6 +12,7 @@ import {
   releasePayrollSheetSync,
   withApplyingRemote,
 } from "@/lib/cloudSync";
+import { peekCommitted } from "@/lib/erpCommittedCache";
 
 describe("payroll sheet sync hold", () => {
   it("does not release until the matching operation finishes", () => {
@@ -31,7 +32,7 @@ describe("payroll sheet sync hold", () => {
     expect(nextRealtimeBackoffMs(8)).toBe(30000);
   });
 
-  it("queues employee writes even while a cloud pull is applying", () => {
+  it("does not enqueue employee writes on KV outbox", () => {
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
     const value = JSON.stringify([{ id: "EMP-099", name: "موظف جديد" }]);
     withApplyingRemote(() => {
@@ -41,12 +42,11 @@ describe("payroll sheet sync hold", () => {
       string,
       { kind?: string; value?: string }
     >;
-    expect(outbox["erp_employees_v1"]?.kind).toBe("set");
-    expect(outbox["erp_employees_v1"]?.value).toBe(value);
+    expect(outbox["erp_employees_v1"]).toBeUndefined();
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
 
-  it("keeps a local employee setItem in the outbox during a remote apply", () => {
+  it("keeps a local employee setItem in the SQL cache during a remote apply", () => {
     installStorageCloudBridge();
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
     const value = JSON.stringify([{ id: "EMP-100", name: "إضافة أثناء السحب" }]);
@@ -57,8 +57,8 @@ describe("payroll sheet sync hold", () => {
       string,
       { kind?: string }
     >;
-    expect(outbox["erp_employees_v1"]?.kind).toBe("set");
-    expect(JSON.parse(localStorage.getItem("erp_employees_v1") || "[]").some((row: { id: string }) => row.id === "EMP-100")).toBe(true);
+    expect(outbox["erp_employees_v1"]).toBeUndefined();
+    expect(JSON.parse(peekCommitted("erp_employees_v1") || localStorage.getItem("erp_employees_v1") || "[]").some((row: { id: string }) => row.id === "EMP-100")).toBe(true);
     localStorage.removeItem("erp_employees_v1");
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
@@ -138,7 +138,7 @@ describe("payroll sheet sync hold", () => {
         },
       }),
     );
-    expect(collectLocalPushRows().find((row) => row.key === "erp_employees_v1")?.updated_at_ms).toBe(1_700_000_000_000);
+    expect(collectLocalPushRows().some((row) => row.key === "erp_employees_v1")).toBe(false);
     localStorage.removeItem("erp_employees_v1");
     localStorage.removeItem("erp_cloud_sync_meta_v1");
     localStorage.removeItem("erp_cloud_sync_outbox_v1");

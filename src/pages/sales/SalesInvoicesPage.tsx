@@ -673,55 +673,36 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       toast.error("لا يمكن اعتماد فاتورة مرتجعة");
       return;
     }
-    const items = row.invoiceItems || [];
-    let dispensed = 0;
-    try {
-      createSalesInvoiceJournal({
-        invoiceId: row.id,
-        customer: { id: row.customerId, name: row.customer },
-        subtotal: row.subtotal,
-        discount: row.discount,
-        tax: 0,
-        date: row.date,
-        statement: row.statement || `فاتورة بيع ${row.id}`,
-      });
-      if (isPos) {
-        assertSalesStockAvailable(items);
-        dispensed = applySalesInvoiceStock({
-          invoiceId: row.id,
-          items,
-          note: row.customer,
-          date: row.date,
-        }).deducted;
-        createCogsJournal({
-          invoiceId: row.id,
-          amount: cogsAmountForLines(items),
-          date: row.date,
-          customer: { id: row.customerId, name: row.customer },
-        });
+    void (async () => {
+      try {
+        const { confirmSalesInvoice } = await import("@/lib/db/write");
+        const result = await confirmSalesInvoice(row.id, {
+          ...row,
+          channel: isPos ? "pos" : "sales",
+        }) as { deducted?: number };
+        setInvoices((prev) =>
+          prev.map((inv) =>
+            inv.id === row.id
+              ? {
+                  ...inv,
+                  confirmed: true,
+                  status: inv.status === "paid" || inv.status === "partial" ? inv.status : "unpaid",
+                }
+              : inv
+          )
+        );
+        const dispensed = Number(result?.deducted || 0);
+        toast.success(
+          isPos
+            ? dispensed
+              ? `تم اعتماد فاتورة نقطة البيع وصرف ${dispensed} صنف من المخزون`
+              : "تم اعتماد فاتورة نقطة البيع"
+            : "تم اعتماد الفاتورة وتسميع القيود — الصرف من المخزن بعد إذن الصرف"
+        );
+      } catch (err) {
+        toast.error((err as Error).message);
       }
-    } catch (err) {
-      toast.error((err as Error).message);
-      return;
-    }
-    setInvoices((prev) =>
-      prev.map((inv) =>
-        inv.id === row.id
-          ? {
-              ...inv,
-              confirmed: true,
-              status: inv.status === "paid" || inv.status === "partial" ? inv.status : "unpaid",
-            }
-          : inv
-      )
-    );
-    toast.success(
-      isPos
-        ? dispensed
-          ? `تم اعتماد فاتورة نقطة البيع وصرف ${dispensed} صنف من المخزون`
-          : "تم اعتماد فاتورة نقطة البيع"
-        : "تم اعتماد الفاتورة وتسميع القيود — الصرف من المخزن بعد إذن الصرف"
-    );
+    })();
   };
 
   const handleSave = (overpayChoice?: OverpaymentChoice) => {

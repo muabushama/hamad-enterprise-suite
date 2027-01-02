@@ -1,6 +1,6 @@
 /// <reference types="node" />
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "pg";
 
@@ -36,13 +36,26 @@ BEGIN
 END $$;
 `;
 
-const MIGRATION_FILES = [
+const GATED_CAS_FILES = new Set([
+  "20270102150000_erp_sync_kv_cas.sql",
+  "20270102160000_erp_kv_cas_authz.sql",
+]);
+
+const KV_BASELINE_FILES = [
   "20260709120000_erp_cloud_sync_kv.sql",
   "20270101220000_erp_pos_checkout_atomic.sql",
   "20270102140000_erp_sync_kv_payload_replace.sql",
-  "20270102150000_erp_sync_kv_cas.sql",
-  "20270102160000_erp_kv_cas_authz.sql",
 ];
+
+const MIGRATION_FILES = [...KV_BASELINE_FILES, ...GATED_CAS_FILES];
+
+export type IsolatedPostgresMode = "kv-cas" | "relational";
+
+function relationalMigrationFiles(migrationsDir: string) {
+  return readdirSync(migrationsDir)
+    .filter((file) => file.endsWith(".sql") && file.startsWith("20270103"))
+    .sort();
+}
 
 export type IsolatedErpPostgres = {
   host: string;
@@ -65,8 +78,10 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function startIsolatedErpPostgres(): Promise<IsolatedErpPostgres> {
-  const name = `erp-cas-${process.pid}-${Date.now()}`;
+export async function startIsolatedErpPostgres(
+  mode: IsolatedPostgresMode = "kv-cas",
+): Promise<IsolatedErpPostgres> {
+  const name = `erp-${mode}-${process.pid}-${Date.now()}`;
   const password = "erp_cas_test";
   const database = "erp_cas";
   const run = docker([
@@ -132,7 +147,12 @@ export async function startIsolatedErpPostgres(): Promise<IsolatedErpPostgres> {
     try {
       await admin.query(PREAMBLE);
       const migrationsDir = path.join(process.cwd(), "supabase", "migrations");
-      for (const file of MIGRATION_FILES) {
+      const files =
+        mode === "relational"
+          ? [...KV_BASELINE_FILES, ...relationalMigrationFiles(migrationsDir)]
+          : MIGRATION_FILES;
+      for (const file of files) {
+        if (mode === "relational" && GATED_CAS_FILES.has(file)) continue;
         const sql = readFileSync(path.join(migrationsDir, file), "utf8");
         await admin.query(sql);
       }
@@ -161,14 +181,41 @@ export async function asAuthenticatedAdmin(client: Client, workspace = "eltemna-
     app_role: "admin",
     role: "authenticated",
     workspace_id: workspace,
+    permissions: Object.fromEntries(
+      [
+        "manageEmployees","manageDepartments","manageShifts","manageLocations","manageAttendance",
+        "manageLeaves","managePolicy","managePayroll","manageTasks","managePerformance","manageMessages",
+        "manageSales","manageParties","manageProducts","managePurchases","manageWarehouses","manageFinance",
+        "manageContainers","manageAi","manageMaintenance","manageLegal","manageAssets",
+      ].map((k) => [k, true]),
+    ),
   });
 }
 
-export async function asAuthenticatedEmployee(client: Client, workspace = "eltemna-group") {
+export async function asAuthenticatedHr(
+  client: Client,
+  workspace = "eltemna-group",
+  permissions: Record<string, boolean> = {},
+) {
+  await asJwtRole(client, "authenticated", {
+    app_role: "hr",
+    role: "authenticated",
+    workspace_id: workspace,
+    staff_id: "STAFF-1",
+    permissions,
+  });
+}
+
+export async function asAuthenticatedEmployee(
+  client: Client,
+  workspace = "eltemna-group",
+  employeeId = "EMP-1",
+) {
   await asJwtRole(client, "authenticated", {
     app_role: "employee",
     role: "authenticated",
     workspace_id: workspace,
+    employee_id: employeeId,
   });
 }
 

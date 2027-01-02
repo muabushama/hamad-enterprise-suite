@@ -232,6 +232,11 @@ export function purgeDefaultSeedEmployeesFromStorage(): boolean {
 let employeesCacheRaw: string | null | undefined;
 let employeesCache: StoredEmployee[] = [];
 
+export function resetEmployeesCache() {
+  employeesCacheRaw = undefined;
+  employeesCache = [];
+}
+
 /** التخزين الفاضي = قائمة فاضية. الـ fallback التجريبي متعطل عشان ما يبوّظش البيانات أثناء التحميل */
 export function loadEmployees(_fallback: StoredEmployee[] = []): StoredEmployee[] {
   try {

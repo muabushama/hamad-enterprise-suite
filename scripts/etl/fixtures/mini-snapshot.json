@@ -1,0 +1,18 @@
+{
+  "rows": [
+    { "storage_key": "erp_sync_tombstones_v1", "value": "{\"GONE-1\":1}" },
+    { "storage_key": "erp_sales_invoices_v1", "value": "[{\"id\":\"INV-1\",\"amount\":\"10\"}]" },
+    { "storage_key": "erp_origin_countries_v2", "value": "[{\"id\":\"EG\",\"code\":\"EG\",\"name\":\"مصر\"}]" },
+    { "storage_key": "erp_product_catalog_v1", "value": "[{\"id\":\"P-1\",\"sku\":\"SKU-1\",\"warehouseSku\":\"SKU-1\",\"nameAr\":\"صنف\",\"openingQty\":2}]" },
+    { "storage_key": "erp_sales_invoice_rows_v1", "value": "[{\"id\":\"INV-1\",\"customer\":\"عميل\",\"subtotal\":10,\"discount\":0,\"confirmed\":true,\"date\":\"2026-06-01\",\"invoiceItems\":[{\"sku\":\"SKU-1\",\"name\":\"صنف\",\"qty\":1,\"price\":\"10\"}]}]" },
+    { "storage_key": "erp_pos_invoice_rows_v1", "value": "[{\"id\":\"INV-1\",\"customer\":\"عميل POS\",\"subtotal\":10,\"confirmed\":true,\"date\":\"2026-06-01\"}]" },
+    { "storage_key": "erp_stock_movements_v1", "value": "[{\"id\":\"SM-1\",\"sku\":\"SKU-1\",\"qtyIn\":5,\"qtyOut\":0,\"date\":\"2026-01-01\"},{\"id\":\"SM-2\",\"sku\":\"SKU-1\",\"qtyIn\":0,\"qtyOut\":1,\"date\":\"2026-06-01\"}]" },
+    { "storage_key": "erp_employees_v1", "value": "[{\"id\":\"EMP-1\",\"name\":\"موظف\",\"loginEmail\":\"a@b.c\",\"loginPasswordHash\":\"abc\",\"loginPassword\":\"x\"}]" },
+    { "storage_key": "erp_attendance_v2", "value": "[{\"id\":\"ATT-1\",\"employeeId\":\"EMP-1\",\"date\":\"2026-06-01\",\"status\":\"present\"}]" },
+    { "storage_key": "erp_journal_entries_v3", "value": "[{\"id\":\"JE-LIVE\",\"date\":\"2026-06-01\",\"description\":\"بيع\",\"reference\":\"INV-1\",\"referenceType\":\"sales_invoice\",\"status\":\"posted\",\"lines\":[{\"accountCode\":\"142\",\"accountName\":\"عملاء\",\"debit\":10,\"credit\":0},{\"accountCode\":\"41\",\"accountName\":\"مبيعات\",\"debit\":0,\"credit\":10}]}]" },
+    { "storage_key": "erp_payroll_sync_log_v1", "value": "[{\"id\":\"L1\",\"at\":\"2020-01-01\"},{\"id\":\"L2\",\"at\":\"2027-01-01\"}]" },
+    { "storage_key": "erp_payroll_runs_v1", "value": "{\"2026-06\":{\"periodKey\":\"2026-06\",\"status\":\"draft\",\"rows\":[{\"id\":\"EMP-1\",\"name\":\"موظف\",\"baseSalary\":\"1000\"}]}}" },
+    { "storage_key": "erp_google_payroll_v1", "value": "{\"2026-06\":{\"periodKey\":\"2026-06\",\"status\":\"review\",\"rows\":[{\"id\":\"EMP-1\",\"employeeId\":\"EMP-1\"}]}}" },
+    { "storage_key": "erp_accounts_v3", "value": "[]" }
+  ]
+}

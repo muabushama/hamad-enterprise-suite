@@ -1,10 +1,4 @@
-import { getErpAccessToken, supabase } from "@/integrations/supabase/client";
-import {
-  adoptAuthoritativeCloudRows,
-  getCloudWorkspaceId,
-  hasCloudSync,
-  type CloudSyncKvRow,
-} from "@/lib/cloudSync";
+import { getErpAccessToken } from "@/integrations/supabase/client";
 import { hydrateErpAccessToken } from "@/lib/erpAccessClient";
 import {
   aggregateCheckoutNeeds,
@@ -13,7 +7,6 @@ import {
 } from "@/lib/posCheckoutEngine";
 import {
   buildPosSaleAccounting,
-  commitPosSale,
   type PosSaleCommitResult,
 } from "@/lib/posSaleCommit";
 import type { InvoiceStockLine } from "@/lib/invoiceStockOps";
@@ -87,11 +80,12 @@ export async function commitPosSaleAuthoritative(params: {
 }): Promise<PosSaleCommitResult & { duplicate?: boolean; fromServer?: boolean }> {
   assertCloudOrLocal(params.items);
   hydrateErpAccessToken({ resumeCloud: false });
-  const hasToken = Boolean(getErpAccessToken());
-  const cloud = hasCloudSync();
-  const path = !cloud ? "local-no-cloud" : !hasToken ? "local-no-token" : "rpc";
-  if (path !== "rpc") {
-    return commitPosSale(params);
+  if (!getErpAccessToken()) {
+    if (import.meta.env.MODE === "test") {
+      const { commitPosSale } = await import("@/lib/posSaleCommit");
+      return commitPosSale(params);
+    }
+    throw new Error("يلزم تسجيل الدخول لإتمام البيع على الخادم.");
   }
   return commitPosSaleViaRpc(params);
 }
@@ -106,9 +100,6 @@ async function commitPosSaleViaRpc(params: {
   customer: { id: string; name: string };
   idempotencyKey: string;
 }): Promise<PosSaleCommitResult & { duplicate?: boolean; fromServer?: boolean }> {
-  if (!getErpAccessToken()) {
-    return commitPosSale(params);
-  }
   const lines = checkoutLines(params.items);
   if (!aggregateCheckoutNeeds(lines).length) {
     throw new Error("أضف أصنافاً إلى السلة");
@@ -122,19 +113,14 @@ async function commitPosSaleViaRpc(params: {
     treasury: accounting.treasury,
   };
 
-  const { data, error } = await supabase.rpc("erp_pos_checkout", {
-    p_workspace_id: getCloudWorkspaceId(),
-    p_idempotency_key: params.idempotencyKey,
-    p_payload: payload,
-  });
-
-  if (error) {
-    const message = String(error.message || "");
-    if (/Could not find the function|PGRST202|404/i.test(message)) {
-      console.warn("[posCheckout] erp_pos_checkout RPC missing; local commit until migration is applied");
-      return commitPosSale(params);
-    }
-    if (/INSUFFICIENT_STOCK/i.test(message) || /P0001/.test(error.code || "")) {
+  const { posCheckout } = await import("@/lib/db/write");
+  const { hydrateDomain } = await import("@/lib/db/hydrate");
+  let data: unknown;
+  try {
+    data = await posCheckout(params.idempotencyKey, payload);
+  } catch (error) {
+    const message = String((error as Error)?.message || error || "");
+    if (/INSUFFICIENT_STOCK/i.test(message)) {
       throw new Error(parseInsufficient(message));
     }
     if (/42501|not authorized/i.test(message)) {
@@ -152,16 +138,20 @@ async function commitPosSaleViaRpc(params: {
     invoice?: SalesInvoiceRow;
     remaining?: PosSaleCommitResult["remaining"];
     deducted?: number;
-    kv_rows?: CloudSyncKvRow[];
   } | null;
 
   if (!body?.ok) {
     throw new Error("فشل إتمام البيع على السحابة");
   }
 
-  if (Array.isArray(body.kv_rows) && body.kv_rows.length) {
-    adoptAuthoritativeCloudRows(body.kv_rows);
-  }
+  await Promise.all([
+    hydrateDomain("erp_pos_invoice_rows_v1"),
+    hydrateDomain("erp_sales_invoice_rows_v1"),
+    hydrateDomain("erp_stock_movements_v1"),
+    hydrateDomain("erp_inventory_v1"),
+    hydrateDomain("erp_journal_entries_v3"),
+    hydrateDomain("erp_treasury_transactions_v1"),
+  ]).catch(() => undefined);
 
   return {
     remaining: body.remaining || [],

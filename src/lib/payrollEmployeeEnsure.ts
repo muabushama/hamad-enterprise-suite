@@ -62,7 +62,11 @@ function namesMatch(left?: string | null, right?: string | null): boolean {
   return Boolean(a && b && a === b);
 }
 
-function findExisting(row: SheetPayrollEmployeeRow, list: StoredEmployee[]): StoredEmployee | undefined {
+function findExisting(
+  row: SheetPayrollEmployeeRow,
+  list: StoredEmployee[],
+  options?: EnsurePayrollEmployeeOptions,
+): StoredEmployee | undefined {
   const ids = rowIdentities(row);
   const name = normalizePersonName(row.name);
   if (name && !isPlaceholderName(name)) {
@@ -71,7 +75,12 @@ function findExisting(row: SheetPayrollEmployeeRow, list: StoredEmployee[]): Sto
   }
   const byId = list.find((emp) => ids.some((id) => emp.id === id || employeeMatchesPayrollCode(emp, id)));
   if (byId) {
-    if (isPlaceholderName(name) || isPlaceholderName(normalizePersonName(byId.name)) || namesMatch(byId.name, name)) {
+    if (
+      !options?.fromLiveSheet ||
+      isPlaceholderName(name) ||
+      isPlaceholderName(normalizePersonName(byId.name)) ||
+      namesMatch(byId.name, name)
+    ) {
       return byId;
     }
     return undefined;
@@ -212,7 +221,7 @@ export function ensureEmployeesFromPayrollRows(
       continue;
     }
     if (options?.fromLiveSheet) reviveSheetRow(row);
-    const existing = findExisting(row, list);
+    const existing = findExisting(row, list, options);
     const derivedId = preferredSheetEmployeeId(row);
     if (!options?.fromLiveSheet && isEmployeePurged(existing?.id, row.employeeId, row.id, row.code, derivedId)) {
       out.push(undefined);

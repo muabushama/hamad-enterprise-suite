@@ -600,6 +600,10 @@ export function withDebtInstallments(rows: PayrollStoredRow[], periodKey: string
 
 const lastPayrollFingerprint = new Map<string, string>();
 
+export function resetPayrollWriteCache() {
+  lastPayrollFingerprint.clear();
+}
+
 export function savePayroll(
   rows: PayrollStoredRow[],
   periodKey?: string,

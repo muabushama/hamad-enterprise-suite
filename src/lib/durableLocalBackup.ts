@@ -1,5 +1,6 @@
 import { isGooglePayrollCleared, isHrOperationalKey, isHrResetDone, isProductWipeKey, isProductsResetDone } from "@/lib/systemDataBackup";
 import { HR_DIRECT_FLAG_KEY, isHrDirectReadKey } from "@/lib/hrDirectKeys";
+import { isBusinessDatasetKey, isBrowserPersistKey } from "@/lib/erpStorage";
 
 const DB_NAME = "erp-durable-backup-v1";
 const STORE = "kv";
@@ -82,6 +83,7 @@ export async function restoreDurableBackup(opts?: {
   const hrReset = isHrResetDone();
   for (const [key, value] of entries) {
     if (!key.startsWith("erp_")) continue;
+    if (isBusinessDatasetKey(key) && !isBrowserPersistKey(key)) continue;
     if (opts?.skipKey?.(key)) continue;
     if (wiped && key !== "erp_accounts_v3" && key !== "erp_payroll_islam_settings_v1" && key !== "erp_container_types_v1") {
       continue;

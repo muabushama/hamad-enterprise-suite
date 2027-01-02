@@ -940,26 +940,16 @@ export default function PurchaseInvoicesPage() {
 
   const confirmInvoice = (row: PurchaseInvoiceRow) => {
     if (row.confirmed) { toast.info("الفاتورة معتمدة بالفعل"); return; }
-    try {
-      createPurchaseInvoiceJournal({
-        invoiceId: row.id,
-        supplier: { id: row.supplierId, name: row.supplier },
-        subtotal: row.subtotalEGP,
-        discount: Number(row.discountEGP) || Number(row.discount) || 0,
-        tax: row.tax || 0,
-        date: row.date,
-        statement: row.statement || `فاتورة شراء ${row.id}`,
-        currency: row.currency,
-        exchangeRate: row.exchangeRate,
-        amountForeign: Number(String(row.amountForeign).replace(/,/g, "")) || undefined,
-        invoiceKind: row.invoiceKind || (row.shippingType ? "import" : "local"),
-      });
-    } catch (err) {
-      toast.error((err as Error).message);
-      return;
-    }
-    setInvoices((prev) => prev.map((inv) => (inv.id === row.id ? { ...inv, confirmed: true } : inv)));
-    toast.success("تم اعتماد الفاتورة وتسميع القيود — المخزون بعد اعتماد إذن الاستلام");
+    void (async () => {
+      try {
+        const { postPurchaseInvoice } = await import("@/lib/db/write");
+        await postPurchaseInvoice(row.id, row);
+        setInvoices((prev) => prev.map((inv) => (inv.id === row.id ? { ...inv, confirmed: true } : inv)));
+        toast.success("تم اعتماد الفاتورة وتسميع القيود — المخزون بعد اعتماد إذن الاستلام");
+      } catch (err) {
+        toast.error((err as Error).message);
+      }
+    })();
   };
 
   const openReturn = (row: PurchaseInvoiceRow) => {

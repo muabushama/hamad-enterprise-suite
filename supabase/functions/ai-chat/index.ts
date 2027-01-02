@@ -127,38 +127,21 @@ function adminClient() {
   });
 }
 
-function asList(value: unknown): Array<Record<string, unknown>> {
-  if (Array.isArray(value)) return value as Array<Record<string, unknown>>;
-  return [];
-}
-
-async function readKv(key: string): Promise<unknown> {
-  const sb = adminClient();
-  const { data } = await sb
-    .from("erp_sync_kv")
-    .select("value")
-    .eq("workspace_id", WORKSPACE)
-    .eq("storage_key", key)
-    .maybeSingle();
-  const raw = data?.value;
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return raw;
-    }
-  }
-  return raw;
-}
-
 async function hrHasManageAi(claims: Record<string, unknown>) {
-  const employeeId = String(claims.employee_id || "").trim().toLowerCase();
-  const email = String(claims.email || "").trim().toLowerCase();
-  const staff = asList(await readKv("erp_hr_staff_accounts_v1"));
+  const fromJwt = claims.permissions;
+  if (fromJwt && typeof fromJwt === "object" && (fromJwt as Record<string, unknown>).manageAi === true) {
+    return true;
+  }
+  const employeeId = String(claims.employee_id || claims.staff_id || "").trim();
+  const email = String(claims.email || "").trim();
+  const sb = adminClient();
+  let query = sb.from("erp_hr_staff_accounts").select("id,login_email,permissions").eq("workspace_id", WORKSPACE);
+  const { data } = await query;
+  const staff = Array.isArray(data) ? data : [];
   const row = staff.find((item) => {
-    const id = String(item.id || "").trim().toLowerCase();
-    const login = String(item.loginEmail || "").trim().toLowerCase();
-    return (employeeId && id === employeeId) || (email && (login === email || id === email));
+    const id = String(item.id || "").trim();
+    const login = String(item.login_email || "").trim().toLowerCase();
+    return (employeeId && id === employeeId) || (email && login === email.toLowerCase());
   });
   if (!row || !row.permissions || typeof row.permissions !== "object") return false;
   return (row.permissions as Record<string, unknown>).manageAi === true;

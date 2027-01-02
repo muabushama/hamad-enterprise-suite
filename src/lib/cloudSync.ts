@@ -11,6 +11,8 @@ import {
   putCommitted,
 } from "@/lib/erpCommittedCache";
 import { isBusinessDatasetKey, isEmptyDatasetValue } from "@/lib/erpStorage";
+import { cancelPendingBusinessWrites } from "@/lib/db/write";
+import { workspaceFromJwt } from "@/lib/db/workspace";
 import {
   KV_REVISION_KEY,
   getKvRevision,
@@ -297,7 +299,19 @@ export function getCloudSyncStatus() {
 }
 
 export function getCloudWorkspaceId() {
-  return WORKSPACE_ID;
+  try {
+    const token = getErpAccessToken();
+    if (!token) return "";
+    const part = token.split(".")[1];
+    if (!part) return "";
+    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))) as {
+      workspace_id?: string;
+      workspace?: string;
+    };
+    return String(json.workspace_id || json.workspace || "").trim();
+  } catch {
+    return "";
+  }
 }
 
 export function erpSyncRealtimeChannelName(workspaceId = WORKSPACE_ID) {
@@ -1017,6 +1031,7 @@ async function flushQueues() {
   const pushes = new Map(pushQueue);
   const removes = new Set(removeQueue);
   for (const [key, change] of Object.entries(pending)) {
+    if (isBusinessDatasetKey(key)) continue;
     if (change.kind === "set") {
       if (lastPushedPayload.get(key) === change.value) continue;
       pushes.set(key, change.value);
@@ -1259,16 +1274,14 @@ async function readCloudEmployeeValue(): Promise<string | null> {
 
 export async function pushEmployeesNow(): Promise<void> {
   const key = "erp_employees_v1";
-  const value = typeof localStorage === "undefined" ? null : localStorage.getItem(key);
+  const value = peekCommitted(key);
   if (value == null || isAbsentSyncValue(value)) {
     throw new Error("لا توجد قائمة موظفين للرفع");
   }
-  if (!hasCloudSync()) {
-    throw new Error("المزامنة السحابية غير متاحة على الجهاز ده. الموظف اتحفظ هنا فقط.");
-  }
-  queueCloudPush(key, value);
-  await flushCloudSyncNow();
-  const remote = await readCloudEmployeeValue();
+  const { flushBusiness } = await import("@/lib/db/write");
+  await flushBusiness(key, value);
+  const { hydrateDomain } = await import("@/lib/db/hydrate");
+  const remote = await hydrateDomain(key);
   const localIds = employeeIdsFromValue(value);
   const remoteIds = new Set(employeeIdsFromValue(remote));
   const missing = localIds.filter((id) => !remoteIds.has(id));
@@ -1406,6 +1419,7 @@ export function writeLocalWithoutCloudPush(key: string, value: string) {
 }
 
 export function queueCloudPush(key: string, value: string) {
+  if (isBusinessDatasetKey(key)) return;
   if (!shouldSyncKey(key)) return;
   if (key === "erp_sales_stock_holds_v1") {
     try {
@@ -1434,6 +1448,7 @@ export function queueCloudPush(key: string, value: string) {
 }
 
 function queueCloudRemove(key: string) {
+  if (isBusinessDatasetKey(key)) return;
   if (!shouldSyncKey(key)) return;
   const updatedAtMs = Date.now();
   touchMeta(key, updatedAtMs);
@@ -1923,21 +1938,21 @@ export function emitCloudHydrateEvent() {
 }
 
 export async function pullCloudData(full = false, force = false, keys?: string[]): Promise<void> {
-  if (!hasCloudSync()) return;
   if (pullInFlight) {
     await pullInFlight;
     if (!full && !keys?.length) return;
-  }
-  if (pullInFlight) {
-    await pullInFlight;
   }
   if (!force && lastPullAt && Date.now() - lastPullAt < 12_000 && !full && !keys?.length) return;
   lastPullAt = Date.now();
   const run = (async () => {
     emitCloudHydrateEvent();
     try {
-      const rows = await fetchCloudRows(!full, keys);
-      applyRemoteRows(rows, true);
+      const { hydrateAllSql, hydrateDomain } = await import("@/lib/db/hydrate");
+      if (keys?.length) {
+        await Promise.all(keys.map((key) => hydrateDomain(key).catch(() => undefined)));
+      } else {
+        await hydrateAllSql();
+      }
       lastPullSucceeded = true;
       lastPullError = null;
       if (full) {
@@ -1945,28 +1960,11 @@ export async function pullCloudData(full = false, force = false, keys?: string[]
         committedHydrated = true;
         dropBusinessDatasetsFromDisk();
       }
-
-      if (full) {
-        const cloudKeys = new Set(rows.map((row) => row.storage_key));
-        const outbox = readOutbox();
-        for (let i = 0; i < localStorage.length; i += 1) {
-          const key = localStorage.key(i);
-          if (!key || !shouldSyncKey(key)) continue;
-          if (cloudKeys.has(key) || outbox[key]?.kind === "set") continue;
-          const value = currentDatasetValue(key);
-          if (value === null || isEmptyValue(value)) continue;
-          if (import.meta.env.DEV) {
-            console.info("[cloudSync] local-only key not uploaded", key);
-          }
-        }
-      }
     } catch (error) {
       lastPullSucceeded = false;
       lastPullError = error instanceof Error ? error.message : "تعذر تحميل البيانات";
-      console.warn("[cloudSync] pull failed", error);
+      console.warn("[cloudSync] SQL pull failed", error);
     } finally {
-      applyingRemote = false;
-      remoteStripTombstones = null;
       emitCloudHydrateEvent();
     }
   })();
@@ -2202,9 +2200,10 @@ function subscribeRealtime() {
     subscribeCloudflareRealtime();
     return;
   }
+  void import("@/lib/db/realtime").then((m) => m.startErpRealtime());
   if (realtimeChannel) return;
 
-  let channel = supabaseKv
+  const channel = supabaseKv
     .channel(erpSyncRealtimeChannelName(), { config: { broadcast: { ack: true, self: false } } })
     .on("broadcast", { event: "sync" }, ({ payload }) => {
       if (payload?.workspace !== WORKSPACE_ID) return;
@@ -2213,53 +2212,7 @@ function subscribeRealtime() {
         const skus = remaining.map((row) => String(row?.sku || "")).filter(Boolean);
         notifyLocalUi(["erp_stock_movements_v1"], "broadcast", skus, remaining);
       }
-      const keys = Array.isArray(payload?.keys) ? payload.keys.map(String) : [];
-      if (!keys.length) return;
-      if (remaining.length) return;
-      if (recentlyAppliedRemoteKeys(keys)) return;
-      const ts = Number(payload?.committed_at) || 0;
-      const missing = keys.filter((key) => !alreadyAppliedRemote(key, null, ts));
-      if (!missing.length) return;
-      enqueueKeyFetch(missing);
     });
-
-  channel = channel.on(
-    "postgres_changes",
-    {
-      event: "*",
-      schema: "public",
-      table: "erp_sync_kv",
-      filter: `workspace_id=eq.${WORKSPACE_ID}`,
-    },
-    (payload) => {
-      const row = (payload.new || payload.old) as {
-        storage_key?: string;
-        value?: string;
-        updated_at_ms?: number;
-      } | null;
-      if (!row?.storage_key) return;
-      if (payload.eventType === "DELETE") return;
-      const remoteValue = coerceSyncValue(row.value);
-      const isStock = STOCK_SYNC_KEYS.has(row.storage_key);
-      const remoteTs = Number(row.updated_at_ms) || 0;
-      const echo = remoteValue != null && lastPushedPayload.get(row.storage_key) === remoteValue;
-      if (echo) {
-        markAppliedRemote(row.storage_key, remoteValue, remoteTs);
-        return;
-      }
-      if (alreadyAppliedRemote(row.storage_key, remoteValue, remoteTs)) return;
-      if (remoteValue == null) {
-        if (isStock) enqueueKeyFetch([row.storage_key]);
-        return;
-      }
-      markAppliedRemote(row.storage_key, remoteValue, remoteTs);
-      enqueueRealtimeRow({
-        storage_key: row.storage_key,
-        value: remoteValue,
-        updated_at_ms: Number.isFinite(remoteTs) && remoteTs > 0 ? remoteTs : Date.now(),
-      });
-    },
-  );
 
   realtimeChannel = channel;
   channel.subscribe((status) => {
@@ -2452,13 +2405,9 @@ export function installStorageCloudBridge() {
   nativeGetItem = originalGetItem;
   nativeRemoveItem = originalRemoveItem;
 
-  proto.getItem = function getItem(key: string) {
+    proto.getItem = function getItem(key: string) {
     if (this === localStorage && isBusinessDatasetKey(key)) {
-      const mem = peekCommitted(key);
-      if (mem != null) return mem;
-      const disk = originalGetItem.call(this, key);
-      if (disk && !isEmptyDatasetValue(disk)) return disk;
-      return mem;
+      return peekCommitted(key);
     }
     return originalGetItem.call(this, key);
   };
@@ -2484,18 +2433,11 @@ export function installStorageCloudBridge() {
       !URGENT_STOCK_PUSH_KEYS.has(key)
     ) {
       const previous = business ? peekCommitted(key) ?? originalGetItem.call(this, key) : originalGetItem.call(this, key);
-      if (
-        business &&
-        !applyingRemote &&
-        !committedHydrated &&
-        isEmptyDatasetValue(stored) &&
-        previous &&
-        !isEmptyDatasetValue(previous)
-      ) {
-        stored = previous;
+      if (business) {
+        /* SQL is authority; do not array-union or revive emptied lists. */
       } else {
         const prepared = prepareStoredArrayValue(key, previous, stored, readTombstones());
-        stored = business ? prepared.value : compactStorageValue(key, prepared.value);
+        stored = compactStorageValue(key, prepared.value);
         if (prepared.tombstonesChanged) {
           const tombstoneJson = stringifyTombstoneMap(prepared.tombstones);
           originalSetItem.call(this, ERP_SYNC_TOMBSTONE_KEY, tombstoneJson);
@@ -2508,7 +2450,9 @@ export function installStorageCloudBridge() {
       putCommitted(key, stored, Date.now(), applyingRemote ? "server" : "pending");
       originalRemoveItem.call(this, key);
       void durableDelete(key);
-      if (shouldSyncKey(key)) queueCloudPush(key, stored);
+      if (!applyingRemote && workspaceFromJwt()) {
+        void import("@/lib/db/write").then((m) => m.saveBusiness(key, stored));
+      }
       if (!applyingRemote && STOCK_SYNC_KEYS.has(key)) broadcastTabKeys("stock", [key]);
       if (key === "erp_employees_v1") {
         try {
@@ -2555,7 +2499,10 @@ export function installStorageCloudBridge() {
   };
 
   proto.clear = function clear() {
-    if (this === localStorage) clearCommittedCache();
+    if (this === localStorage) {
+      cancelPendingBusinessWrites();
+      clearCommittedCache();
+    }
     return originalClear.call(this);
   };
 
@@ -2570,7 +2517,7 @@ export function collectLocalPushRows(): Array<{ key: string; value: string; upda
   const outbox = readOutbox();
   const pending: Array<{ key: string; value: string; updated_at_ms: number }> = [];
   for (const [key, change] of Object.entries(outbox)) {
-    if (!key || !shouldSyncKey(key) || change.kind !== "set") continue;
+    if (!key || isBusinessDatasetKey(key) || !shouldSyncKey(key) || change.kind !== "set") continue;
     const value = key === "erp_attendance_v2" ? attendanceCloudPayload(change.value) : change.value;
     if (value == null || isAbsentSyncValue(value)) continue;
     const filtered = applyTombstonesToValue(key, value, readTombstones());
@@ -2580,40 +2527,15 @@ export function collectLocalPushRows(): Array<{ key: string; value: string; upda
 }
 
 export async function pushAllLocalData(): Promise<void> {
-  if (!hasCloudSync()) return;
-
-  const pending = collectLocalPushRows();
-
-  if (!pending.length) return;
-
-  if (backend === "supabase" && pending.length > 1) {
+  const { domainKeys } = await import("@/lib/db/repositories");
+  const { flushBusiness } = await import("@/lib/db/write");
+  for (const key of domainKeys()) {
+    const value = peekCommitted(key);
+    if (value == null || isAbsentSyncValue(value)) continue;
     try {
-      const savedRows = await pushKeysSupabase(pending);
-      bumpLastSeen(savedRows);
-      for (const row of savedRows) touchMeta(row.storage_key, Number(row.updated_at_ms) || Date.now());
-      clearPersistedChanges(savedRows.map((row) => row.storage_key));
-      return;
+      await flushBusiness(key, value);
     } catch (error) {
-      console.warn("[cloudSync] supabase batch initial push failed", error);
-    }
-  }
-
-  if (backend === "api" && pending.length > 1) {
-    try {
-      const savedRows = await pushKeysApi(pending);
-      bumpLastSeen(savedRows);
-      for (const row of savedRows) touchMeta(row.storage_key, Number(row.updated_at_ms) || Date.now());
-      return;
-    } catch (error) {
-      console.warn("[cloudSync] batch initial push failed", error);
-    }
-  }
-
-  for (const row of pending) {
-    try {
-      await pushKey(row.key, row.value, row.updated_at_ms);
-    } catch (error) {
-      console.warn("[cloudSync] initial push failed", row.key, error);
+      console.warn("[cloudSync] SQL flush failed", key, error);
     }
   }
 }
@@ -2697,20 +2619,18 @@ export function getCloudHydrateSnapshot() {
 }
 
 export async function retryCloudHydrate(): Promise<void> {
-  if (!hasCloudSync()) {
+  emitCloudHydrateEvent();
+  try {
+    const { hydrateAllSql } = await import("@/lib/db/hydrate");
+    await hydrateAllSql();
     initialHydrateOk = true;
     lastPullSucceeded = true;
     lastPullError = null;
     cloudHydrateReady = true;
-    emitCloudHydrateEvent();
-    return;
-  }
-  emitCloudHydrateEvent();
-  await pullCloudData(true, true);
-  cloudHydrateReady = true;
-  if (lastPullSucceeded) {
-    initialHydrateOk = true;
-    lastPullError = null;
+  } catch (error) {
+    lastPullSucceeded = false;
+    lastPullError = error instanceof Error ? error.message : "تعذر تحميل البيانات";
+    cloudHydrateReady = true;
   }
   emitCloudHydrateEvent();
 }
@@ -2769,12 +2689,18 @@ async function startCloudLive(): Promise<void> {
 }
 
 export async function resumeCloudSyncAfterLogin(): Promise<void> {
-  backend = await detectBackend();
-  if (!hasCloudSync()) return;
   try {
-    await startCloudLive();
+    const { hydrateAllSql } = await import("@/lib/db/hydrate");
+    const { startErpRealtime } = await import("@/lib/db/realtime");
+    await hydrateAllSql();
+    startErpRealtime();
+    committedHydrated = true;
+    initialHydrateOk = true;
+    lastPullSucceeded = true;
+    backend = "supabase";
+    emitCloudHydrateEvent();
   } catch (error) {
-    console.warn("[cloudSync] resume after login failed", error);
+    console.warn("[cloudSync] SQL resume after login failed", error);
   }
 }
 
@@ -2792,7 +2718,7 @@ export async function initializeCloudSync(): Promise<void> {
       const epoch = Number(localStorage.getItem(AUTHORITY_EPOCH_KEY) || 0) || 0;
       await restoreDurableBackup({
         write: writeLocalWithoutCloudPush,
-        skipKey: (key) => epoch >= AUTHORITY_EPOCH && shouldSyncKey(key),
+        skipKey: (key) => isBusinessDatasetKey(key) || (epoch >= AUTHORITY_EPOCH && shouldSyncKey(key)),
       });
     } catch (error) {
       console.warn("[cloudSync] durable restore failed", error);
@@ -2819,31 +2745,25 @@ export async function initializeCloudSync(): Promise<void> {
     } catch (error) {
       console.warn("[cloudSync] access token hydrate failed", error);
     }
-    backend = await detectBackend();
-    await ensureHrResetAfterCloud();
-    if (!hasCloudSync()) {
-      console.warn("[cloudSync] cloud sync unavailable — data stays on this device only");
+    try {
+      const { hydrateAllSql } = await import("@/lib/db/hydrate");
+      const { startErpRealtime } = await import("@/lib/db/realtime");
+      await hydrateAllSql();
+      startErpRealtime();
+      committedHydrated = true;
+      initialHydrateOk = true;
       lastPullSucceeded = true;
+      backend = "supabase";
       settleCloudHydrate(true);
       return;
-    }
-    try {
-      await Promise.race([
-        startCloudLive(),
-        new Promise<void>((_, reject) =>
-          setTimeout(() => reject(new Error("cloud live timeout")), 8_000),
-        ),
-      ]);
     } catch (error) {
-      console.warn("[cloudSync] live start slow/failed — UI continues with local data", error);
+      console.warn("[cloudSync] SQL hydrate failed", error);
+      backend = "supabase";
+      lastPullSucceeded = false;
+      lastPullError = error instanceof Error ? error.message : "تعذر تحميل البيانات";
+      settleCloudHydrate(false);
+      return;
     }
-    try {
-      const { purgeDefaultSeedCatalogFromStorage } = await import("@/lib/productCatalogStorage");
-      purgeDefaultSeedCatalogFromStorage();
-    } catch {
-      /* ignore */
-    }
-    settleCloudHydrate(true);
   } catch (error) {
     console.warn("[cloudSync] initialize failed", error);
     settleCloudHydrate(false);

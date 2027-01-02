@@ -6,14 +6,14 @@ Gated KV CAS migrations: **not applied**.
 
 | Milestone | Status | SHA | Notes |
 |---|---|---|---|
-| Checkpoint + coverage | in_progress | | CAS/Button/docs + this manifest |
-| Corrected schema on isolated Postgres | pending | | |
-| Stock + financial RPCs | pending | | |
-| Isolated ETL + reconcile | pending | | |
-| Typed repositories + TanStack Query | pending | | |
-| Domain cutover | pending | | |
-| Remove KV business path | pending | | |
-| Tests, build, ZIP, cutover runbook | pending | | |
+| Checkpoint + coverage | done | | 133 keys in COVERAGE.md |
+| Corrected schema on isolated Postgres | done | | `20270103*` pack, no workspace fallback |
+| Stock + financial RPCs | done | | canonical stock + POS/sales/purchase/returns/treasury/journal |
+| Isolated ETL + reconcile | done | | localhost-only; archive commercial; full payroll log |
+| Typed repositories + TanStack Query | done | | `src/lib/db/*`; Query bridge in App |
+| Domain cutover | done | | SQL hydrate, erp-access/ai-chat SQL, POS/sales/purchase RPCs |
+| Remove KV business path | done | | no KV fallback after SQL hydrate; no business IDB restore |
+| Tests, build, ZIP, cutover runbook | done | | isolated schema/ETL/cutover tests; METRICS.json; dist ZIP at public_html.zip; production apply still blocked |
 
 ## Rules in force
 

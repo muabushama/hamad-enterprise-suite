@@ -13,6 +13,7 @@ import HomeScreenPage from "./pages/HomeScreenPage";
 import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
 import { isMobileShellPath, isTemnaMobileApp } from "./lib/mobileAppShell";
 import { PageModuleSkeleton } from "@/components/erp-loading";
+import { useErpQueryBridge } from "@/lib/db/queries";
 
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -129,6 +130,11 @@ const AiAssistantPage = lazy(() => import("./pages/ai/AiAssistantPage"));
 const AiInsightsPage = lazy(() => import("./pages/ai/AiInsightsPage"));
 
 const queryClient = new QueryClient();
+
+function ErpDataLayer() {
+  useErpQueryBridge();
+  return null;
+}
 
 function LazyFallback() {
   return (
@@ -409,6 +415,7 @@ const App = () => (
     <NotificationsProvider>
       <AuthProvider>
         <QueryClientProvider client={queryClient}>
+          <ErpDataLayer />
           <TooltipProvider>
             <Toaster />
             <Sonner />

@@ -139,24 +139,6 @@ function randomToken() {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function readKv(sb: ReturnType<typeof adminClient>, key: string): Promise<unknown> {
-  const { data } = await sb
-    .from("erp_sync_kv")
-    .select("value")
-    .eq("workspace_id", WORKSPACE)
-    .eq("storage_key", key)
-    .maybeSingle();
-  const raw = data?.value;
-  if (typeof raw === "string") {
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return raw;
-    }
-  }
-  return raw;
-}
-
 function asList(value: unknown): Array<Record<string, unknown>> {
   if (Array.isArray(value)) return value as Array<Record<string, unknown>>;
   if (value && typeof value === "object") {
@@ -172,46 +154,87 @@ function norm(s: unknown) {
   return String(s || "").trim().toLowerCase();
 }
 
-async function passwordMatches(input: string, row: Record<string, unknown>) {
-  const hash = String(row.loginPasswordHash || "");
-  const plain = String(row.loginPassword || "");
-  if (hash) return timingSafeEqual(await hashAccountPassword(input), hash);
-  if (plain) return timingSafeEqual(input, plain);
-  return false;
+async function lookupSecrets(sb: ReturnType<typeof adminClient>, login: string) {
+  const { data, error } = await sb.rpc("erp_lookup_auth_secret", {
+    p_workspace: WORKSPACE,
+    p_login: login,
+  });
+  if (error) {
+    console.error("lookup secret", error.message);
+    return [] as Array<Record<string, unknown>>;
+  }
+  return asList(data);
+}
+
+async function passwordMatchesHash(input: string, hash: string) {
+  if (!hash) return false;
+  return timingSafeEqual(await hashAccountPassword(input), hash);
 }
 
 async function verifyEmployeePassword(sb: ReturnType<typeof adminClient>, login: string, password: string) {
   const needle = norm(login);
-  const employees = asList(await readKv(sb, "erp_employees_v1"));
-  const portals = asList(await readKv(sb, "erp_portal_logins_v1"));
-  const emp = employees.find((row) =>
-    norm(row.id) === needle || norm(row.loginEmail) === needle || norm(row.salaryCode) === needle,
-  );
-  const portal = portals.find((row) => norm(row.loginEmail) === needle || norm(row.employeeId) === needle);
-  const row = emp || employees.find((e) => portal && String(e.id) === String(portal.employeeId));
-  const hashRow = emp || portal;
-  if (!row || !hashRow) return null;
-  const source = emp && (emp.loginPasswordHash || emp.loginPassword) ? emp : (portal || emp);
-  if (!(await passwordMatches(password, source as Record<string, unknown>))) return null;
+  const secrets = await lookupSecrets(sb, login);
+  const secret = secrets.find((row) =>
+    row.subject_type === "employee" || row.subject_type === "portal",
+  ) || secrets[0];
+  if (!secret) return null;
+  if (!(await passwordMatchesHash(password, String(secret.password_hash || "")))) return null;
+  const subjectId = String(secret.subject_id || "");
+  const { data: emp } = await sb
+    .from("erp_employees")
+    .select("id,name,login_email,status")
+    .eq("workspace_id", WORKSPACE)
+    .eq("id", subjectId)
+    .maybeSingle();
+  if (!emp && secret.subject_type === "portal") {
+    const { data: byEmail } = await sb
+      .from("erp_employees")
+      .select("id,name,login_email,status")
+      .eq("workspace_id", WORKSPACE)
+      .ilike("login_email", needle)
+      .maybeSingle();
+    if (!byEmail) return null;
+    return { id: String(byEmail.id), name: String(byEmail.name || ""), loginEmail: String(byEmail.login_email || login) };
+  }
+  if (!emp) return null;
   return {
-    id: String(row.id || portal?.employeeId || ""),
-    name: String(row.name || ""),
-    loginEmail: String(row.loginEmail || portal?.loginEmail || login),
+    id: String(emp.id),
+    name: String(emp.name || ""),
+    loginEmail: String(emp.login_email || secret.login_email || login),
   };
 }
 
 async function verifyHr(sb: ReturnType<typeof adminClient>, login: string, password: string) {
-  const needle = norm(login);
-  const staff = asList(await readKv(sb, "erp_hr_staff_accounts_v1"));
-  const row = staff.find((s) => norm(s.loginEmail) === needle || norm(s.id) === needle);
+  const secrets = await lookupSecrets(sb, login);
+  const secret = secrets.find((row) => row.subject_type === "staff") || secrets[0];
+  if (!secret) return null;
+  if (!(await passwordMatchesHash(password, String(secret.password_hash || "")))) return null;
+  const { data: row } = await sb
+    .from("erp_hr_staff_accounts")
+    .select("id,name,login_email,permissions,access_scope")
+    .eq("workspace_id", WORKSPACE)
+    .eq("id", String(secret.subject_id || ""))
+    .maybeSingle();
   if (!row) return null;
-  if (!(await passwordMatches(password, row))) return null;
-  return { id: String(row.id || ""), name: String(row.name || ""), loginEmail: String(row.loginEmail || login) };
+  return {
+    id: String(row.id || ""),
+    name: String(row.name || ""),
+    loginEmail: String(row.login_email || login),
+    permissions: row.permissions || {},
+    accessScope: row.access_scope || {},
+  };
 }
 
 async function mintSession(
   sb: ReturnType<typeof adminClient>,
-  args: { role: "admin" | "hr" | "employee"; employeeId?: string | null; deviceId?: string | null; subEmail: string },
+  args: {
+    role: "admin" | "hr" | "employee";
+    employeeId?: string | null;
+    deviceId?: string | null;
+    subEmail: string;
+    permissions?: Record<string, unknown>;
+    accessScope?: Record<string, unknown>;
+  },
 ) {
   const refreshToken = randomToken();
   const refreshHash = await sha256Hex(refreshToken);
@@ -230,9 +253,13 @@ async function mintSession(
     session_id: sessionId,
     app_role: args.role,
     workspace_id: WORKSPACE,
+    workspace: WORKSPACE,
     employee_id: args.employeeId || "",
+    staff_id: args.role === "hr" ? args.employeeId || "" : "",
     device_id: args.deviceId || "",
     email: args.subEmail,
+    permissions: args.permissions || {},
+    access_scope: args.accessScope || {},
   });
   return { accessToken, refreshToken, sessionId };
 }
@@ -322,7 +349,13 @@ Deno.serve(async (req) => {
       }
       const hr = await verifyHr(sb, login, password);
       if (!hr) return json({ error: "invalid", message: "بيانات الدخول غير صحيحة" }, 401);
-      const minted = await mintSession(sb, { role: "hr", employeeId: hr.id, subEmail: hr.loginEmail });
+      const minted = await mintSession(sb, {
+        role: "hr",
+        employeeId: hr.id,
+        subEmail: hr.loginEmail,
+        permissions: hr.permissions as Record<string, unknown>,
+        accessScope: hr.accessScope as Record<string, unknown>,
+      });
       return json({ ...minted, role: "hr", employeeId: hr.id });
     }
 
@@ -487,13 +520,29 @@ Deno.serve(async (req) => {
         .from("erp_access_sessions")
         .update({ refresh_token_hash: nextHash, expires_at: new Date(Date.now() + REFRESH_TTL_MS).toISOString() })
         .eq("id", session.id);
+      let permissions: Record<string, unknown> = {};
+      let accessScope: Record<string, unknown> = {};
+      if (session.role === "hr" && session.employee_id) {
+        const { data: staff } = await sb
+          .from("erp_hr_staff_accounts")
+          .select("permissions,access_scope")
+          .eq("workspace_id", WORKSPACE)
+          .eq("id", session.employee_id)
+          .maybeSingle();
+        permissions = (staff?.permissions as Record<string, unknown>) || {};
+        accessScope = (staff?.access_scope as Record<string, unknown>) || {};
+      }
       const accessToken = await signAccessJwt({
         sub: session.id,
         session_id: session.id,
         app_role: session.role,
         workspace_id: WORKSPACE,
+        workspace: WORKSPACE,
         employee_id: session.employee_id || "",
+        staff_id: session.role === "hr" ? session.employee_id || "" : "",
         device_id: session.device_id || "",
+        permissions,
+        access_scope: accessScope,
       });
       return json({
         accessToken,

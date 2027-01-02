@@ -4,6 +4,7 @@ import {
   collectLocalPushRows,
   installStorageCloudBridge,
 } from "@/lib/cloudSync";
+import { putCommitted } from "@/lib/erpCommittedCache";
 import { HR_DIRECT_FLAG_KEY } from "@/lib/hrDirectKeys";
 import { fetchHrKeysFromServer, purgePoisonedHrCursor, refreshHrFromServer, supabaseKvInUrl } from "@/lib/hrDirectFetch";
 
@@ -31,6 +32,7 @@ describe("HR direct supabase read", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("purges last_seen and local employees once without queuing an outbox remove", async () => {
@@ -72,7 +74,7 @@ describe("HR direct supabase read", () => {
     expect(JSON.parse(localStorage.getItem(META) || "{}")[EMPLOYEES]).toBe(1);
   });
 
-  it("skips HR keys in collectLocalPushRows unless they are in the outbox", () => {
+  it("skips HR keys in collectLocalPushRows even if they linger in the outbox", () => {
     localStorage.setItem(EMPLOYEES, employeesValue("8000"));
     localStorage.setItem(META, JSON.stringify({ [EMPLOYEES]: 1_700_000_000_000 }));
     localStorage.removeItem(OUTBOX);
@@ -83,83 +85,50 @@ describe("HR direct supabase read", () => {
         [EMPLOYEES]: { kind: "set", value: employeesValue("8000"), updated_at_ms: 1_700_000_000_000 },
       }),
     );
-    expect(collectLocalPushRows().find((row) => row.key === EMPLOYEES)?.updated_at_ms).toBe(1_700_000_000_000);
+    expect(collectLocalPushRows().some((row) => row.key === EMPLOYEES)).toBe(false);
   });
 
-  it("fetchHrKeysFromServer uses no-store and maps erp_sync_kv rows", async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      text: async () =>
-        JSON.stringify([
-          {
-            storage_key: EMPLOYEES,
-            value: employeesValue("12000"),
-            updated_at_ms: 42,
-          },
-          {
-            storage_key: "erp_product_catalog_v1",
-            value: "[]",
-            updated_at_ms: 99,
-          },
-        ]),
-    }));
-    vi.stubGlobal("fetch", fetchMock);
+  it("fetchHrKeysFromServer reads hydrated SQL cache, not KV", async () => {
+    installStorageCloudBridge();
+    putCommitted(EMPLOYEES, employeesValue("12000"), 42, "server");
     const rows = await fetchHrKeysFromServer();
-    expect(rows).toHaveLength(1);
-    const restCall = fetchMock.mock.calls.find(
-      ([url, init]) => String(url).includes("/rest/v1/erp_sync_kv") && (init as RequestInit | undefined)?.cache === "no-store",
-    );
-    if (restCall) {
-      expect(String(restCall[0])).not.toContain("%22");
-      expect(String(restCall[0])).not.toMatch(/[?&]t=/);
-    } else {
-      expect(fetchMock).toHaveBeenCalled();
-    }
-    expect(rows[0]?.storage_key).toBe(EMPLOYEES);
-    expect(rows[0]?.updated_at_ms).toBe(42);
+    const employees = rows.find((row) => row.storage_key === EMPLOYEES);
+    expect(employees?.value).toContain("12000");
+    expect(employees?.updated_at_ms).toBe(42);
   });
 
-  it("refreshHrFromServer writes the cloud salary over poisoned local cache", async () => {
+  it("refreshHrFromServer writes the SQL salary over poisoned local cache", async () => {
+    installStorageCloudBridge();
     localStorage.setItem(EMPLOYEES, employeesValue("8000"));
     localStorage.setItem(LAST_SEEN, "9999999999999");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        text: async () =>
-          JSON.stringify([
-            {
-              storage_key: EMPLOYEES,
-              value: employeesValue("12000"),
-              updated_at_ms: 10,
-            },
-          ]),
-      })),
-    );
+    const hydrate = await import("@/lib/db/hydrate");
+    vi.spyOn(hydrate, "hydrateDomain").mockImplementation(async (key) => {
+      if (key === EMPLOYEES) {
+        putCommitted(key, employeesValue("12000"), 10, "server");
+        return employeesValue("12000");
+      }
+      return "[]";
+    });
     await refreshHrFromServer();
     expect(JSON.parse(localStorage.getItem(EMPLOYEES) || "[]")[0]?.salary).toBe("12000");
     expect(localStorage.getItem(HR_DIRECT_FLAG_KEY)).toBe("done");
   });
 
-  it("drops seeded employees from the cloud employees payload", async () => {
+  it("drops seeded employees from the SQL employees payload", async () => {
+    installStorageCloudBridge();
     const { DEFAULT_EMPLOYEES } = await import("@/lib/employeesStorage");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        text: async () =>
-          JSON.stringify([
-            {
-              storage_key: EMPLOYEES,
-              value: JSON.stringify([
-                ...DEFAULT_EMPLOYEES,
-                { id: "EMP-018", name: "موظف 18", salary: "12000", salaryCode: "EMP-018", status: "active" },
-              ]),
-              updated_at_ms: 10,
-            },
-          ]),
-      })),
-    );
+    const hydrate = await import("@/lib/db/hydrate");
+    const payload = JSON.stringify([
+      ...DEFAULT_EMPLOYEES,
+      { id: "EMP-018", name: "موظف 18", salary: "12000", salaryCode: "EMP-018", status: "active" },
+    ]);
+    vi.spyOn(hydrate, "hydrateDomain").mockImplementation(async (key) => {
+      if (key === EMPLOYEES) {
+        putCommitted(key, payload, 10, "server");
+        return payload;
+      }
+      return "[]";
+    });
     await refreshHrFromServer();
     const ids = (JSON.parse(localStorage.getItem(EMPLOYEES) || "[]") as Array<{ id: string }>).map((emp) => emp.id);
     expect(ids).toEqual(["EMP-018"]);
