@@ -146,10 +146,24 @@ const SKIP_KEYS = new Set([
   "erp_hr_reset_v20261001",
 ]);
 
-export async function runEtl({ connectionString, snapshot, workspace, allowLive = false }) {
-  assertDatabaseUrl(connectionString, allowLive);
-  const client = new Client({ connectionString });
-  await client.connect();
+export async function runEtl({ connectionString, client: existingClient, snapshot, workspace, allowLive = false }) {
+  if (connectionString) assertDatabaseUrl(connectionString, allowLive);
+  const owned = !existingClient;
+  const client =
+    existingClient ||
+    new Client({
+      connectionString: connectionString.replace(/[?&]sslmode=[^&]*/g, ""),
+      ssl: { rejectUnauthorized: false },
+    });
+  if (owned) {
+    await client.connect();
+    try {
+      await client.query("SET ROLE postgres");
+    } catch {
+      /* CLI login role may already be postgres */
+    }
+  }
+  await client.query("SET statement_timeout = 0");
   await client.query("SELECT set_config('erp.rpc_write', 'on', false)");
   const stats = { keys: 0, rows: 0, archived: 0, exceptions: 0, secrets: 0 };
   try {
@@ -186,6 +200,16 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
         if (!allowed.size || allowed.has(key)) filtered[key] = value;
       }
       const keys = Object.keys(filtered);
+      if (!keys.length) {
+        await client.query(
+          `INSERT INTO public.${table} (workspace_id, id)
+           VALUES ($1,$2)
+           ON CONFLICT (workspace_id, id) DO NOTHING`,
+          [workspace, id],
+        );
+        stats.rows += 1;
+        return;
+      }
       const values = keys.map((k) => filtered[k]);
       const placeholders = keys.map((_, i) => `$${i + 3}`);
       const updates = keys.map((k) => `${k} = EXCLUDED.${k}`).join(", ");
@@ -265,22 +289,43 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
       });
     }
 
+    function uniqueCode(seen, raw, id) {
+      const base = text(raw) || String(id);
+      if (!seen.has(base)) {
+        seen.add(base);
+        return base;
+      }
+      const next = `${base}-${id}`;
+      seen.add(next);
+      return next;
+    }
+
+    const branchCodes = new Set();
     const branches = asArray(byKey.get("erp_activity_branches_v1"));
     for (const row of branches) {
       if (!row?.id) continue;
+      const code = uniqueCode(branchCodes, row.code, row.id);
+      if (code !== (text(row.code) || String(row.id))) {
+        await except("erp_activity_branches_v1", String(row.id), "duplicate_code_preserved", { code, original: row.code });
+      }
       await upsert("erp_activity_branches", String(row.id), {
-        code: text(row.code) || String(row.id),
+        code,
         name: text(row.name) || String(row.id),
         location: text(row.location),
         metadata: leftoverExtra("erp_activity_branches", row, { code: true, name: true, location: true }),
       });
     }
 
+    const warehouseCodes = new Set();
     const warehouses = asArray(byKey.get("erp_warehouses_structure_v1"));
     for (const row of warehouses) {
       if (!row?.id) continue;
+      const code = uniqueCode(warehouseCodes, row.code, row.id);
+      if (code !== (text(row.code) || String(row.id))) {
+        await except("erp_warehouses_structure_v1", String(row.id), "duplicate_code_preserved", { code, original: row.code });
+      }
       await upsert("erp_warehouses", String(row.id), {
-        code: text(row.code) || String(row.id),
+        code,
         name: text(row.name) || String(row.id),
         branch_id: text(row.branchId),
         notes: text(row.notes),
@@ -667,18 +712,69 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
     }
 
     const log = asArray(byKey.get("erp_payroll_sync_log_v1"));
+    const payrollEvents = [];
     let li = 0;
     for (const row of log) {
       li += 1;
-      const id = String(row.id || `PSL-${li}`);
-      await upsert("erp_payroll_sync_events", id, {
+      payrollEvents.push({
+        id: String(row.id || `PSL-${li}`),
         extra: row,
+        at: dateish(row.at) ? new Date(row.at).toISOString() : null,
+        period_key: text(row.periodKey),
+        action: text(row.action),
+        source: text(row.source),
+        detail: text(row.detail),
       });
     }
     let gi = 0;
     for (const row of asArray(byKey.get("erp_google_payroll_audit_v1"))) {
       gi += 1;
-      await upsert("erp_payroll_sync_events", String(row.id || `GPA-${gi}`), { extra: row });
+      payrollEvents.push({
+        id: String(row.id || `GPA-${gi}`),
+        extra: row,
+        at: dateish(row.at) ? new Date(row.at).toISOString() : null,
+        period_key: text(row.periodKey),
+        action: text(row.action),
+        source: text(row.source),
+        detail: text(row.detail),
+      });
+    }
+    const eventChunk = 200;
+    for (let i = 0; i < payrollEvents.length; i += eventChunk) {
+      const part = payrollEvents.slice(i, i + eventChunk);
+      const params = [];
+      const values = [];
+      let p = 1;
+      for (const row of part) {
+        values.push(`($${p++},$${p++},$${p++}::timestamptz,$${p++},$${p++},$${p++},$${p++},$${p++}::jsonb)`);
+        params.push(
+          workspace,
+          row.id,
+          row.at,
+          row.period_key,
+          row.action,
+          row.source,
+          row.detail,
+          JSON.stringify(row.extra ?? {}),
+        );
+      }
+      await client.query(
+        `INSERT INTO public.erp_payroll_sync_events
+           (workspace_id, id, at, period_key, action, source, detail, extra)
+         VALUES ${values.join(",")}
+         ON CONFLICT (workspace_id, id) DO UPDATE SET
+           extra = EXCLUDED.extra,
+           at = COALESCE(EXCLUDED.at, public.erp_payroll_sync_events.at),
+           period_key = COALESCE(EXCLUDED.period_key, public.erp_payroll_sync_events.period_key),
+           action = COALESCE(EXCLUDED.action, public.erp_payroll_sync_events.action),
+           source = COALESCE(EXCLUDED.source, public.erp_payroll_sync_events.source),
+           detail = COALESCE(EXCLUDED.detail, public.erp_payroll_sync_events.detail)`,
+        params,
+      );
+      stats.rows += part.length;
+      if (i === 0 || (i + eventChunk) % 2000 === 0 || i + eventChunk >= payrollEvents.length) {
+        process.stdout.write(`payroll_sync_events ${Math.min(i + eventChunk, payrollEvents.length)}/${payrollEvents.length}\n`);
+      }
     }
 
     async function upsertSafe(table, id, cols, sourceKey) {
@@ -689,17 +785,41 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
       }
     }
 
+    function rowToCols(table, row) {
+      const allowed = new Set(TABLE_COLUMNS[table]?.columns || []);
+      const cols = {};
+      for (const [key, value] of Object.entries(row || {})) {
+        if (value == null || CHILD_SKIP.has(key)) continue;
+        const snake = camelToSnake(key);
+        if (!allowed.has(snake) || ["id", "workspace_id", "created_at", "updated_at"].includes(snake)) continue;
+        cols[snake] = value;
+      }
+      return cols;
+    }
+
+    async function ensureParty(id, kind, name) {
+      if (!id) return null;
+      await upsert("erp_parties", String(id), {
+        kind,
+        name: name || String(id),
+        extra: {},
+      });
+      return String(id);
+    }
+
     async function importDocs(key, table, mapRow) {
       for (const row of asArray(byKey.get(key))) {
         if (!row?.id) continue;
-        const mapped = mapRow ? mapRow(row) : {};
+        const mapped = mapRow ? await mapRow(row) : {};
         const { extra: _ignore, ...rest } = mapped;
+        const fromRow = rowToCols(table, row);
         await upsertSafe(
           table,
           String(row.id),
           {
+            ...fromRow,
             ...rest,
-            extra: leftoverExtra(table, row, rest),
+            extra: leftoverExtra(table, row, { ...fromRow, ...rest }),
             deleted_at: deletedIds.has(String(row.id)) ? new Date().toISOString() : null,
           },
           key,
@@ -742,17 +862,21 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
       doc_date: dateish(row.date),
       status: text(row.status),
     }));
-    await importDocs("erp_purchase_invoice_rows_v1", "erp_purchase_invoices", (row) => ({
-      extra: row,
-      supplier_id: text(row.supplierId),
-      supplier_name: text(row.supplier),
-      doc_date: dateish(row.date),
-      status: row.confirmed ? "posted" : text(row.status),
-      confirmed: !!row.confirmed,
-      subtotal_egp: money(row.subtotalEGP),
-      discount: money(row.discountEGP || row.discount),
-      amount_egp: money(row.amountEGP || row.subtotalEGP),
-    }));
+    await importDocs("erp_purchase_invoice_rows_v1", "erp_purchase_invoices", async (row) => {
+      const supplierId = text(row.supplierId);
+      if (supplierId) await ensureParty(supplierId, "supplier", text(row.supplier));
+      return {
+        extra: row,
+        supplier_id: supplierId,
+        supplier_name: text(row.supplier),
+        doc_date: dateish(row.date),
+        status: row.confirmed ? "posted" : text(row.status),
+        confirmed: !!row.confirmed,
+        subtotal_egp: money(row.subtotalEGP),
+        discount: money(row.discountEGP || row.discount),
+        amount_egp: money(row.amountEGP || row.subtotalEGP),
+      };
+    });
     await importDocs("erp_purchase_returns_rows_v1", "erp_purchase_returns", (row) => ({
       extra: row,
       sku: text(row.sku),
@@ -799,10 +923,10 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
       if (!run || typeof run !== "object") continue;
       await upsertSafe("erp_payroll_runs", period, {
         period_key: period,
-        extra: run,
+        extra: JSON.parse(JSON.stringify(run ?? {})),
         status: text(run.status),
-        settings_snapshot: run.settingsSnapshot || {},
-        audit: run.audit || [],
+        settings_snapshot: JSON.parse(JSON.stringify(run.settingsSnapshot || {})),
+        audit: JSON.parse(JSON.stringify(run.audit || [])),
         journal_ref: text(run.journalRef),
       }, "erp_payroll_runs_v1");
       for (const row of run.rows || []) {
@@ -1018,7 +1142,7 @@ export async function runEtl({ connectionString, snapshot, workspace, allowLive 
     };
     return stats;
   } finally {
-    await client.end();
+    if (owned) await client.end();
   }
 }
 
