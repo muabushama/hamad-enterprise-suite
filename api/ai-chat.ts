@@ -2,9 +2,8 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { rateLimit, requireApiToken } from "./_auth";
 
 /**
- * شات LLM لنظام ERP.
- * الأرقام كلها تجي من محرك النظام في المتصفح كحقائق — الموديل يولّد الرد فقط وممنوع يغيّر رقم.
- * المفاتيح تُقرأ من بيئة Vercel فقط ولا تُرسل للمتصفح.
+ * DEPRECATED: الشات بقى على دالة Supabase `ai-chat` عشان الاستضافة على GoDaddy بدون Vercel.
+ * الملف ده متساب للتوافق لو حد لسه بينشر على Vercel. المفاتيح ما تتكتبش في المتصفح.
  *
  * OPENAI_API_KEY / OPENAI_MODEL
  * HF_TOKEN أو HUGGINGFACE_API_KEY / HF_MODEL

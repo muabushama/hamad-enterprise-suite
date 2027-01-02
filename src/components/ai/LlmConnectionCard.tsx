@@ -75,8 +75,7 @@ export function LlmConnectionCard({ showSetup = false }: { showSetup?: boolean }
         {showSetup && (
           <div className="space-y-1.5 rounded-md bg-muted/50 p-2 text-muted-foreground">
             <p>
-              المفاتيح تُضاف في Vercel ← Project Settings ← Environment Variables ثم إعادة نشر. لا تُكتب في
-              المتصفح ولا في الإعدادات المحلية.
+              المفاتيح تُضاف في أسرار Supabase للدالة ai-chat (نفس باك إند النظام)، مش على Vercel ولا في المتصفح.
             </p>
             <ul className="list-disc space-y-0.5 ps-4">
               {PROVIDER_HELP.map((p) => (

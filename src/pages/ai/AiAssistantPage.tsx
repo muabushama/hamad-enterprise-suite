@@ -7,10 +7,14 @@ import { Progress } from "@/components/ui/progress";
 import { Bot, Brain, Trash2, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { SystemChatPanel } from "@/components/ai/SystemChatPanel";
-import { LlmConnectionCard } from "@/components/ai/LlmConnectionCard";
-import { TrainingBank } from "@/components/ai/TrainingBank";
 import { AI_LEARNING_EVENT, learningStats, resetLearning, type LearningStats } from "@/lib/ai/learning";
 import { buildSystemSnapshot } from "@/lib/ai/systemIndex";
+import {
+  COMPANY_MODEL_EVENT,
+  getCompanyModelStatus,
+  trainCompanyModel,
+  type CompanyModelStatus,
+} from "@/lib/ai/companyModel";
 
 const INTENT_LABEL: Record<string, string> = {
   sales_summary: "المبيعات",
@@ -30,6 +34,13 @@ const INTENT_LABEL: Record<string, string> = {
   returns: "المرتجعات",
   anomalies: "شهور شاذة",
   containers: "الحاويات",
+  hr_summary: "الموظفين",
+  attendance: "الحضور",
+  leaves: "الإجازات",
+  tasks: "المهام",
+  treasury: "الخزينة",
+  lookup_employee: "موظف",
+  lookup_invoice: "فاتورة",
   overview: "نظرة عامة",
   help: "المساعدة",
   unknown: "غير مفهوم",
@@ -38,12 +49,23 @@ const INTENT_LABEL: Record<string, string> = {
 export default function AiAssistantPage() {
   const [stats, setStats] = useState<LearningStats>(() => learningStats());
   const [snapshotAt, setSnapshotAt] = useState<string>("");
+  const [model, setModel] = useState<CompanyModelStatus>(() => getCompanyModelStatus());
 
   useEffect(() => {
     const refresh = () => setStats(learningStats());
+    const refreshModel = () => setModel(getCompanyModelStatus());
     window.addEventListener(AI_LEARNING_EVENT, refresh);
+    window.addEventListener(COMPANY_MODEL_EVENT, refreshModel);
     setSnapshotAt(buildSystemSnapshot().builtAt);
-    return () => window.removeEventListener(AI_LEARNING_EVENT, refresh);
+    try {
+      setModel(trainCompanyModel());
+    } catch {
+      refreshModel();
+    }
+    return () => {
+      window.removeEventListener(AI_LEARNING_EVENT, refresh);
+      window.removeEventListener(COMPANY_MODEL_EVENT, refreshModel);
+    };
   }, []);
 
   return (
@@ -53,10 +75,6 @@ export default function AiAssistantPage() {
           <Bot className="h-5 w-5" />
           شات AI السيستم
         </h1>
-        <p className="text-sm text-muted-foreground">
-          مساعد منفصل عن مساعد الحاويات — بيقرأ كل بيانات النظام، يحلّلها، ويتوقّع المبيعات والأرباح
-          والخسائر. لو اتربط OpenAI أو Hugging Face، الموديل بيصيغ الرد من حقائق النظام فقط.
-        </p>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
@@ -67,9 +85,27 @@ export default function AiAssistantPage() {
         </Card>
 
         <div className="space-y-4">
-          <LlmConnectionCard />
-          <TrainingBank />
-
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">موديل الشركة</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-1.5 text-[11px] text-muted-foreground">
+              {model.trainedAt > 0 && (
+                <p>آخر تدريب: {new Date(model.trainedAt).toLocaleString("ar-EG")}</p>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 w-full text-[11px]"
+                onClick={() => {
+                  setModel(trainCompanyModel(true));
+                  toast.success("تم إعادة تدريب فهرس الشركة");
+                }}
+              >
+                إعادة تدريب الفهرس
+              </Button>
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center gap-1.5 text-sm">
@@ -151,10 +187,6 @@ export default function AiAssistantPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-1 text-[11px] text-muted-foreground">
-              <p>
-                الفهرس بيتبني من فواتير البيع والشراء والمرتجعات والمخزون والعملاء والموردين والمنتجات
-                والشحنات — نفس مخازن النظام بدون قاعدة بيانات جديدة.
-              </p>
               {snapshotAt && <p>آخر بناء للفهرس: {new Date(snapshotAt).toLocaleString("ar-EG")}</p>}
             </CardContent>
           </Card>

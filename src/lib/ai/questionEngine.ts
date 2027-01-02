@@ -12,6 +12,7 @@ import { detectAnomalies, forecastSeries, monthLabelAr, projectProfit } from "@/
 import { learnedRoute } from "@/lib/ai/learning";
 import { normalizeAr } from "@/lib/ai/arabic";
 import { matchTrainingQuestion } from "@/lib/ai/trainingCorpus";
+import { classifyCompanyIntent, retrieveCompanyDocs, trainCompanyModel } from "@/lib/ai/companyModel";
 
 export { normalizeAr } from "@/lib/ai/arabic";
 
@@ -49,6 +50,13 @@ export type AnswerIntent =
   | "lookup_product"
   | "lookup_customer"
   | "lookup_supplier"
+  | "lookup_employee"
+  | "lookup_invoice"
+  | "hr_summary"
+  | "attendance"
+  | "leaves"
+  | "tasks"
+  | "treasury"
   | "overview"
   | "help"
   | "unknown";
@@ -118,6 +126,11 @@ const BAGS: Array<{ intent: AnswerIntent; words: string[]; weight: number }> = [
   { intent: "returns", words: ["مرتجع", "مرتجعات", "رجيع", "ارجاع", "ريتيرن", "ريتيرنز"], weight: 4 },
   { intent: "anomalies", words: ["شاذ", "غريب", "طفره", "هبوط مفاجئ", "ليه نزلت", "ليه زادت", "ارتفاع مفاجئ"], weight: 3 },
   { intent: "containers", words: ["حاويه", "حاويات", "شحنه", "شحنات", "تحميل", "كونتينر", "خطط التحميل"], weight: 4 },
+  { intent: "attendance", words: ["حضور", "انصراف", "بصمه", "بصمة", "مين حضر", "مين غايب", "الحضور النهارده", "الغياب"], weight: 6 },
+  { intent: "leaves", words: ["اجازه", "اجازات", "اذن", "اذونات", "مغادره"], weight: 5 },
+  { intent: "tasks", words: ["مهام", "مهمه", "تكليفات", "التاسكات"], weight: 5 },
+  { intent: "hr_summary", words: ["موظفين", "موظفينك", "الموظفين", "الموارد البشريه", "hr", "القوى العامله"], weight: 5 },
+  { intent: "treasury", words: ["خزينه", "الخزينه", "كاش", "سيوله", "وارد الخزينه", "pos"], weight: 5 },
   { intent: "sales_summary", words: ["مبيعات", "فواتير بيع", "ايرادات", "حجم البيع", "دخل البيع"], weight: 2 },
   { intent: "profit_summary", words: ["ربح", "ارباح", "خساره", "هامش", "مكسب", "صافي الربح"], weight: 2 },
   { intent: "overview", words: ["ملخص", "نظره عامه", "الوضع", "احوال", "الشركه", "عامل ايه", "ماشي ازاي", "تقرير عام"], weight: 3 },
@@ -144,6 +157,9 @@ export function detectIntent(question: string): { intent: AnswerIntent; confiden
 
   const trained = matchTrainingQuestion(q);
   if (trained) return trained;
+
+  const modeled = classifyCompanyIntent(q);
+  if (modeled) return modeled;
 
   const forecast = hasAny(q, FORECAST_HINTS);
   const profit = hasAny(q, PROFIT_HINTS);
@@ -192,17 +208,19 @@ function ensureSeries(history: Array<{ month: string; value: number }>, fallback
 type EntityHit =
   | { kind: "product"; row: ProductFact }
   | { kind: "customer"; row: PartyFact }
-  | { kind: "supplier"; row: PartyFact };
+  | { kind: "supplier"; row: PartyFact }
+  | { kind: "employee"; row: SystemSnapshot["employees"][number] }
+  | { kind: "invoice"; row: SystemSnapshot["sales"][number] };
 
 function findEntity(question: string, snap: SystemSnapshot): EntityHit | null {
   const q = normalizeAr(question);
-  if (q.length < 3) return null;
+  if (q.length < 2) return null;
   const scoreName = (name: string) => {
     const n = normalizeAr(name);
     if (!n || n.length < 2) return 0;
-    if (q.includes(n)) return n.length;
+    if (q.includes(n)) return n.length + 2;
     const parts = n.split(/\s+/).filter((w) => w.length > 2);
-    return parts.some((w) => q.includes(w)) ? 4 : 0;
+    return parts.filter((w) => q.includes(w)).length * 4;
   };
   let best: { hit: EntityHit; score: number } | null = null;
   const consider = (score: number, hit: EntityHit) => {
@@ -215,7 +233,88 @@ function findEntity(question: string, snap: SystemSnapshot): EntityHit | null {
   });
   for (const c of snap.customers) consider(scoreName(c.name), { kind: "customer", row: c });
   for (const s of snap.suppliers) consider(scoreName(s.name), { kind: "supplier", row: s });
+  for (const e of snap.employees) {
+    consider(scoreName(e.name) || (e.id && q.includes(normalizeAr(e.id)) ? 8 : 0), { kind: "employee", row: e });
+  }
+  for (const inv of snap.sales) {
+    const id = normalizeAr(inv.id);
+    if (id && q.includes(id)) consider(12, { kind: "invoice", row: inv });
+  }
   return best?.hit ?? null;
+}
+
+const SEARCH_STOP = new Set([
+  "ايه",
+  "اي",
+  "كام",
+  "فين",
+  "عن",
+  "من",
+  "في",
+  "علي",
+  "الي",
+  "هل",
+  "عايز",
+  "عاوز",
+  "قولي",
+  "قلي",
+  "عايزه",
+  "بيانات",
+  "معلومه",
+  "معلومات",
+  "السيستم",
+  "سيستم",
+  "النظام",
+]);
+
+function retrieveFacts(question: string, snap: SystemSnapshot): Array<{ line: string; source: string }> {
+  const q = normalizeAr(question);
+  const tokens = q.split(/\s+/).filter((w) => w.length >= 2 && !SEARCH_STOP.has(w));
+  if (!tokens.length) return [];
+  const hits: Array<{ line: string; source: string; score: number }> = [];
+  const add = (text: string, source: string) => {
+    const n = normalizeAr(text);
+    const score = tokens.reduce((a, t) => a + (n.includes(t) ? t.length : 0), 0);
+    if (score >= 4) hits.push({ line: text, source, score });
+  };
+  add(
+    `${snap.companyName}: مبيعات ${EGP(snap.totals.salesTotal)} · ربح ${EGP(snap.totals.grossProfit)} · مخزون ${EGP(snap.totals.stockValue)}`,
+    "ملخص الشركة",
+  );
+  for (const p of snap.products.slice(0, 80)) {
+    add(`منتج «${p.name}» (${p.sku}): مبيع ${NUM(p.qtySold)} · إيراد ${EGP(p.revenue)} · رصيد ${NUM(p.stockQty)}`, "المنتجات");
+  }
+  for (const c of snap.customers.slice(0, 40)) {
+    add(`عميل «${c.name}»: فواتير ${NUM(c.invoices)} · إجمالي ${EGP(c.total)} · متبقي ${EGP(c.due)}`, "العملاء");
+  }
+  for (const s of snap.suppliers.slice(0, 40)) {
+    add(`مورد «${s.name}»: فواتير ${NUM(s.invoices)} · إجمالي ${EGP(s.total)} · متبقي ${EGP(s.due)}`, "الموردين");
+  }
+  for (const e of snap.employees ?? []) {
+    add(`موظف «${e.name}» (${e.id}): ${e.position} · ${e.department} · الحالة ${e.status || "—"}`, "الموظفين");
+  }
+  for (const a of snap.attendanceToday ?? []) {
+    add(`حضور اليوم «${a.name}»: دخول ${a.checkIn || "—"} · خروج ${a.checkOut || "—"} · ${a.location || a.status}`, "الحضور");
+  }
+  for (const t of snap.tasks ?? []) {
+    add(`مهمة «${t.title}» (${t.id}): ${t.assigneeName || "بدون مسؤول"} · ${t.status} · استحقاق ${t.dueDate || "—"}`, "المهام");
+  }
+  for (const l of (snap.leaves ?? []).slice(0, 20)) {
+    add(`إجازة «${l.employeeName}»: ${l.type} من ${l.from} إلى ${l.to} · ${l.status}`, "الإجازات");
+  }
+  for (const inv of snap.sales.slice(-30)) {
+    add(`فاتورة بيع ${inv.id} · ${inv.customer} · ${EGP(inv.total)} · ${inv.date} · متبقي ${EGP(inv.due)}`, "فواتير البيع");
+  }
+  hits.sort((a, b) => b.score - a.score);
+  const seen = new Set<string>();
+  const out: Array<{ line: string; source: string }> = [];
+  for (const h of hits) {
+    if (seen.has(h.line)) continue;
+    seen.add(h.line);
+    out.push({ line: h.line, source: h.source });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 /* ============================== الأدوات ============================== */
@@ -292,14 +391,25 @@ export function answerQuestion(question: string, snapshot?: SystemSnapshot): Ans
         ? "lookup_product"
         : entity.kind === "customer"
           ? "lookup_customer"
-          : "lookup_supplier";
-    confidence = 78;
+          : entity.kind === "supplier"
+            ? "lookup_supplier"
+            : entity.kind === "employee"
+              ? "lookup_employee"
+              : "lookup_invoice";
+    confidence = 82;
   }
   const t = snap.totals;
   const salesHistory = ensureSeries(snap.monthly.sales, t.salesTotal);
   const profitHistory = ensureSeries(snap.monthly.profit, t.grossProfit);
   const purchaseHistory = ensureSeries(snap.monthly.purchases, t.purchasesTotal);
-  const noData = t.salesCount === 0 && t.purchasesCount === 0 && t.productCount === 0;
+  const noData =
+    t.salesCount === 0 &&
+    t.purchasesCount === 0 &&
+    t.productCount === 0 &&
+    (snap.products?.length ?? 0) === 0 &&
+    (snap.customers?.length ?? 0) === 0 &&
+    (snap.employees?.length ?? 0) === 0 &&
+    (snap.tasks?.length ?? 0) === 0;
 
   if (noData) {
     return {
@@ -737,18 +847,150 @@ export function answerQuestion(question: string, snapshot?: SystemSnapshot): Ans
       };
     }
 
+    case "lookup_employee": {
+      const e = entity?.kind === "employee" ? entity.row : snap.employees[0];
+      if (!e) return { intent, text: "مفيش موظف مطابق للسؤال.", confidence, sources: ["الموظفين"] };
+      const att = snap.attendanceToday.find((a) => a.employeeId === e.id || a.name === e.name);
+      return {
+        intent,
+        text: `الموظف «${e.name}» (${e.id}): ${e.position || "بدون مسمى"} في ${e.department || "بدون قسم"} — الحالة ${e.status || "—"}.`,
+        bullets: [
+          e.phone ? `الهاتف: ${e.phone}` : "",
+          e.salary ? `الراتب المسجّل: ${e.salary}` : "",
+          att
+            ? `حضور اليوم: دخول ${att.checkIn || "—"} · خروج ${att.checkOut || "—"}`
+            : "مفيش بصمة مسجّلة لليوم ده.",
+        ].filter(Boolean),
+        followUps: ["مين حضر النهاردة؟", "إيه ملخص الموظفين؟"],
+        confidence,
+        sources: ["الموظفين", "الحضور"],
+      };
+    }
+
+    case "lookup_invoice": {
+      const inv = entity?.kind === "invoice" ? entity.row : snap.sales[0];
+      if (!inv) return { intent, text: "مفيش فاتورة مطابقة.", confidence, sources: ["فواتير البيع"] };
+      return {
+        intent,
+        text: `فاتورة ${inv.id} للعميل «${inv.customer}» بتاريخ ${inv.date}: الإجمالي ${EGP(inv.total)}، المسدد ${EGP(inv.paid)} والمتبقي ${EGP(inv.due)}.`,
+        bullets: [
+          `الحالة: ${inv.status || "—"} · ${inv.isReturn ? "مرتجع" : "بيع"}`,
+          `عدد الأصناف: ${NUM(inv.itemCount)} · الربح المحسوب: ${EGP(inv.profit)}`,
+        ],
+        table: inv.lines.length
+          ? {
+              title: "بنود الفاتورة",
+              columns: ["الصنف", "SKU", "الكمية", "الإجمالي"],
+              rows: inv.lines.slice(0, 20).map((l) => [l.name, l.sku, NUM(l.qty), EGP(l.total)]),
+            }
+          : undefined,
+        followUps: ["مين عليه مديونية؟", "إيه إجمالي المبيعات؟"],
+        confidence,
+        sources: ["فواتير البيع"],
+      };
+    }
+
+    case "hr_summary": {
+      const active = snap.employees.filter((e) => !e.status || e.status === "active").length;
+      return {
+        intent,
+        text: `عدد الموظفين ${NUM(snap.employees.length)} (نشط ${NUM(active)}). حضور اليوم ${NUM(snap.attendanceToday.length)} · إجازات مسجّلة ${NUM(snap.leaves.length)} · مهام ${NUM(snap.tasks.length)}.`,
+        table: snap.employees.length
+          ? {
+              title: "الموظفون",
+              columns: ["الاسم", "الكود", "القسم", "المسمى", "الحالة"],
+              rows: snap.employees.slice(0, 20).map((e) => [e.name, e.id, e.department, e.position, e.status || "—"]),
+            }
+          : undefined,
+        followUps: ["مين حضر النهاردة؟", "إيه الإجازات؟"],
+        confidence,
+        sources: ["الموظفين", "الحضور", "الإجازات", "المهام"],
+      };
+    }
+
+    case "attendance": {
+      const present = snap.attendanceToday.filter((a) => a.checkIn && a.checkIn !== "-");
+      const out = present.filter((a) => a.checkOut && a.checkOut !== "-");
+      return {
+        intent,
+        text: snap.attendanceToday.length
+          ? `حضور اليوم ${NUM(present.length)} من أصل ${NUM(snap.employees.length || snap.attendanceToday.length)} · انصرف ${NUM(out.length)}.`
+          : "مفيش سجلات حضور لليوم ده.",
+        table: snap.attendanceToday.length
+          ? {
+              title: "حضور اليوم",
+              columns: ["الموظف", "دخول", "خروج", "المكان"],
+              rows: snap.attendanceToday.map((a) => [a.name, a.checkIn || "—", a.checkOut || "—", a.location || "—"]),
+            }
+          : undefined,
+        followUps: ["إيه ملخص الموظفين؟", "مين في إجازة؟"],
+        confidence,
+        sources: ["الحضور"],
+      };
+    }
+
+    case "leaves": {
+      const pending = snap.leaves.filter((l) => l.status === "pending");
+      return {
+        intent,
+        text: snap.leaves.length
+          ? `مسجّل ${NUM(snap.leaves.length)} طلب إجازة/إذن، منها ${NUM(pending.length)} قيد الموافقة.`
+          : "مفيش إجازات مسجّلة.",
+        table: snap.leaves.length
+          ? {
+              title: "الإجازات",
+              columns: ["الموظف", "النوع", "من", "إلى", "الأيام", "الحالة"],
+              rows: snap.leaves.slice(0, 20).map((l) => [l.employeeName, l.type, l.from, l.to, NUM(l.days), l.status]),
+            }
+          : undefined,
+        followUps: ["إيه ملخص الموظفين؟", "مين حضر النهاردة؟"],
+        confidence,
+        sources: ["الإجازات"],
+      };
+    }
+
+    case "tasks": {
+      const open = snap.tasks.filter((t) => t.status !== "completed");
+      return {
+        intent,
+        text: snap.tasks.length
+          ? `${NUM(snap.tasks.length)} مهمة، منها ${NUM(open.length)} لسه مفتوحة.`
+          : "مفيش مهام مسجّلة.",
+        table: snap.tasks.length
+          ? {
+              title: "المهام",
+              columns: ["الكود", "العنوان", "المسؤول", "الحالة", "الاستحقاق"],
+              rows: snap.tasks.slice(0, 20).map((t) => [t.id, t.title, t.assigneeName || "—", t.status, t.dueDate || "—"]),
+            }
+          : undefined,
+        followUps: ["إيه ملخص الموظفين؟", "إيه ملخص الشركة؟"],
+        confidence,
+        sources: ["المهام"],
+      };
+    }
+
+    case "treasury": {
+      return {
+        intent,
+        text: `وارد الخزينة ${EGP(snap.treasury.total)} من ${NUM(snap.treasury.count)} حركة. فواتير نقاط البيع ${NUM(snap.posCount)} · تحصيل الفواتير ${EGP(t.collections)}.`,
+        bullets: [`المسدد من فواتير البيع: ${EGP(t.salesPaid)} · المتبقي على العملاء: ${EGP(t.receivable)}`],
+        followUps: ["مين عليه مديونية؟", "إيه إجمالي المبيعات؟"],
+        confidence,
+        sources: ["الخزينة", "نقاط البيع", "فواتير البيع"],
+      };
+    }
+
     case "help": {
       return {
         intent,
-        text: "أنا مساعد السيستم — بقرأ بيانات النظام الفعلية وبحلّلها. اسألني بالعامية عادي. متدرّب مسبقاً على أكثر من ألف سؤال شائع عن الشركة.",
+        text: `أنا مساعد ${snap.companyName || "السيستم"} — بقرأ البيانات الفعلية وأجاوب بالأرقام. اسأل بالعامية عن أي حاجة: مبيعات، مخزون، موظفين، حضور، مهام، خزينة.`,
         bullets: [
-          "المبيعات والأرباح والهوامش وأي فترة",
-          "توقع المبيعات والأرباح والخسائر للشهور القادمة مع نسبة ثقة",
-          "أفضل وأقل المنتجات، أكبر العملاء والموردين",
-          "المديونيات والمستحقات والتحصيل",
-          "المخزون وقيمته والأصناف الناقصة والراكدة",
-          "المرتجعات والشهور الشاذة وأسباب الارتفاع والانخفاض",
-          "بنك أسئلة جاهز: اضغط أي سؤال من القائمة الجانبية وأنا هجاوب من أرقام النظام",
+          "المبيعات والأرباح والمديونيات والعملاء",
+          "المخزون والأصناف الناقصة والراكدة",
+          "المشتريات والموردين والمرتجعات",
+          "الموظفين والحضور اليوم والإجازات والمهام",
+          "الخزينة ونقاط البيع والحاويات",
+          "توقع المبيعات والأرباح من حركة الفواتير",
         ],
         followUps: ["إيه ملخص الشركة؟", "توقع أرباح 3 شهور", "إيه الأصناف الناقصة؟"],
         confidence: 96,
@@ -758,24 +1000,43 @@ export function answerQuestion(question: string, snapshot?: SystemSnapshot): Ans
 
     case "overview":
     default: {
+      if (intent === "unknown") {
+        try {
+          trainCompanyModel();
+        } catch {
+          /* الموديل اختياري */
+        }
+        const modelHits = retrieveCompanyDocs(question);
+        const hits = modelHits.length
+          ? modelHits.map((h) => ({ line: h.text, source: h.source }))
+          : retrieveFacts(question, snap);
+        if (hits.length) {
+          return {
+            intent: "unknown",
+            text: `من بيانات «${snap.companyName}» لقيت الآتي بخصوص سؤالك:`,
+            bullets: hits.map((h) => h.line),
+            followUps: ["إيه ملخص الشركة؟", "مين حضر النهاردة؟", "إيه الأصناف الناقصة؟"],
+            confidence: 70,
+            sources: [...new Set(hits.map((h) => h.source))],
+          };
+        }
+      }
       const f = forecastSeries(salesHistory, 1);
       const answer: Answer = {
         intent: intent === "unknown" ? "overview" : "overview",
         text:
           intent === "unknown"
-            ? `فهمت سؤالك على إنه عن وضع السيستم. من البيانات الحالية: المبيعات ${EGP(
-                t.salesTotal
-              )}، الربح ${EGP(t.grossProfit)}، وقيمة المخزون ${EGP(
+            ? `ملخص «${snap.companyName}»: مبيعات ${EGP(t.salesTotal)}، ربح ${EGP(t.grossProfit)}، مخزون ${EGP(
                 t.stockValue
-              )}. لو قصدك حاجة أدق اكتبها زي «توقع أرباح 3 شهور» أو اسم منتج أو عميل.`
-            : `ملخص الشركة: مبيعات ${EGP(t.salesTotal)} بربح ${EGP(t.grossProfit)} (هامش ${PCT(
+              )}، موظفين ${NUM(snap.employees.length)}. اكتب اسم منتج أو عميل أو موظف وأجيبك من البيانات.`
+            : `ملخص ${snap.companyName}: مبيعات ${EGP(t.salesTotal)} بربح ${EGP(t.grossProfit)} (هامش ${PCT(
                 t.grossMarginPct
               )}).`,
         bullets: [
           `المشتريات ${EGP(t.purchasesTotal)} · المطلوب للموردين ${EGP(t.payable)}`,
           `المستحق على العملاء ${EGP(t.receivable)} · التحصيل ${EGP(t.collections)}`,
           `المخزون ${NUM(t.stockQty)} وحدة بقيمة ${EGP(t.stockValue)}`,
-          `${NUM(t.customerCount)} عميل · ${NUM(t.supplierCount)} مورد · ${NUM(t.productCount)} منتج`,
+          `${NUM(t.customerCount)} عميل · ${NUM(t.supplierCount)} مورد · ${NUM(t.productCount)} منتج · ${NUM(snap.employees?.length ?? 0)} موظف`,
           f.points.length ? `توقع مبيعات الشهر القادم ${EGP(f.points[0].value)} بثقة ${f.confidence}%` : "",
         ].filter(Boolean),
         chart: seriesChart("المبيعات والربح", salesHistory, f.points),

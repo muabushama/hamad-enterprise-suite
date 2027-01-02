@@ -437,7 +437,18 @@ export default {
       if (url.pathname.startsWith("/media/")) return await serveMedia(request, env, url);
       if (url.pathname === "/api/erp-migrate") return json({ ok: true, ready: true, backend: "cloudflare-do" });
       if (url.pathname === "/api/ai-chat") {
-        return fetch(new Request("https://eltemna-group.vercel.app/api/ai-chat", request));
+        const supabaseUrl = String(env.VITE_SUPABASE_URL || "https://zqaujjvipypanhushgjw.supabase.co").replace(/\/$/, "");
+        const key = String(env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
+        const headers = new Headers(request.headers);
+        if (key) {
+          headers.set("apikey", key);
+          headers.set("Authorization", `Bearer ${key}`);
+        }
+        return fetch(`${supabaseUrl}/functions/v1/ai-chat`, {
+          method: request.method,
+          headers,
+          body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+        });
       }
       return env.ASSETS.fetch(request);
     } catch (error) {
