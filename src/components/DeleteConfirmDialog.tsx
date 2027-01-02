@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,7 +12,7 @@ export const DELETE_CONFIRM_PASSWORD = "12345678";
 interface DeleteConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
   title?: string;
   description?: string;
   /** إن true يُطلب إدخال كلمة المرور قبل التنفيذ */
@@ -29,8 +29,12 @@ export function DeleteConfirmDialog({
 }: DeleteConfirmDialogProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
+    if (busy || lock.current) return;
+    lock.current = true;
     if (requirePassword) {
       if (password !== DELETE_CONFIRM_PASSWORD) {
         setError(true);
@@ -38,13 +42,20 @@ export function DeleteConfirmDialog({
         return;
       }
     }
-    onConfirm();
-    setPassword("");
-    setError(false);
-    onOpenChange(false);
+    setBusy(true);
+    try {
+      await onConfirm();
+      setPassword("");
+      setError(false);
+      onOpenChange(false);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
   };
 
   const handleClose = (v: boolean) => {
+    if (busy && !v) return;
     if (!v) {
       setPassword("");
       setError(false);
@@ -83,12 +94,12 @@ export function DeleteConfirmDialog({
           </div>
         )}
         <DialogFooter className="flex gap-2 sm:gap-2">
-          <Button variant="outline" onClick={() => handleClose(false)} className="flex-1">
+          <Button variant="outline" onClick={() => handleClose(false)} className="flex-1" disabled={busy}>
             إلغاء
           </Button>
-          <Button variant="destructive" onClick={handleConfirm} className="flex-1 gap-2">
+          <Button variant="destructive" onClick={() => void handleConfirm()} className="flex-1 gap-2" loading={busy} disabled={busy}>
             <Trash2 className="h-4 w-4" />
-            تأكيد الحذف
+            {busy ? "جاري الحذف…" : "تأكيد الحذف"}
           </Button>
         </DialogFooter>
       </DialogContent>

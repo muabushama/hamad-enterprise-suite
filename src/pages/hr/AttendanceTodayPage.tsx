@@ -16,6 +16,8 @@ import { DEFAULT_SHIFTS, loadShifts } from "@/lib/shiftsStorage";
 import { buildAttendanceSummaries, todayAttendanceCounts, type TodayAttendanceStatus } from "@/lib/attendanceBoard";
 import { EmployeeAttendanceCard } from "@/components/hr/EmployeeAttendanceCard";
 import { printTable } from "@/lib/printUtils";
+import { CardGridSkeleton, ErpHydrationGate } from "@/components/erp-loading";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
 
 const TITLES: Record<TodayAttendanceStatus, { title: string; subtitle: string }> = {
   present: { title: "حاضرون اليوم", subtitle: "كل من سجّل حضور اليوم مع تفاصيل الكرت والتايمر والمكان" },
@@ -99,8 +101,13 @@ export default function AttendanceTodayPage() {
     return `${r.name} ${r.department}`.includes(q);
   });
   const meta = TITLES[status] ?? TITLES.present;
+  const { status: loadStatus, retry } = useErpLoadState({
+    keys: ["erp_attendance_v2", "erp_employees_v1"],
+    hasRows: rows.length > 0,
+  });
 
   return (
+    <ErpHydrationGate status={loadStatus} onRetry={retry} skeleton={<CardGridSkeleton count={4} />}>
     <div className="space-y-6">
       <PageHeader
         title={meta.title}
@@ -161,5 +168,6 @@ export default function AttendanceTodayPage() {
         </div>
       )}
     </div>
+    </ErpHydrationGate>
   );
 }

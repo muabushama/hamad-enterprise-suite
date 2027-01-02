@@ -18,6 +18,10 @@ function catalog(id: string, name: string) {
   return { id, nameAr: name, supplierCodes: [], barcodes: [], unitPiece: "قطعة", saleMode: "final", showInSales: true };
 }
 
+function readDataset(key: string) {
+  return JSON.parse((peekCommitted(key) ?? localStorage.getItem(key)) || "[]") as Array<{ id: string }>;
+}
+
 beforeEach(() => {
   clearCommittedCache();
   localStorage.clear();
@@ -34,8 +38,7 @@ describe("server-authoritative cloud apply", () => {
         updated_at_ms: Date.now(),
       },
     ]);
-    const rows = JSON.parse(localStorage.getItem(CATALOG) || "[]") as Array<{ id: string }>;
-    expect(rows.map((row) => row.id)).toEqual(["CAT-NEW"]);
+    expect(readDataset(CATALOG).map((row) => row.id)).toEqual(["CAT-NEW"]);
     expect(peekCommitted(CATALOG)).toContain("CAT-NEW");
   });
 
@@ -55,7 +58,7 @@ describe("server-authoritative cloud apply", () => {
         updated_at_ms: Date.now() - 10_000,
       },
     ]);
-    expect(JSON.parse(localStorage.getItem(CATALOG) || "[]").map((row: { id: string }) => row.id)).toEqual(["CAT-LOCAL"]);
+    expect(readDataset(CATALOG).map((row) => row.id)).toEqual(["CAT-LOCAL"]);
     expect(JSON.parse(localStorage.getItem("erp_cloud_sync_outbox_v1") || "{}")[CATALOG].kind).toBe("set");
   });
 
@@ -68,7 +71,7 @@ describe("server-authoritative cloud apply", () => {
         updated_at_ms: Date.now(),
       },
     ]);
-    expect(JSON.parse(localStorage.getItem(INVOICES) || "[]")).toEqual([]);
+    expect(readDataset(INVOICES)).toEqual([]);
   });
 
   it("does not resurrect a tombstoned id from local extras", () => {
@@ -85,12 +88,12 @@ describe("server-authoritative cloud apply", () => {
         updated_at_ms: Date.now(),
       },
     ]);
-    const ids = (JSON.parse(localStorage.getItem(INVOICES) || "[]") as Array<{ id: string }>).map((row) => row.id);
-    expect(ids).toEqual(["INV-KEEP"]);
+    expect(readDataset(INVOICES).map((row) => row.id)).toEqual(["INV-KEEP"]);
   });
 
   it("collects only outbox keys for upload", () => {
     localStorage.setItem(CATALOG, JSON.stringify([catalog("CAT-DISK", "على الجهاز")]));
+    localStorage.removeItem("erp_cloud_sync_outbox_v1");
     expect(collectLocalPushRows().some((row) => row.key === CATALOG)).toBe(false);
     localStorage.setItem(
       "erp_cloud_sync_outbox_v1",
@@ -128,7 +131,7 @@ describe("server-authoritative cloud apply", () => {
         updated_at_ms: Date.now() - 50,
       },
     ]);
-    expect(JSON.parse(localStorage.getItem(CATALOG) || "[]")[0].id).toBe("CAT-1");
+    expect(readDataset(CATALOG)[0].id).toBe("CAT-1");
     applyRemoteSyncRows([
       {
         storage_key: CATALOG,
@@ -136,7 +139,7 @@ describe("server-authoritative cloud apply", () => {
         updated_at_ms: Date.now() + 25,
       },
     ]);
-    expect(JSON.parse(localStorage.getItem(CATALOG) || "[]")[0].id).toBe("CAT-LIVE");
+    expect(readDataset(CATALOG)[0].id).toBe("CAT-LIVE");
   });
 
   it("writes restored durable keys without enqueueing the outbox", async () => {

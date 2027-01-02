@@ -1,4 +1,6 @@
 import { LucideIcon } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
 import { cn } from "@/lib/utils";
 import { statToneFor } from "@/lib/uiPalette";
 
@@ -13,7 +15,17 @@ interface StatCardProps {
 }
 
 export function StatCard({ title, value, change, changeType = "neutral", icon: Icon, iconColor, onClick }: StatCardProps) {
+  const { loading } = useErpLoadState();
   const tone = statToneFor(title);
+  if (loading) {
+    return (
+      <div className={cn("stat-card animate-fade-in space-y-3 p-4", tone.wrap)} aria-busy="true">
+        <Skeleton className="h-8 w-24" />
+        <Skeleton className="h-4 w-32" />
+        <Skeleton className="h-3 w-20" />
+      </div>
+    );
+  }
   return (
     <div
       className={cn(

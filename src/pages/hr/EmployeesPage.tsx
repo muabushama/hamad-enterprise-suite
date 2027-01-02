@@ -275,7 +275,7 @@ export default function EmployeesPage() {
           </Button>
         )}
         {isAdmin ? (
-          <Button variant="destructive" size="sm" onClick={() => void wipeHrForCleanTrial()} disabled={wipingHr}>
+          <Button variant="destructive" size="sm" onClick={() => void wipeHrForCleanTrial()} disabled={wipingHr} loading={wipingHr}>
             {wipingHr ? "جارٍ التصفير…" : "تصفير بيانات الموارد البشرية"}
           </Button>
         ) : null}
@@ -341,7 +341,9 @@ export default function EmployeesPage() {
       <DataTable
         columns={columns}
         data={listRows}
-        emptyMessage={loading ? "جارٍ جلب الموظفين…" : "لا توجد بيانات"}
+        emptyMessage="لا توجد بيانات"
+        status={listRows.length ? undefined : loadError ? "error" : loading ? "loading" : undefined}
+        onRetry={() => void retryLoad()}
         onRowClick={(row) => navigate(`/hr/employees/${row.id}`)}
       />
 

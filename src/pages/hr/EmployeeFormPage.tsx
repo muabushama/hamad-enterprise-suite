@@ -1236,7 +1236,7 @@ export default function EmployeeFormPage() {
       </FormCard>
 
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={() => void handleSave()} disabled={saving}>
+        <Button type="button" onClick={() => void handleSave()} disabled={saving} loading={saving}>
           {saving ? "جاري الحفظ…" : isNew ? "حفظ وإضافة" : "حفظ التعديلات"}
         </Button>
         <Button variant="outline" asChild>

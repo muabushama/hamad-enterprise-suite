@@ -47,7 +47,9 @@ import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
 import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
 import { assertSalesStockAvailable } from "@/lib/invoiceStockOps";
 import { posStockKey } from "@/lib/posLiveStock";
-import { broadcastPosStockRemaining, setPosSyncActive } from "@/lib/cloudSync";
+import { broadcastPosStockRemaining, ERP_CLOUD_SYNC_EVENT, setPosSyncActive } from "@/lib/cloudSync";
+import { ErpHydrationGate, PosSkeleton } from "@/components/erp-loading";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
 import { newHoldSessionId, rekeySessionHolds, releaseSessionHolds } from "@/lib/salesHoldStorage";
 import { formatMoney, linesToStored } from "@/lib/invoiceFormUtils";
 import {
@@ -153,6 +155,7 @@ export default function PosTerminalPage() {
   const [overpayAsk, setOverpayAsk] = useState<{ paid: number; due: number; andPrint: boolean } | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   const pendingCheckout = useRef<{ invoiceId: string; signature: string } | null>(null);
+  const checkoutLock = useRef(false);
 
   const cart = usePosSaleWorkspace({
     saleType,
@@ -172,13 +175,20 @@ export default function PosTerminalPage() {
     0,
   );
 
+  const { status, retry } = useErpLoadState({
+    keys: ["erp_pos_invoice_rows_v1", "erp_product_catalog_v1", "erp_inventory_v1", "erp_customers_v1"],
+    hasRows: invoices.length > 0,
+  });
+
   useEffect(() => {
     setPosSyncActive(true);
     const refresh = () => setInvoices(loadPosInvoiceRows());
     window.addEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     return () => {
       setPosSyncActive(false);
       window.removeEventListener(POS_INVOICES_UPDATED_EVENT, refresh);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
     };
   }, []);
 
@@ -218,7 +228,9 @@ export default function PosTerminalPage() {
   };
 
   const completeSale = async (andPrint = false, overpayChoice?: OverpaymentChoice) => {
-    if (checkoutBusy) return;
+    if (checkoutBusy || checkoutLock.current) return;
+    checkoutLock.current = true;
+    try {
     if (!cart.lines.length) {
       toast.error("أضف أصنافاً إلى السلة");
       return;
@@ -391,11 +403,15 @@ export default function PosTerminalPage() {
     setReviewInvoice(newInv);
     resetSale();
     cart.bumpStock();
+    } finally {
+      checkoutLock.current = false;
+    }
   };
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
 
   return (
+    <ErpHydrationGate status={status} onRetry={retry} skeleton={<PosSkeleton />}>
     <div className="space-y-4 pb-8">
       <PageHeader
         title="نقطة البيع POS"
@@ -456,10 +472,10 @@ export default function PosTerminalPage() {
         showDiscountApprovalHint
         footer={
           <div className="grid grid-cols-2 gap-2">
-            <Button className="h-12" onClick={() => void completeSale(false)} disabled={checkoutDisabled}>
+            <Button className="h-12" onClick={() => void completeSale(false)} disabled={checkoutDisabled} loading={checkoutBusy}>
               {checkoutBusy ? "جاري الإتمام..." : "إتمام البيع"}
             </Button>
-            <Button className="h-12" variant="secondary" onClick={() => void completeSale(true)} disabled={checkoutDisabled}>
+            <Button className="h-12" variant="secondary" onClick={() => void completeSale(true)} disabled={checkoutDisabled} loading={checkoutBusy}>
               <Printer className="ml-1 h-4 w-4" /> إتمام وطباعة
             </Button>
           </div>
@@ -517,5 +533,6 @@ export default function PosTerminalPage() {
         }}
       />
     </div>
+    </ErpHydrationGate>
   );
 }

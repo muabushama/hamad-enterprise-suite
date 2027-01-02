@@ -654,6 +654,8 @@ export default function PurchaseInvoicesPage() {
   const [invoices, setInvoices] = useState<PurchaseInvoiceRow[]>(() => loadPurchaseInvoiceRows());
   const invoicesHydrated = useRef(false);
   const applyingCloudInvoices = useRef(false);
+  const saveLock = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<PurchaseInvoiceRow | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
@@ -1031,6 +1033,10 @@ export default function PurchaseInvoicesPage() {
   ];
 
   const handleSave = () => {
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    try {
     const primaryId = form.supplierId || form.supplierIds[0];
     const supplier = suppliers.find((s) => s.id === primaryId);
     if (!supplier) {
@@ -1172,6 +1178,10 @@ export default function PurchaseInvoicesPage() {
     setPickerCategoryPath(undefined);
     setPickerProductKey("");
     if (isFormRoute) navigate(purchaseInvoicesListPath(sectionKind));
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   };
 
   const payMath = (row: PurchaseInvoiceRow, amount: number) => {
@@ -1510,7 +1520,7 @@ export default function PurchaseInvoicesPage() {
               </p>
             </div>
           </div>
-          <Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
+          <Button onClick={handleSave} loading={saving} disabled={saving}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
         </div>
         <div className="grid sm:grid-cols-3 gap-3 rounded-lg border p-3">
           <div>
@@ -3020,7 +3030,7 @@ export default function PurchaseInvoicesPage() {
             )}
             <div><Label>بيان (اختياري)</Label><Input value={form.statement} onChange={e => setForm({ ...form, statement: e.target.value })} placeholder="بيان يظهر في دفتر أستاذ المورد" /></div>
           </div>
-          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "إضافة"}</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave} loading={saving} disabled={saving}>{editItem ? "حفظ التعديلات" : "إضافة"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

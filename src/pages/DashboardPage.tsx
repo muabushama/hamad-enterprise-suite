@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { DashboardSkeleton, ErpHydrationGate } from "@/components/erp-loading";
+import { useErpDataRevision, useErpLoadState } from "@/hooks/useErpLoadState";
 import { useNavigate } from "react-router-dom";
 import { StatCard } from "@/components/StatCard";
 import { useAuth } from "@/hooks/useAuth";
@@ -49,6 +51,7 @@ export default function DashboardPage() {
   const { isHrPortal, hrStaffName } = useAuth();
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
   const [selectedShipment, setSelectedShipment] = useState<any>(null);
+  const revision = useErpDataRevision();
 
   const dashboardData = useMemo(() => {
     const invoices = loadSalesInvoiceRows();
@@ -87,7 +90,25 @@ export default function DashboardPage() {
       employeeCount: employees.length,
       recentShipments: Array.isArray(shipments) ? shipments.slice(0, 5) : [],
     };
-  }, []);
+  }, [revision]);
+
+  const { status, retry } = useErpLoadState({
+    keys: [
+      "erp_sales_invoice_rows_v1",
+      "erp_purchase_invoice_rows_v1",
+      "erp_inventory_v1",
+      "erp_customers_v1",
+      "erp_employees_v1",
+      "erp_shipments_v1",
+      "erp_journal_entries_v3",
+    ],
+    hasRows:
+      dashboardData.invoices.length > 0 ||
+      dashboardData.productCount > 0 ||
+      dashboardData.customerCount > 0 ||
+      dashboardData.employeeCount > 0 ||
+      dashboardData.recentShipments.length > 0,
+  });
 
   if (isHrPortal) {
     return (
@@ -141,6 +162,7 @@ export default function DashboardPage() {
   }
 
   return (
+    <ErpHydrationGate status={status} onRetry={retry} skeleton={<DashboardSkeleton />}>
     <div className="space-y-6">
       <PageHeader
         title="لوحة التحكم"
@@ -236,5 +258,6 @@ export default function DashboardPage() {
         </DialogContent>
       </Dialog>
     </div>
+    </ErpHydrationGate>
   );
 }

@@ -3,7 +3,7 @@ import { loadInventory } from "@/lib/inventoryStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import { productDeleteBlockers } from "@/lib/referenceGuards";
 import { addTombstoneIds, isIdTombstoned, stampChangedArrayItems, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
-import { peekCommitted } from "@/lib/erpCommittedCache";
+import { peekCommitted, putCommitted } from "@/lib/erpCommittedCache";
 
 const KEY = "erp_product_catalog_v1";
 const LAST_GOOD_KEY = "erp_product_catalog_last_good_v1";
@@ -1093,10 +1093,22 @@ export function purgeDefaultSeedCatalogFromStorage(): boolean {
       KEY,
       junk.flatMap((p) => [p.id, p.sku, p.warehouseSku].filter(Boolean) as string[]),
     );
-    const nativeSet = Storage.prototype.setItem;
-    const nativeRemove = Storage.prototype.removeItem;
-    if (next.length === 0) nativeRemove.call(localStorage, KEY);
-    else nativeSet.call(localStorage, KEY, JSON.stringify(next));
+    const json = JSON.stringify(next);
+    if (next.length === 0) {
+      putCommitted(KEY, "[]", Date.now(), "local");
+      try {
+        Storage.prototype.removeItem.call(localStorage, KEY);
+      } catch {
+        /* ignore */
+      }
+    } else {
+      putCommitted(KEY, json, Date.now(), "pending");
+      try {
+        Storage.prototype.removeItem.call(localStorage, KEY);
+      } catch {
+        /* ignore */
+      }
+    }
     persistLastGoodCatalog(next);
     try {
       window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));
@@ -1133,36 +1145,27 @@ export function mergeCatalogById(...lists: CatalogProduct[][]): CatalogProduct[]
 }
 
 function persistLastGoodCatalog(rows: CatalogProduct[]) {
-  if (typeof localStorage === "undefined" || !rows.length) return;
+  if (!rows.length) return;
   try {
-    const slim = rows.map((p) => {
-      const next = { ...p };
-      if (typeof next.imageUrl === "string" && next.imageUrl.startsWith("data:")) next.imageUrl = undefined;
-      if (typeof next.imageUrl2 === "string" && next.imageUrl2.startsWith("data:")) next.imageUrl2 = undefined;
-      return next;
-    });
-    Storage.prototype.setItem.call(localStorage, LAST_GOOD_KEY, JSON.stringify(slim));
+    putCommitted(KEY, JSON.stringify(rows), Date.now(), "pending");
   } catch {
-    /* ignore backup failures */
+    /* ignore */
   }
 }
 
 /** يسترجع الكتالوج من النسخة المحلية الأخيرة لو المفتاح الأساسي فاضي أو تالف */
 export function recoverCatalogFromLocalBackup(): CatalogProduct[] {
+  const mem = parseCatalogArray(peekCommitted(KEY));
   const primary = parseCatalogArray(typeof localStorage === "undefined" ? null : localStorage.getItem(KEY));
   const backup = parseCatalogArray(typeof localStorage === "undefined" ? null : localStorage.getItem(LAST_GOOD_KEY));
-  const merged = mergeCatalogById(backup, primary).filter(
+  const merged = mergeCatalogById(backup, primary, mem).filter(
     (p) => !isJunkDemoCatalogProduct(p) && !isIdTombstoned(KEY, p.id) && !isIdTombstoned(KEY, p.sku),
   );
   if (primary.length === 0 && backup.length > 0 && merged.length === 0) {
     return [];
   }
-  if (merged.length > primary.length) {
-    try {
-      Storage.prototype.setItem.call(localStorage, KEY, JSON.stringify(merged));
-    } catch {
-      /* quota — keep merged in memory via return */
-    }
+  if (merged.length) {
+    putCommitted(KEY, JSON.stringify(merged), Date.now(), mem.length ? "pending" : "local");
   }
   return merged;
 }
@@ -1170,17 +1173,16 @@ export function recoverCatalogFromLocalBackup(): CatalogProduct[] {
 /** التخزين الفاضي = قائمة فاضية. DEFAULT_CATALOG للاختبارات فقط */
 export function loadCatalog(_fallback: CatalogProduct[] = []): CatalogProduct[] {
   try {
-    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
-    const primary = parseCatalogArray(raw);
-    if (primary.length) return primary;
-    if (raw != null && (raw.trim() === "[]" || raw.trim() === "{}")) return [];
     const mem = peekCommitted(KEY);
-    if (mem != null && mem !== raw) {
+    if (mem != null) {
       const fromMem = parseCatalogArray(mem);
       if (fromMem.length) return fromMem;
       if (mem.trim() === "[]" || mem.trim() === "{}") return [];
     }
-    if (!raw) return recoverCatalogFromLocalBackup();
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
+    const primary = parseCatalogArray(raw);
+    if (primary.length) return primary;
+    if (raw != null && (raw.trim() === "[]" || raw.trim() === "{}") && mem != null) return [];
     return recoverCatalogFromLocalBackup();
   } catch {
     return recoverCatalogFromLocalBackup();
@@ -1218,7 +1220,9 @@ export function saveCatalog(rows: CatalogProduct[], opts?: { allowEmpty?: boolea
       /* ignore */
     }
   }
-  localStorage.setItem(KEY, JSON.stringify(stamped));
+  const json = JSON.stringify(stamped);
+  putCommitted(KEY, json, Date.now(), "pending");
+  localStorage.setItem(KEY, json);
   persistLastGoodCatalog(stamped);
   try {
     window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));

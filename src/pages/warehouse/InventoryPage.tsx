@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -82,8 +83,19 @@ export default function InventoryPage() {
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<InventoryItem | null>(null);
+  const persistReady = useRef(false);
 
   useEffect(() => {
+    const refresh = () => setItems(loadInventory());
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+  }, []);
+
+  useEffect(() => {
+    if (!persistReady.current) {
+      persistReady.current = true;
+      return;
+    }
     saveInventory(items);
   }, [items]);
 

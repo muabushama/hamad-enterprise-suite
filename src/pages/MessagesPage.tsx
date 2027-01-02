@@ -8,6 +8,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Send, Search, MessageSquarePlus, Check, CheckCheck, ArrowRight } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { format, isToday, isYesterday } from "date-fns";
 import { ar } from "date-fns/locale";
 import {
@@ -208,7 +209,17 @@ export default function MessagesPage() {
 
           <ScrollArea className="flex-1">
             {loading ? (
-              <p className="p-6 text-center text-sm text-muted-foreground">جاري التحميل…</p>
+              <div className="space-y-3 p-4" aria-busy="true">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <Skeleton className="h-11 w-11 rounded-full" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-4 w-2/3" />
+                      <Skeleton className="h-3 w-full" />
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : filteredConversations.length === 0 ? (
               <div className="p-8 text-center text-muted-foreground text-sm">
                 <MessageSquarePlus className="h-10 w-10 mx-auto mb-3 opacity-40" />

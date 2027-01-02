@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChartSkeleton, ErpHydrationGate, StatCardsSkeleton } from "@/components/erp-loading";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
+import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/StatCard";
@@ -56,13 +59,21 @@ export default function FinancialReportsPage() {
     syncMissingJournalsFromDocuments();
     const bump = () => setTick((t) => t + 1);
     window.addEventListener(JOURNAL_UPDATED_EVENT, bump);
+    window.addEventListener(ERP_CLOUD_SYNC_EVENT, bump);
     bump();
-    return () => window.removeEventListener(JOURNAL_UPDATED_EVENT, bump);
+    return () => {
+      window.removeEventListener(JOURNAL_UPDATED_EVENT, bump);
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, bump);
+    };
   }, []);
   const entries = useMemo(
     () => getJournalEntries().filter((e) => e.status === "posted"),
     [tick]
   );
+  const { status, retry } = useErpLoadState({
+    keys: ["erp_journal_entries_v3", "erp_accounts_v3", "erp_sales_invoice_rows_v1", "erp_purchase_invoice_rows_v1"],
+    hasRows: entries.length > 0,
+  });
   const [openStatement, setOpenStatement] = useState<null | "financial_position" | "income">(null);
 
   // حركة الحسابات من القيود المرحّلة
@@ -239,6 +250,19 @@ export default function FinancialReportsPage() {
   ];
 
   return (
+    <ErpHydrationGate
+      status={status}
+      onRetry={retry}
+      skeleton={
+        <div className="space-y-4">
+          <StatCardsSkeleton count={4} />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <ChartSkeleton />
+            <ChartSkeleton />
+          </div>
+        </div>
+      }
+    >
     <div className="space-y-6">
       <PageHeader
         title="التقارير المالية"
@@ -454,5 +478,6 @@ export default function FinancialReportsPage() {
         </DialogContent>
       </Dialog>
     </div>
+    </ErpHydrationGate>
   );
 }

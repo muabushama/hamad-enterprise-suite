@@ -17,6 +17,9 @@ import {
   type JournalEntry, type JournalLine,
 } from "@/lib/journalEntries";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { ErpHydrationGate, StatCardsSkeleton, TableSkeleton } from "@/components/erp-loading";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
+import { useBusyAction } from "@/hooks/useBusyAction";
 import {
   isDateLocked,
   takeClosingSnapshot,
@@ -52,6 +55,11 @@ export default function JournalEntriesPage() {
   const [deleteJournalId, setDeleteJournalId] = useState<string | null>(null);
   const [lineIdxToRemove, setLineIdxToRemove] = useState<number | null>(null);
   const [party, setParty] = useState<{ type: "" | "customer" | "supplier"; id: string }>({ type: "", id: "" });
+  const { status, retry } = useErpLoadState({
+    keys: ["erp_journal_entries_v3", "erp_accounts_v3"],
+    hasRows: entries.length > 0,
+  });
+  const addBusy = useBusyAction();
   const customers = useMemo(() => loadCustomers(), []);
   const suppliers = useMemo(() => loadSuppliers(), []);
   const chartAccounts = useMemo(
@@ -126,6 +134,7 @@ export default function JournalEntriesPage() {
   };
 
   const handleAddEntry = () => {
+    void addBusy.run(() => {
     if (!newEntry.description) { toast.error("يرجى إدخال وصف القيد"); return; }
     const postingDate = new Date().toISOString().split("T")[0];
     if (isDateLocked(postingDate)) {
@@ -163,6 +172,7 @@ export default function JournalEntriesPage() {
     setParty({ type: "", id: "" });
     setNewEntry({ description: "", lines: [{ accountCode: "", accountName: "", debit: 0, credit: 0 }, { accountCode: "", accountName: "", debit: 0, credit: 0 }] });
     toast.success("تم إضافة القيد المحاسبي");
+    });
   };
 
   const handleDelete = (id: string) => {
@@ -200,6 +210,16 @@ export default function JournalEntriesPage() {
   };
 
   return (
+    <ErpHydrationGate
+      status={status}
+      onRetry={retry}
+      skeleton={
+        <div className="space-y-4">
+          <StatCardsSkeleton count={4} />
+          <TableSkeleton columns={8} rows={8} />
+        </div>
+      }
+    >
     <div className="space-y-6">
       <PageHeader
         title="القيود المحاسبية"
@@ -476,7 +496,7 @@ export default function JournalEntriesPage() {
               </div>
             </div>
           </div>
-          <DialogFooter><Button onClick={handleAddEntry}>ترحيل القيد</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleAddEntry} loading={addBusy.busy} disabled={addBusy.busy}>ترحيل القيد</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -511,5 +531,6 @@ export default function JournalEntriesPage() {
         }}
       />
     </div>
+    </ErpHydrationGate>
   );
 }

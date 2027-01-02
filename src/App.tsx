@@ -12,6 +12,7 @@ import LoginPage from "./pages/LoginPage";
 import HomeScreenPage from "./pages/HomeScreenPage";
 import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
 import { isMobileShellPath, isTemnaMobileApp } from "./lib/mobileAppShell";
+import { PageModuleSkeleton } from "@/components/erp-loading";
 
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -131,8 +132,8 @@ const queryClient = new QueryClient();
 
 function LazyFallback() {
   return (
-    <div className="flex min-h-[60vh] items-center justify-center text-sm text-muted-foreground">
-      جاري تحميل الوحدة…
+    <div className="p-4 sm:p-6">
+      <PageModuleSkeleton />
     </div>
   );
 }

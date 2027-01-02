@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useErpDataRevision } from "@/hooks/useErpLoadState";
 import { useParams } from "react-router-dom";
 import { PageHeader } from "@/components/PageHeader";
 import { DataTable } from "@/components/DataTable";
@@ -12,10 +13,11 @@ import { supplierBalanceView } from "@/lib/partyBalanceDisplay";
 
 export default function SupplierLedgerPage() {
   const { id } = useParams();
-  const supplier = useMemo(() => loadSuppliers().find((s) => s.id === id), [id]);
+  const revision = useErpDataRevision();
+  const supplier = useMemo(() => loadSuppliers().find((s) => s.id === id), [id, revision]);
   const opening = supplier ? getSupplierOpening(supplier) : 0;
   const openingEgp = supplier ? getSupplierOpeningEgp(supplier) : 0;
-  const ledger = useMemo(() => buildPartyLedger("supplier", id || "", openingEgp), [id, openingEgp]);
+  const ledger = useMemo(() => buildPartyLedger("supplier", id || "", openingEgp), [id, openingEgp, revision]);
   const currency = supplier?.currency || "EGP";
   const closingFx = fromEGP(ledger.closing, currency);
   const openingView = supplierBalanceView(opening);

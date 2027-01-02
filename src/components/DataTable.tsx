@@ -4,8 +4,11 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
+import { ErpErrorState, ErpRefreshHint, TableSkeleton } from "@/components/erp-loading";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
 import { pushExcelSource, popExcelSource, type ExcelSource } from "@/lib/printUtils";
 import { colCell, colHead } from "@/lib/uiPalette";
+import type { ErpDataStatus } from "@/lib/erpDataStatus";
 
 export interface DataTableColumn {
   key: string;
@@ -25,6 +28,8 @@ interface DataTableProps {
   defaultSortKey?: string;
   defaultSortDir?: "asc" | "desc";
   onVisibleDataChange?: (rows: any[]) => void;
+  status?: ErpDataStatus;
+  onRetry?: () => void;
 }
 
 function rowKey(row: any, index: number) {
@@ -130,11 +135,16 @@ export function DataTable({
   defaultSortKey,
   defaultSortDir = "desc",
   onVisibleDataChange,
+  status,
+  onRetry,
 }: DataTableProps) {
   const sourceRef = useRef<ExcelSource | null>(null);
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [sortKey, setSortKey] = useState(defaultSortKey || "");
   const [sortDir, setSortDir] = useState<"asc" | "desc">(defaultSortDir);
+  const auto = useErpLoadState({ hasRows: data.length > 0 });
+  const loadStatus = status ?? auto.status;
+  const retry = onRetry ?? auto.retry;
 
   const columnSig = columns.map((c) => `${c.key}:${c.filter ?? ""}`).join("|");
   const visible = useMemo(
@@ -256,8 +266,17 @@ export function DataTable({
     </div>
   ) : null;
 
+  if (loadStatus === "loading") {
+    return <TableSkeleton columns={Math.max(columns.length, 3)} rows={8} />;
+  }
+
+  if (loadStatus === "error" && visible.length === 0) {
+    return <ErpErrorState onRetry={retry} message={auto.error} />;
+  }
+
   return (
     <>
+      <ErpRefreshHint show={loadStatus === "refreshing"} />
       {mobileFilters}
       <div className="space-y-3 md:hidden">
         {visible.length === 0 ? (

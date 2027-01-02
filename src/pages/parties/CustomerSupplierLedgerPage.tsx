@@ -18,7 +18,11 @@ export default function CustomerSupplierLedgerPage() {
   useEffect(() => {
     const refresh = () => setTick((t) => t + 1);
     window.addEventListener(JOURNAL_UPDATED_EVENT, refresh);
-    return () => window.removeEventListener(JOURNAL_UPDATED_EVENT, refresh);
+    window.addEventListener("erp-cloud-data-updated", refresh);
+    return () => {
+      window.removeEventListener(JOURNAL_UPDATED_EVENT, refresh);
+      window.removeEventListener("erp-cloud-data-updated", refresh);
+    };
   }, []);
 
   const row = useMemo(() => loadCustomerSuppliers().find((c) => c.id === id), [id, tick]);

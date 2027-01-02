@@ -1,5 +1,6 @@
 import { markSystemDataActive, hrResetAtMs } from "@/lib/systemDataBackup";
 import { parseTombstoneMap, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { peekCommitted } from "@/lib/erpCommittedCache";
 import { loadPurgedEmployeeIds, normalizePurgedId } from "@/lib/hrPurgedEmployees";
 import type { WorkLocation } from "@/lib/workLocationsStorage";
 
@@ -217,10 +218,10 @@ export function purgeDefaultSeedEmployeesFromStorage(): boolean {
     if (!Array.isArray(parsed)) return false;
     const next = stripDefaultSeedEmployees(parsed);
     if (next.length === parsed.length) return false;
-    const nativeSet = Storage.prototype.setItem;
-    const nativeRemove = Storage.prototype.removeItem;
-    if (next.length === 0) nativeRemove.call(localStorage, KEY);
-    else nativeSet.call(localStorage, KEY, JSON.stringify(next.map(normalizeSalaryField)));
+    const json = JSON.stringify(next.map(normalizeSalaryField));
+    employeesCacheRaw = undefined;
+    if (next.length === 0) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, json);
     if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
     return true;
   } catch {
@@ -234,7 +235,7 @@ let employeesCache: StoredEmployee[] = [];
 /** التخزين الفاضي = قائمة فاضية. الـ fallback التجريبي متعطل عشان ما يبوّظش البيانات أثناء التحميل */
 export function loadEmployees(_fallback: StoredEmployee[] = []): StoredEmployee[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = peekCommitted(KEY) ?? (typeof localStorage === "undefined" ? null : localStorage.getItem(KEY));
     if (raw === employeesCacheRaw) return employeesCache;
     employeesCacheRaw = raw;
     if (!raw) {

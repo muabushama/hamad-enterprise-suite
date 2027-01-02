@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { ChartSkeleton, ErpHydrationGate } from "@/components/erp-loading";
+import { useErpDataRevision, useErpLoadState } from "@/hooks/useErpLoadState";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buildProfitLossReport, buildPurchasesReport, buildSalesReport } from "@/lib/reportsEngine";
@@ -14,12 +16,27 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 export default function CommercialReportsPage() {
-  const pl = useMemo(() => buildProfitLossReport(), []);
-  const purchases = useMemo(() => buildPurchasesReport(), []);
-  const sales = useMemo(() => buildSalesReport(), []);
+  const revision = useErpDataRevision();
+  const pl = useMemo(() => buildProfitLossReport(), [revision]);
+  const purchases = useMemo(() => buildPurchasesReport(), [revision]);
+  const sales = useMemo(() => buildSalesReport(), [revision]);
+  const { status, retry } = useErpLoadState({
+    keys: ["erp_sales_invoice_rows_v1", "erp_purchase_invoice_rows_v1", "erp_journal_entries_v3"],
+    hasRows: sales.count > 0 || purchases.count > 0,
+  });
   const fmt = (n: number) => `${Math.round(n).toLocaleString("ar-EG")} ج.م`;
 
   return (
+    <ErpHydrationGate
+      status={status}
+      onRetry={retry}
+      skeleton={
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <ChartSkeleton />
+          <ChartSkeleton />
+        </div>
+      }
+    >
     <div className="space-y-6">
       <PageHeader
         title="تقارير المشتريات والمبيعات والأرباح"
@@ -97,5 +114,6 @@ export default function CommercialReportsPage() {
         </CardContent>
       </Card>
     </div>
+    </ErpHydrationGate>
   );
 }

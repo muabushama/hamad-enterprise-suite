@@ -229,6 +229,8 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   const [visibleInvoices, setVisibleInvoices] = useState<SalesInvoiceRow[]>(invoices);
   const invoicesHydrated = useRef(false);
   const applyingCloudInvoices = useRef(false);
+  const saveLock = useRef(false);
+  const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
   const [editItem, setEditItem] = useState<SalesInvoiceRow | null>(null);
   const [form, setForm] = useState({ ...emptyForm, salesperson: currentUserName });
@@ -723,6 +725,10 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
   };
 
   const handleSave = (overpayChoice?: OverpaymentChoice) => {
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    try {
     const customer = customers.find((c) => c.id === form.customerId);
     if (!customer) {
       toast.error("يرجى اختيار العميل من القائمة");
@@ -1053,6 +1059,10 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       );
     }
     closeForm();
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   };
 
   const openAdd = () => {
@@ -1423,7 +1433,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
               <p className="text-xs text-muted-foreground">صفحة كاملة لإدخال فاتورة البيع</p>
             </div>
           </div>
-          <Button onClick={() => handleSave()}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
+          <Button onClick={() => handleSave()} loading={saving} disabled={saving}>{editItem ? "حفظ التعديلات" : "إضافة الفاتورة"}</Button>
         </div>
         <InvoiceFormOverview
           invoiceId={editItem?.id || "يُنشأ عند الحفظ"}
@@ -1555,6 +1565,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           paidAmount={paidAmount}
           onPaidAmountChange={setPaidAmount}
           onFinish={() => handleSave()}
+          finishBusy={saving}
           finishLabel={editItem ? "إنهاء وحفظ التعديل" : "إنهاء الفاتورة وتسجيلها"}
           paymentMethod={paymentMethod}
           paymentMethodOptions={[

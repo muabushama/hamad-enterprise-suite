@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { StatCard } from "@/components/StatCard";
 import { DataTable } from "@/components/DataTable";
@@ -58,6 +58,8 @@ export default function TreasuryPage() {
   });
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteItem, setDeleteItem] = useState<TreasuryRow | null>(null);
+  const saveLock = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   const cashBalance = useMemo(() => {
     // يشمل الرصيد الافتتاحي + حركة القيود لحسابات النقدية (صندوق/بنوك)
@@ -158,6 +160,10 @@ export default function TreasuryPage() {
   };
 
   const handleSave = () => {
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    try {
     if (!form.description || !form.amount) { toast.error("يرجى ملء جميع الحقول"); return; }
     const amountNum = Number(form.amount);
     if (!Number.isFinite(amountNum) || amountNum <= 0) { toast.error("المبلغ غير صالح"); return; }
@@ -209,6 +215,10 @@ export default function TreasuryPage() {
     setOpen(false);
     setEditItem(null);
     setForm({ type: "وارد", description: "", amount: "", by: "", payVia: "bank" });
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
   };
 
   const openAdd = () => {
@@ -254,7 +264,7 @@ export default function TreasuryPage() {
             <div><Label>المبلغ</Label><Input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></div>
             <div><Label>بواسطة</Label><Input value={form.by} onChange={(e) => setForm({ ...form, by: e.target.value })} /></div>
           </div>
-          <DialogFooter><Button onClick={handleSave}>{editItem ? "حفظ التعديلات" : "تسجيل وترحيل"}</Button></DialogFooter>
+          <DialogFooter><Button onClick={handleSave} loading={saving} disabled={saving}>{editItem ? "حفظ التعديلات" : "تسجيل وترحيل"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

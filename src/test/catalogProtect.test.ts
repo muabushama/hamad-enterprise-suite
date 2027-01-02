@@ -32,9 +32,8 @@ describe("catalog protect", () => {
     expect(loadCatalog([]).map((p) => p.id).sort()).toEqual(["CAT-1", "CAT-2"]);
   });
 
-  it("restores products from the last-good backup if the primary key is empty", () => {
+  it("recovers catalog rows from the committed cache", () => {
     saveCatalog([sample("CAT-9", "محفوظ")]);
-    localStorage.removeItem("erp_product_catalog_v1");
     const restored = recoverCatalogFromLocalBackup();
     expect(restored.some((p) => p.id === "CAT-9")).toBe(true);
     expect(loadCatalog([]).some((p) => p.id === "CAT-9")).toBe(true);

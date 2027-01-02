@@ -1,4 +1,7 @@
 import "@testing-library/jest-dom";
+import { installStorageCloudBridge } from "@/lib/cloudSync";
+
+installStorageCloudBridge();
 
 Object.defineProperty(window, "matchMedia", {
   writable: true,

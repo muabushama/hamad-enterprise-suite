@@ -41,7 +41,8 @@ export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<Set
     }
     if (rows.length > 0) markSystemDataActive();
     const serialized = JSON.stringify(rows);
-    if (localStorage.getItem(key) === serialized) return;
+    const current = peekCommitted(key) ?? localStorage.getItem(key);
+    if (current === serialized) return;
     localStorage.setItem(key, serialized);
   }, [key, rows]);
 

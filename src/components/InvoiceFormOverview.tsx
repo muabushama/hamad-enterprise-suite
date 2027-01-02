@@ -219,6 +219,7 @@ export type InvoiceFormOverviewProps = {
   onPaymentMethodChange?: (v: string) => void;
   onFinish?: () => void;
   finishLabel?: string;
+  finishBusy?: boolean;
 
   lines: InvoiceLine[];
   onRemoveLine: (id: string) => void;
@@ -321,6 +322,7 @@ export function InvoiceFormOverview({
   onPaymentMethodChange,
   onFinish,
   finishLabel = "إنهاء الفاتورة",
+  finishBusy = false,
   lines,
   onRemoveLine,
   onPatchLine,
@@ -1467,7 +1469,7 @@ export function InvoiceFormOverview({
             })()}
           </p>
           {onFinish ? (
-            <Button type="button" className="w-full sm:w-auto" onClick={onFinish}>
+            <Button type="button" className="w-full sm:w-auto" onClick={onFinish} loading={finishBusy} disabled={finishBusy}>
               {finishLabel}
             </Button>
           ) : null}

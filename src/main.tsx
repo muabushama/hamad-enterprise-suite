@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import "./index.css";
 import { runAccountingDataMigration } from "@/lib/accountingDataMigration";
-import { initializeCloudSync } from "@/lib/cloudSync";
+import { initializeCloudSync, installStorageCloudBridge } from "@/lib/cloudSync";
 import { ensureFreshClientData } from "@/lib/systemDataBackup";
 import { ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { purgeSeedSerials } from "@/lib/serialsStorage";
@@ -124,6 +124,7 @@ window.addEventListener("erp-cloud-data-updated", (event) => {
   }
 });
 
+installStorageCloudBridge();
 bootLocalData();
 createRoot(document.getElementById("root")!).render(
   <AppErrorBoundary>

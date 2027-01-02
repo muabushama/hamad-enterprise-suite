@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { parseISO } from "date-fns";
 import { PageHeader } from "@/components/PageHeader";
+import { CardGridSkeleton } from "@/components/erp-loading";
+import { useErpLoadState } from "@/hooks/useErpLoadState";
 import { StatCard } from "@/components/StatCard";
 import { UserCheck, Clock, AlertTriangle, Coffee } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -178,6 +180,10 @@ export default function AttendancePage() {
   );
   const todayCounts = todayAttendanceCounts(summaryRows);
   const restDay = isAttendanceRestDay(todayIso);
+  const { loading: attendanceLoading } = useErpLoadState({
+    keys: ["erp_attendance_v2", "erp_employees_v1"],
+    hasRows: employees.length > 0 || attendance.length > 0,
+  });
   const workingForce = Math.max(0, todayCounts.workforce - todayCounts.restCount);
   const presentPct = workingForce ? Math.round((todayCounts.presentCount / workingForce) * 100) : 0;
   const latePct = workingForce ? Math.round((todayCounts.lateCount / workingForce) * 100) : 0;
@@ -661,7 +667,7 @@ export default function AttendancePage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button className="bg-blue-700 hover:bg-blue-800" onClick={handleSelfCheckIn} disabled={Boolean(myOpen) || punchBusy}>
+              <Button className="bg-blue-700 hover:bg-blue-800" onClick={handleSelfCheckIn} disabled={Boolean(myOpen) || punchBusy} loading={punchBusy}>
                 {punchBusy ? "جاري تحديد الموقع..." : "تسجيل حضور الآن"}
               </Button>
               <Button
@@ -676,7 +682,7 @@ export default function AttendancePage() {
                 <Coffee className="h-4 w-4" />
                 {isOnBreak(myOpen?.breaks) ? "إنهاء الراحة" : "راحة"}
               </Button>
-              <Button variant="outline" onClick={handleSelfCheckOut} disabled={!myOpen || punchBusy}>
+              <Button variant="outline" onClick={handleSelfCheckOut} disabled={!myOpen || punchBusy} loading={punchBusy}>
                 {punchBusy ? "جاري التسجيل..." : "تسجيل انصراف الآن"}
               </Button>
             </div>
@@ -754,6 +760,9 @@ export default function AttendancePage() {
             </div>
           </div>
         </div>
+        {attendanceLoading ? (
+          <CardGridSkeleton count={4} />
+        ) : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {summaryRows.map((row) => (
             <EmployeeAttendanceCard
@@ -775,6 +784,7 @@ export default function AttendancePage() {
             />
           ))}
         </div>
+        )}
       </div>
       )}
 
