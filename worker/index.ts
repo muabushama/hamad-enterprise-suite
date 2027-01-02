@@ -438,11 +438,17 @@ export default {
       if (url.pathname === "/api/erp-migrate") return json({ ok: true, ready: true, backend: "cloudflare-do" });
       if (url.pathname === "/api/ai-chat") {
         const supabaseUrl = String(env.VITE_SUPABASE_URL || "https://zqaujjvipypanhushgjw.supabase.co").replace(/\/$/, "");
-        const key = String(env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
+        const publishable = String(env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
         const headers = new Headers(request.headers);
-        if (key) {
-          headers.set("apikey", key);
-          headers.set("Authorization", `Bearer ${key}`);
+        if (publishable) headers.set("apikey", publishable);
+        const incomingAuth = request.headers.get("Authorization") || "";
+        const incomingToken = incomingAuth.replace(/^Bearer\s+/i, "").trim();
+        if (publishable && incomingToken && incomingToken === publishable) {
+          headers.delete("Authorization");
+        } else if (incomingAuth) {
+          headers.set("Authorization", incomingAuth);
+        } else {
+          headers.delete("Authorization");
         }
         return fetch(`${supabaseUrl}/functions/v1/ai-chat`, {
           method: request.method,

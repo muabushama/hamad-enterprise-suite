@@ -2,6 +2,8 @@
  * طبقة المزوّد الهجينة: المحرك المحلي هو مصدر الأرقام دايماً،
  * والـLLM (OpenAI أو Hugging Face أو Gemini) يولّد صياغة الرد من الحقائق فقط.
  */
+import { getErpAccessToken } from "@/integrations/supabase/client";
+import { hydrateErpAccessToken } from "@/lib/erpAccessClient";
 import type { Answer } from "@/lib/ai/questionEngine";
 
 const STATUS_KEY = "erp_ai_provider_status_v1";
@@ -49,14 +51,17 @@ function aiChatUrl() {
   return `${base}/functions/v1/ai-chat`;
 }
 
-function aiChatHeaders(json = false): HeadersInit {
+function erpAccessBearer() {
+  return getErpAccessToken() || hydrateErpAccessToken({ resumeCloud: false })?.accessToken || "";
+}
+
+export function aiChatHeaders(json = false): Record<string, string> {
   const headers: Record<string, string> = {};
   if (json) headers["Content-Type"] = "application/json";
-  const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "").trim();
-  if (key) {
-    headers.apikey = key;
-    headers.Authorization = `Bearer ${key}`;
-  }
+  const publishable = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "").trim();
+  if (publishable) headers.apikey = publishable;
+  const access = erpAccessBearer();
+  if (access) headers.Authorization = `Bearer ${access}`;
   return headers;
 }
 
