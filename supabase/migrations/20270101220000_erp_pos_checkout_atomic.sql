@@ -231,6 +231,7 @@ RETURNS void
 LANGUAGE plpgsql
 SET search_path = public
 AS $$
+#variable_conflict use_column
 DECLARE
   qty numeric := 0;
   rec jsonb;
@@ -489,7 +490,6 @@ DECLARE
   pos_invoices jsonb;
   journals jsonb;
   treasury jsonb;
-  line jsonb;
   need_sku text;
   need_name text;
   need_qty numeric;
@@ -499,7 +499,7 @@ DECLARE
   base_qty numeric;
   side text;
   unit_name text;
-  rec jsonb;
+  rec record;
   cur_qty numeric;
   cur_a numeric;
   cur_b numeric;
@@ -508,7 +508,7 @@ DECLARE
   new_journals jsonb := '[]'::jsonb;
   ts_ms bigint := (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint;
   invoice jsonb := p_payload->'invoice';
-  invoice_id text;
+  v_invoice_id text;
   mv_id text;
   deducted int := 0;
   result jsonb;
@@ -528,8 +528,8 @@ BEGIN
   IF ws IS NULL OR idem IS NULL THEN
     RAISE EXCEPTION 'workspace and idempotency key required' USING ERRCODE = '22023';
   END IF;
-  invoice_id := nullif(invoice->>'id', '');
-  IF invoice_id IS NULL THEN
+  v_invoice_id := nullif(invoice->>'id', '');
+  IF v_invoice_id IS NULL THEN
     RAISE EXCEPTION 'invoice id required' USING ERRCODE = '22023';
   END IF;
 
@@ -543,7 +543,7 @@ BEGIN
 
   SELECT * INTO existing
   FROM public.erp_checkout_commits
-  WHERE workspace_id = ws AND invoice_id = invoice_id
+  WHERE workspace_id = ws AND invoice_id = v_invoice_id
   FOR UPDATE;
   IF FOUND THEN
     RETURN existing.response || jsonb_build_object('duplicate', true);
@@ -564,7 +564,7 @@ BEGIN
 
   IF EXISTS (
     SELECT 1 FROM jsonb_array_elements(movements) m
-    WHERE m.value->>'refType' = 'sales_invoice' AND m.value->>'refId' = invoice_id
+    WHERE m.value->>'refType' = 'sales_invoice' AND m.value->>'refId' = v_invoice_id
   ) THEN
     result := jsonb_build_object(
       'ok', true,
@@ -575,7 +575,7 @@ BEGIN
       'kv_rows', '[]'::jsonb
     );
     INSERT INTO public.erp_checkout_commits (workspace_id, idempotency_key, invoice_id, response)
-    VALUES (ws, idem, invoice_id, result)
+    VALUES (ws, idem, v_invoice_id, result)
     ON CONFLICT (workspace_id, idempotency_key) DO NOTHING;
     RETURN result;
   END IF;
@@ -661,14 +661,14 @@ BEGIN
     ));
 
     deducted := deducted + 1;
-    mv_id := 'SM-POS-' || invoice_id || '-' || deducted;
+    mv_id := 'SM-POS-' || v_invoice_id || '-' || deducted;
     new_movements := new_movements || jsonb_build_array(jsonb_build_object(
       'id', mv_id,
       'sku', need_sku,
       'productName', need_name,
       'date', COALESCE(invoice->>'date', CURRENT_DATE::text),
       'refType', 'sales_invoice',
-      'refId', invoice_id,
+      'refId', v_invoice_id,
       'qtyIn', 0,
       'qtyOut', need_qty,
       'updatedAtMs', ts_ms,
@@ -683,7 +683,7 @@ BEGIN
 
   -- Mark applied ids first so the movements trigger does not double-deduct.
   INSERT INTO public.erp_stock_applied_movements (workspace_id, movement_id, sku, qty_in, qty_out, ref_type, ref_id)
-  SELECT ws, m->>'id', m->>'sku', 0, COALESCE((m->>'qtyOut')::numeric, 0), 'sales_invoice', invoice_id
+  SELECT ws, m->>'id', m->>'sku', 0, COALESCE((m->>'qtyOut')::numeric, 0), 'sales_invoice', v_invoice_id
   FROM jsonb_array_elements(new_movements) m
   ON CONFLICT DO NOTHING;
 
@@ -724,7 +724,7 @@ BEGIN
   );
 
   INSERT INTO public.erp_checkout_commits (workspace_id, idempotency_key, invoice_id, response)
-  VALUES (ws, idem, invoice_id, result);
+  VALUES (ws, idem, v_invoice_id, result);
 
   RETURN result;
 END;

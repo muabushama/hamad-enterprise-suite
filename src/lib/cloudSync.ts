@@ -9,6 +9,13 @@ import {
   dropCommitted,
   putCommitted,
 } from "@/lib/erpCommittedCache";
+import {
+  KV_REVISION_KEY,
+  getKvRevision,
+  rebaseCommittedValue,
+  rememberKvRevision,
+  type KvCasResponse,
+} from "@/lib/kvCas";
 import { ERP_CLOUD_ORIGIN, ERP_SYNC_API_URL } from "@/lib/cloudEndpoints";
 import { HR_DIRECT_FLAG_KEY } from "@/lib/hrDirectKeys";
 import { EMPTY_ARRAY_KEYS, isPreservedWipeKey, listHrWipeKeys, HR_RESET_PUSH_KEY, GOOGLE_PAYROLL_RESET_PUSH_KEY, GOOGLE_PAYROLL_WIPE_KEYS, PRODUCT_WIPE_KEYS, PRODUCTS_RESET_PUSH_KEY, SYSTEM_DATA_WIPED_KEY } from "@/lib/systemDataBackup";
@@ -96,6 +103,7 @@ const EXCLUDED_KEYS = new Set([
   "erp_cloud_sync_meta_v1",
   "erp_cloud_sync_last_seen_v1",
   "erp_cloud_sync_outbox_v1",
+  KV_REVISION_KEY,
   AUTHORITY_EPOCH_KEY,
   "erp_cloudflare_migrated_v1",
   "erp_system_data_wiped",
@@ -123,7 +131,7 @@ const EXCLUDED_KEYS = new Set([
 ]);
 
 type SyncMeta = Record<string, number>;
-type SyncRow = { storage_key: string; value: string; updated_at_ms: number };
+type SyncRow = { storage_key: string; value: string; updated_at_ms: number; revision?: number };
 export type CloudSyncKvRow = SyncRow;
 type SyncBackend = "api" | "supabase" | "none";
 type PendingChange =
@@ -600,13 +608,40 @@ async function detectBackend(): Promise<SyncBackend> {
   return "supabase";
 }
 
-async function pushKeySupabase(key: string, value: string, updatedAtMs = Date.now()) {
+async function pushKeySupabase(key: string, value: string, updatedAtMs = Date.now()): Promise<SyncRow> {
   const saved = await pushKeysSupabase([{ key, value, updated_at_ms: updatedAtMs }]);
-  if (!saved.length) throw new Error(`supabase push failed for ${key}`);
+  if (saved.length) return saved[0];
+  throw new Error("erp_kv_cas_retry");
 }
 
-async function pushKeysSupabase(rows: Array<{ key: string; value: string; updated_at_ms: number }>): Promise<SyncRow[]> {
-  if (!rows.length) return [];
+function asCasRows(data: unknown): KvCasResponse {
+  if (!data || typeof data !== "object") return { ok: false, committed: [], conflicts: [] };
+  const body = data as KvCasResponse;
+  return {
+    ok: body.ok !== false,
+    committed: Array.isArray(body.committed) ? body.committed : [],
+    conflicts: Array.isArray(body.conflicts) ? body.conflicts : [],
+  };
+}
+
+function isMissingCasFunction(error: { message?: string; code?: string } | null): boolean {
+  const message = String(error?.message || "");
+  const code = String(error?.code || "");
+  if (code === "PGRST202" || code === "42883") return true;
+  return /Could not find the function[\s\S]*erp_kv_cas|function public\.erp_kv_cas.*does not exist/i.test(message);
+}
+
+function isMissingRevisionColumn(error: { message?: string; code?: string } | null): boolean {
+  const message = String(error?.message || "");
+  const code = String(error?.code || "");
+  return code === "42703" || code === "PGRST204" || /column.*revision|revision.*does not exist/i.test(message);
+}
+
+let kvSelectWithRevision = true;
+
+async function upsertKeysSupabaseLegacy(
+  rows: Array<{ key: string; value: string; updated_at_ms: number }>,
+): Promise<SyncRow[]> {
   const saved: SyncRow[] = [];
   const chunkSize = 20;
   for (let i = 0; i < rows.length; i += chunkSize) {
@@ -623,12 +658,80 @@ async function pushKeysSupabase(rows: Array<{ key: string; value: string; update
       .select("storage_key,value,updated_at_ms");
     if (error) throw error;
     saved.push(...((data || []) as SyncRow[]));
-    recordKvTraffic(
-      "push",
-      chunk.reduce((sum, row) => sum + String(row.storage_key).length + String(row.value || "").length, 0),
-    );
   }
   return saved;
+}
+
+async function casKeysSupabase(
+  rows: Array<{ key: string; value: string; updated_at_ms: number }>,
+): Promise<{ committed: SyncRow[]; remaining: Array<{ key: string; value: string; updated_at_ms: number }> }> {
+  let pending = rows.map((row) => ({ ...row }));
+  const committed: SyncRow[] = [];
+  for (let attempt = 0; attempt < 3 && pending.length; attempt += 1) {
+    const payload = pending.map((row) => ({
+      storage_key: row.key,
+      value: row.value,
+      expected_revision: getKvRevision(row.key),
+      updated_at_ms: row.updated_at_ms,
+    }));
+    const { data, error } = await db.rpc("erp_kv_cas", {
+      p_workspace: WORKSPACE_ID,
+      p_rows: payload,
+    });
+    if (error) throw error;
+    const result = asCasRows(data);
+    const tombs = readTombstones();
+    for (const row of result.committed || []) {
+      rememberKvRevision(row.storage_key, row.revision);
+      const local = pending.find((item) => item.key === row.storage_key);
+      if (local && local.value !== row.value) {
+        writeLocalProtected(row.storage_key, row.value);
+      }
+      committed.push({
+        storage_key: row.storage_key,
+        value: row.value,
+        updated_at_ms: Number(row.updated_at_ms) || Date.now(),
+        revision: row.revision,
+      });
+    }
+    const next: Array<{ key: string; value: string; updated_at_ms: number }> = [];
+    for (const conflict of result.conflicts || []) {
+      const local = pending.find((row) => row.key === conflict.storage_key);
+      if (!local) continue;
+      rememberKvRevision(conflict.storage_key, conflict.revision);
+      const rebased = rebaseCommittedValue(conflict.storage_key, conflict.value, local.value, tombs);
+      writeLocalProtected(conflict.storage_key, rebased);
+      if (rebased === conflict.value) {
+        clearPersistedChanges([conflict.storage_key]);
+        pushQueue.delete(conflict.storage_key);
+        continue;
+      }
+      const ts = Date.now();
+      persistSet(conflict.storage_key, rebased, ts);
+      pushQueue.set(conflict.storage_key, rebased);
+      next.push({ key: conflict.storage_key, value: rebased, updated_at_ms: ts });
+    }
+    pending = next;
+  }
+  return { committed, remaining: pending };
+}
+
+async function pushKeysSupabase(rows: Array<{ key: string; value: string; updated_at_ms: number }>): Promise<SyncRow[]> {
+  if (!rows.length) return [];
+  recordKvTraffic(
+    "push",
+    rows.reduce((sum, row) => sum + String(row.key).length + String(row.value || "").length, 0),
+  );
+  try {
+    const { committed, remaining } = await casKeysSupabase(rows);
+    if (remaining.length) scheduleFlush(250);
+    return committed;
+  } catch (error) {
+    if (isMissingCasFunction(error as { message?: string; code?: string })) {
+      return upsertKeysSupabaseLegacy(rows);
+    }
+    throw error;
+  }
 }
 
 async function pushKeyApi(key: string, value: string, updatedAtMs = Date.now()): Promise<SyncRow | null> {
@@ -680,8 +783,8 @@ async function removeKeyApi(key: string) {
 }
 
 async function pushKey(key: string, value: string, updatedAtMs = Date.now()): Promise<SyncRow | null> {
-  if (backend === "supabase") await pushKeySupabase(key, value, updatedAtMs);
-  else if (backend === "api") return pushKeyApi(key, value, updatedAtMs);
+  if (backend === "supabase") return pushKeySupabase(key, value, updatedAtMs);
+  if (backend === "api") return pushKeyApi(key, value, updatedAtMs);
   return null;
 }
 
@@ -722,23 +825,37 @@ async function fetchCloudVersion(): Promise<number> {
 async function fetchCloudRows(incremental = true, keys?: string[]): Promise<SyncRow[]> {
   const spec = buildCloudPullSpec(incremental, keys, readLastSeen());
   if (backend === "supabase") {
-    let query = db
-      .from("erp_sync_kv")
-      .select("storage_key,value,updated_at_ms")
-      .eq("workspace_id", WORKSPACE_ID);
+    const columns = kvSelectWithRevision ? "storage_key,value,updated_at_ms,revision" : "storage_key,value,updated_at_ms";
+    let query = db.from("erp_sync_kv").select(columns).eq("workspace_id", WORKSPACE_ID);
     if (spec.mode === "keys" && spec.keys?.length) {
       query = query.in("storage_key", spec.keys);
     } else if (spec.mode === "since" && spec.since) {
       query = query.gt("updated_at_ms", spec.since);
     }
-    const { data, error } = await query;
+    let { data, error } = await query;
+    if (error && kvSelectWithRevision && isMissingRevisionColumn(error)) {
+      kvSelectWithRevision = false;
+      query = db
+        .from("erp_sync_kv")
+        .select("storage_key,value,updated_at_ms")
+        .eq("workspace_id", WORKSPACE_ID);
+      if (spec.mode === "keys" && spec.keys?.length) {
+        query = query.in("storage_key", spec.keys);
+      } else if (spec.mode === "since" && spec.since) {
+        query = query.gt("updated_at_ms", spec.since);
+      }
+      ({ data, error } = await query);
+    }
     if (error) throw error;
     const rows = ((data || []) as SyncRow[])
       .filter((row) => shouldSyncKey(row.storage_key))
-      .map((row) => ({
-        ...row,
-        value: coerceSyncValue(row.value) ?? "",
-      }));
+      .map((row) => {
+        rememberKvRevision(row.storage_key, row.revision);
+        return {
+          ...row,
+          value: coerceSyncValue(row.value) ?? "",
+        };
+      });
     recordKvTraffic(
       "pull",
       rows.reduce((sum, row) => sum + String(row.storage_key).length + String(row.value || "").length, 0),
@@ -887,9 +1004,11 @@ async function flushQueues() {
           })),
         );
         bumpLastSeen(savedRows);
+        const savedKeys = new Set(savedRows.map((row) => row.storage_key));
         for (const row of savedRows) touchMeta(row.storage_key, Number(row.updated_at_ms) || Date.now());
-        clearPersistedChanges(batch.keys());
+        clearPersistedChanges(savedKeys);
         for (const [key, value] of batch) {
+          if (!savedKeys.has(key)) continue;
           committedKeys.add(key);
           markPushed(key, value);
           if (pushQueue.get(key) === value) pushQueue.delete(key);
@@ -938,9 +1057,12 @@ async function flushQueues() {
       markPushed(key, value);
       if (pushQueue.get(key) === value) pushQueue.delete(key);
     } catch (error) {
-      console.warn("[cloudSync] push failed", key, error);
-      pushQueue.set(key, value);
-      scheduleFlush(2000);
+      const retry = /erp_kv_cas_retry/.test(String((error as Error)?.message || error));
+      if (!retry) {
+        console.warn("[cloudSync] push failed", key, error);
+        pushQueue.set(key, value);
+      }
+      scheduleFlush(retry ? 250 : 2000);
     }
   }
   await broadcastCommittedKeys(committedKeys);
@@ -1434,6 +1556,7 @@ export function applyAuthoritativeSyncRows(rows: CloudSyncKvRow[]): boolean {
         changed = true;
       }
       meta[row.storage_key] = remoteTs;
+      rememberKvRevision(row.storage_key, row.revision);
       discardPending(row.storage_key);
     }
     writeMeta(meta);
@@ -1523,6 +1646,7 @@ export function adoptAuthoritativeCloudRows(rows: CloudSyncKvRow[]): boolean {
       }
       const ts = Number(row.updated_at_ms) || Date.now();
       meta[row.storage_key] = Math.max(meta[row.storage_key] || 0, ts);
+      rememberKvRevision(row.storage_key, row.revision);
     }
     writeMeta(meta);
     bumpLastSeen(rows);
@@ -1596,6 +1720,7 @@ function applyRemoteRows(rows: SyncRow[], _forceRemote = false): boolean {
       const markCursor = () => {
         cursorRows.push(row);
         meta[row.storage_key] = Math.max(remoteTs, localTs, pending?.updated_at_ms || 0);
+        rememberKvRevision(row.storage_key, row.revision);
       };
 
       if (isCloudWipeSentinel(remoteValue)) {
@@ -2323,6 +2448,7 @@ export async function pushAllLocalData(): Promise<void> {
       const savedRows = await pushKeysSupabase(pending);
       bumpLastSeen(savedRows);
       for (const row of savedRows) touchMeta(row.storage_key, Number(row.updated_at_ms) || Date.now());
+      clearPersistedChanges(savedRows.map((row) => row.storage_key));
       return;
     } catch (error) {
       console.warn("[cloudSync] supabase batch initial push failed", error);
