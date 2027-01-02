@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { documentToSqlRow, nestTree, rowToKvDocument, stripCredentialFields, CHILD_OWNED_KV_KEYS, KV_TABLE, PERIOD_BAG_KEYS, SINGLETON_KEYS } from "@/lib/db/mappers";
+import { documentToSqlRow, flattenWarehouseNodes, nestTree, nestWarehouseNodes, rowToKvDocument, stripCredentialFields, CHILD_OWNED_KV_KEYS, KV_TABLE, PERIOD_BAG_KEYS, SINGLETON_KEYS } from "@/lib/db/mappers";
 import { listSelect, moneyValue } from "@/lib/db/columns";
 import { hydrateAllSql } from "@/lib/db/hydrate";
 import { isBusinessDatasetKey } from "@/lib/erpStorage";
@@ -247,6 +247,33 @@ describe("relational data layer", () => {
     );
     expect(hold.session_id).toBe("H-1");
     expect(hold.sku).toBe("SKU-1");
+  });
+
+  it("flattens warehouse rooms into node rows", () => {
+    const nodes = flattenWarehouseNodes(
+      {
+        rooms: [
+          {
+            id: "R1",
+            name: "غرفة",
+            bays: [
+              {
+                id: "B1",
+                name: "باكية",
+                bayKind: "bay",
+                columns: [{ id: "C1", name: "عمود 1", slots: [{ id: "S1", name: "رف 1" }] }],
+              },
+            ],
+          },
+        ],
+      },
+      "WH-T",
+      "eltemna-group",
+    );
+    expect(nodes.map((n) => n.node_type)).toEqual(["room", "bay", "column", "shelf"]);
+    const nested = nestWarehouseNodes(nodes);
+    expect(nested[0].id).toBe("R1");
+    expect((nested[0].bays as Array<{ id: string }>)[0].id).toBe("B1");
   });
 
   it("parses Arabic decimals in moneyValue", () => {

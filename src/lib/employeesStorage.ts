@@ -268,7 +268,7 @@ function withoutPurgedEmployees(list: StoredEmployee[]): StoredEmployee[] {
   return list.filter((emp) => !purged.has(normalizePurgedId(emp?.id)));
 }
 
-export function saveEmployees(data: StoredEmployee[]): boolean {
+export async function saveEmployees(data: StoredEmployee[]): Promise<boolean> {
   employeesCacheRaw = undefined;
   if (data.length > 0) markSystemDataActive();
   try {
@@ -278,7 +278,7 @@ export function saveEmployees(data: StoredEmployee[]): boolean {
       KEY,
       stamped.flatMap((emp) => [emp.id, emp.salaryCode || ""]),
     );
-    void writeBusinessRaw(KEY, JSON.stringify(stamped));
+    await writeBusinessRaw(KEY, JSON.stringify(stamped));
     if (typeof window !== "undefined") window.dispatchEvent(new Event(ERP_EMPLOYEES_CHANGED_EVENT));
     return true;
   } catch {

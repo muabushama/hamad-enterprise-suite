@@ -127,11 +127,9 @@ export function saveAttendance(rows: StoredAttendanceRow[]) {
   rememberAttendanceFull(payload);
   const windowPayload = compactAttendanceValue(payload);
   const windowIds = syncValueRecordIds(windowPayload);
-  try {
-    void writeBusinessRaw(KEY, payload);
-  } catch {
+  void writeBusinessRaw(KEY, payload).catch(() => {
     /* quota — force compact window below */
-  }
+  });
   if (windowIds.some((id) => !syncValueRecordIds(readBusinessRaw(KEY)).includes(id))) {
     forceLocalStorageSet(KEY, windowPayload);
   }
@@ -155,7 +153,7 @@ export function saveAttendance(rows: StoredAttendanceRow[]) {
 export function persistAttendance(rows: StoredAttendanceRow[]) {
   pinLocalSyncKey(ATTENDANCE_KEY, 20_000);
   const stamped = saveAttendance(rows);
-  void writeBusinessRawAuthoritative(KEY, JSON.stringify(stamped)).catch(() => {});
+  return writeBusinessRawAuthoritative(KEY, JSON.stringify(stamped));
 }
 
 export async function persistAttendanceAndPush(rows: StoredAttendanceRow[], requiredIds: AttendanceId[] = []) {

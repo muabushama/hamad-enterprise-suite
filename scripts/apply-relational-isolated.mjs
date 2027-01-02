@@ -27,7 +27,7 @@ try {
   }
   const portOut = docker(["port", name, "5432"]);
   const port = Number(String(portOut.stdout).trim().split(":").pop());
-  const client = new Client({ host: "127.0.0.1", port, user: "postgres", password: "erp_cas_test", database: "erp_cas" });
+  const client = new Client({ host: "127.0.0.1", port, user: "postgres", password: "erp_cas_test", database: "erp_cas", ssl: false });
   await client.connect();
   const preamble = readFileSync("src/test/isolatedErpPostgres.ts", "utf8");
   // apply same preamble by importing is hard; copy from file via query in TS helper instead:

@@ -321,6 +321,15 @@ function applyRequiredFallbacks(
     const sessionId = firstNonEmpty(rec.sessionId, rec.session_id, rec.holdId, rec.cartId, rec.id);
     if (sessionId) row.session_id = sessionId;
   }
+  if ((table === "erp_sales_returns" || table === "erp_purchase_returns") && Array.isArray(rec.items) && rec.items[0]) {
+    const item = rec.items[0] as Record<string, unknown>;
+    if (!row.sku) row.sku = firstNonEmpty(rec.sku, item.sku, item.productId);
+    if (row.qty == null) row.qty = moneyValue(rec.qty ?? item.qty) ?? 0;
+    if (row.amount == null) {
+      row.amount = moneyValue(rec.amount ?? item.lineTotal ?? Number(item.qty || 0) * Number(item.price || item.unitPrice || 0)) ?? 0;
+    }
+    if (!row.invoice_id) row.invoice_id = firstNonEmpty(rec.invoiceId, rec.invoice_id);
+  }
 }
 
 function coerceColumn(table: string, col: string, value: unknown): unknown {
@@ -381,6 +390,13 @@ export function documentToSqlRow(
       extra[key] = value;
     }
   }
+  if (table === "erp_warehouses" && Array.isArray(rec.rooms)) {
+    extra.roomFloors = Object.fromEntries(
+      (rec.rooms as Record<string, unknown>[])
+        .map((room) => [String(room.id || ""), room.floor])
+        .filter((entry) => entry[0] && entry[1] != null && entry[1] !== ""),
+    );
+  }
   if (tableHas(table, "extra")) row.extra = extra;
   if (cols.has("code") && (row.code == null || row.code === "")) {
     const fallback = String(rec.code || rec.id || id || "").trim();
@@ -406,4 +422,106 @@ export function childrenOf(rec: Record<string, unknown>, fields: string[]): Reco
     if (Array.isArray(value)) return value as Record<string, unknown>[];
   }
   return [];
+}
+
+type WarehouseNodeSql = {
+  workspace_id: string;
+  id: string;
+  warehouse_id: string;
+  parent_id: string | null;
+  node_type: "room" | "bay" | "column" | "shelf" | "side";
+  name: string;
+  bay_kind: "bay" | "side" | null;
+  sort_order: number;
+};
+
+export function flattenWarehouseNodes(
+  rec: Record<string, unknown>,
+  warehouseId: string,
+  workspace: string,
+): WarehouseNodeSql[] {
+  const rooms = Array.isArray(rec.rooms) ? (rec.rooms as Record<string, unknown>[]) : [];
+  const out: WarehouseNodeSql[] = [];
+  const push = (
+    id: string,
+    parentId: string | null,
+    nodeType: WarehouseNodeSql["node_type"],
+    name: string,
+    sortOrder: number,
+    bayKind: WarehouseNodeSql["bay_kind"] = null,
+  ) => {
+    out.push({
+      workspace_id: workspace,
+      id,
+      warehouse_id: warehouseId,
+      parent_id: parentId,
+      node_type: nodeType,
+      name: String(name || "").trim() || id,
+      bay_kind: bayKind,
+      sort_order: sortOrder,
+    });
+  };
+  rooms.forEach((room, ri) => {
+    const roomId = String(room.id || `${warehouseId}-room-${ri + 1}`);
+    push(roomId, null, "room", String(room.name || ""), ri);
+    const bays = Array.isArray(room.bays) ? (room.bays as Record<string, unknown>[]) : [];
+    bays.forEach((bay, bi) => {
+      const bayId = String(bay.id || `${roomId}-bay-${bi + 1}`);
+      const kind = bay.bayKind === "side" || bay.bay_kind === "side" ? "side" : "bay";
+      push(bayId, roomId, kind === "side" ? "side" : "bay", String(bay.name || ""), bi, kind);
+      if (kind === "side") return;
+      const columns = Array.isArray(bay.columns) ? (bay.columns as Record<string, unknown>[]) : [];
+      columns.forEach((col, ci) => {
+        const colId = String(col.id || `${bayId}-col-${ci + 1}`);
+        push(colId, bayId, "column", String(col.name || ""), ci);
+        const slots = Array.isArray(col.slots) ? (col.slots as Record<string, unknown>[]) : [];
+        slots.forEach((slot, si) => {
+          const slotId = String(slot.id || `${colId}-sh-${si + 1}`);
+          push(slotId, colId, "shelf", String(slot.name || ""), si);
+        });
+      });
+    });
+  });
+  return out;
+}
+
+export function nestWarehouseNodes(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    const id = String(row.id || "");
+    if (!id) continue;
+    byId.set(id, { ...rowToKvDocument(row), children: [] as Record<string, unknown>[] });
+  }
+  const roots: Record<string, unknown>[] = [];
+  for (const node of byId.values()) {
+    const parentId = String(node.parentId || node.parent_id || "");
+    const parent = parentId ? byId.get(parentId) : undefined;
+    if (parent) (parent.children as Record<string, unknown>[]).push(node);
+    else roots.push(node);
+  }
+  const sortNodes = (list: Record<string, unknown>[]) =>
+    list.sort((a, b) => Number(a.sortOrder ?? a.sort_order ?? 0) - Number(b.sortOrder ?? b.sort_order ?? 0));
+  const toSlot = (node: Record<string, unknown>) => ({
+    id: String(node.id),
+    name: String(node.name || ""),
+    type: "number" as const,
+  });
+  const toColumn = (node: Record<string, unknown>) => ({
+    id: String(node.id),
+    name: String(node.name || ""),
+    slots: sortNodes((node.children as Record<string, unknown>[]) || []).map(toSlot),
+  });
+  const toBay = (node: Record<string, unknown>) => ({
+    id: String(node.id),
+    name: String(node.name || ""),
+    bayKind: (node.nodeType || node.node_type) === "side" || node.bayKind === "side" || node.bay_kind === "side" ? "side" : "bay",
+    columns: sortNodes((node.children as Record<string, unknown>[]) || []).map(toColumn),
+  });
+  return sortNodes(roots)
+    .filter((node) => String(node.nodeType || node.node_type) === "room")
+    .map((room) => ({
+      id: String(room.id),
+      name: String(room.name || ""),
+      bays: sortNodes((room.children as Record<string, unknown>[]) || []).map(toBay),
+    }));
 }

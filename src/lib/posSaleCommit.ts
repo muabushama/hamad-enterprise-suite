@@ -65,13 +65,13 @@ export function loadTreasuryTransactions(): TreasuryInboundRow[] {
 
 export function appendTreasuryInbound(row: TreasuryInboundRow) {
   const rows = loadTreasuryTransactions();
-  void writeBusinessRaw(TREASURY_TX_KEY, JSON.stringify([row, ...rows.filter((r) => r.id !== row.id)]));
+  return writeBusinessRaw(TREASURY_TX_KEY, JSON.stringify([row, ...rows.filter((r) => r.id !== row.id)]));
 }
 
-function persistPosInvoice(invoice: SalesInvoiceRow) {
+async function persistPosInvoice(invoice: SalesInvoiceRow) {
   const row = { ...invoice, channel: "pos" as const };
-  upsertPosInvoiceDoc(row);
-  upsertSalesInvoiceRow(row);
+  await upsertPosInvoiceDoc(row);
+  await upsertSalesInvoiceRow(row);
 }
 
 function unsignedJournal(
@@ -178,13 +178,13 @@ export function buildPosSaleAccounting(params: {
   return { journals, treasury };
 }
 
-export function commitPosSale(params: {
+export async function commitPosSale(params: {
   invoice: SalesInvoiceRow;
   items: InvoiceStockLine[];
   customer: { id: string; name: string };
-}): PosSaleCommitResult {
+}): Promise<PosSaleCommitResult> {
   assertPosStockLines(params.items);
-  persistPosInvoice(params.invoice);
+  await persistPosInvoice(params.invoice);
 
   const required = params.items.filter((it) => it.qty > 0).length;
   const already = getMovementsByRef(params.invoice.id, "sales_invoice").length > 0;
@@ -204,7 +204,7 @@ export function commitPosSale(params: {
   const payTo = payToFromMethod(params.invoice.paymentMethod);
 
   try {
-    createSalesInvoiceJournal({
+    await createSalesInvoiceJournal({
       invoiceId: params.invoice.id,
       customer: params.customer,
       subtotal: params.invoice.subtotal,
@@ -213,7 +213,7 @@ export function commitPosSale(params: {
       date: params.invoice.date,
       statement: params.invoice.statement,
     });
-    createCogsJournal({
+    await createCogsJournal({
       invoiceId: params.invoice.id,
       amount: cogsAmountForLines(params.items),
       date: params.invoice.date,
@@ -228,7 +228,7 @@ export function commitPosSale(params: {
   const paid = Math.max(0, Number(params.invoice.paidAmount) || 0);
   if (paid > 0) {
     try {
-      const receipt = upsertCustomerReceiptJournal({
+      const receipt = await upsertCustomerReceiptJournal({
         customer: params.customer,
         amount: paid,
         payTo,
@@ -240,7 +240,7 @@ export function commitPosSale(params: {
       });
       receiptPosted = Boolean(receipt);
       if (receipt) {
-        appendTreasuryInbound({
+        await appendTreasuryInbound({
           id: `TXN-${params.invoice.id}`,
           type: "وارد",
           description: `تحصيل فاتورة ${params.invoice.id}`,

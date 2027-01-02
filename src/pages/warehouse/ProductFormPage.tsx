@@ -487,7 +487,7 @@ export default function ProductFormPage() {
     toast.success("تم تعيين المورد الرئيسي");
   };
 
-  const save = () => {
+  const save = async () => {
     if (!p?.nameAr.trim()) {
       toast.error("اسم المنتج مطلوب");
       return;
@@ -679,7 +679,7 @@ export default function ProductFormPage() {
             product.openingQty = opening;
           }
         }
-        upsertCatalogProduct(product);
+        await upsertCatalogProduct(product);
 
         if (goToPlacement && opening > 0 && !hasBranchQty) {
           try {
@@ -718,7 +718,7 @@ export default function ProductFormPage() {
         );
       } else {
         product.pendingPlacement = false;
-        upsertCatalogProduct(product);
+        await upsertCatalogProduct(product);
         try {
           syncCatalogProductToInventory(product);
         } catch {

@@ -79,19 +79,19 @@ export function loadPosInvoiceRows(): PosInvoiceRow[] {
   }
 }
 
-export function savePosInvoiceRows(rows: PosInvoiceRow[]) {
+export async function savePosInvoiceRows(rows: PosInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
   const next = JSON.stringify(rows.map((r) => ({ ...r, channel: "pos" as const })));
   if (readBusinessRaw(KEY) === next) return;
-  void writeBusinessRaw(KEY, next);
+  await writeBusinessRaw(KEY, next);
   notifyPosInvoicesUpdated();
 }
 
-export function upsertPosInvoiceDoc(row: PosInvoiceRow) {
-  upsertSalesInvoiceDoc({ ...row, channel: "pos" });
+export async function upsertPosInvoiceDoc(row: PosInvoiceRow) {
+  await upsertSalesInvoiceDoc({ ...row, channel: "pos" });
   const rows = loadPosInvoiceRows();
   const next = [row, ...rows.filter((r) => r.id !== row.id)];
-  savePosInvoiceRows(next);
+  await savePosInvoiceRows(next);
 }
 
 export function posInvoiceAmount(row: Pick<PosInvoiceRow, "amount" | "subtotal" | "discount" | "tax">): number {

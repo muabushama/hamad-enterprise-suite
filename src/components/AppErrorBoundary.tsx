@@ -50,6 +50,11 @@ export class AppErrorBoundary extends Component<Props, State> {
         <p className="max-w-md text-sm text-muted-foreground">
           النظام ما اتقفلش. ارجع للحضور أو حدّث الصفحة.
         </p>
+        {this.state.error.message ? (
+          <p className="max-w-lg text-xs font-mono text-destructive/80 break-all" dir="ltr">
+            {this.state.error.message}
+          </p>
+        ) : null}
         <div className="flex flex-wrap justify-center gap-2">
           <Button onClick={() => this.setState({ error: null })}>إعادة المحاولة</Button>
           <Button variant="outline" onClick={() => (window.location.href = fallback)}>

@@ -145,7 +145,7 @@ export default function JournalEntriesPage() {
   };
 
   const handleAddEntry = () => {
-    void addBusy.run(() => {
+    void addBusy.run(async () => {
     if (!newEntry.description) { toast.error("يرجى إدخال وصف القيد"); return; }
     const postingDate = new Date().toISOString().split("T")[0];
     if (isDateLocked(postingDate)) {
@@ -162,7 +162,7 @@ export default function JournalEntriesPage() {
           ? suppliers.find((s) => s.id === party.id)?.name
           : undefined;
     try {
-      addJournalEntry({
+      await addJournalEntry({
         date: postingDate,
         description: newEntry.description,
         reference: "MANUAL",
@@ -187,13 +187,15 @@ export default function JournalEntriesPage() {
   };
 
   const handleDelete = (id: string) => {
-    try {
-      deleteJournalEntry(id);
-      refresh();
-      toast.success("تم حذف القيد");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "تعذر حذف القيد");
-    }
+    void (async () => {
+      try {
+        await deleteJournalEntry(id);
+        refresh();
+        toast.success("تم حذف القيد");
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "تعذر حذف القيد");
+      }
+    })();
   };
 
   const closePeriod = () => {
@@ -356,8 +358,7 @@ export default function JournalEntriesPage() {
                           size="sm"
                           onClick={(e) => {
                             e.stopPropagation();
-                            updateJournalEntryStatus(entry.id, "in_review", displayEmail || "user");
-                            refresh();
+                            void updateJournalEntryStatus(entry.id, "in_review", displayEmail || "user").then(() => refresh());
                           }}
                         >
                           مراجعة
@@ -369,8 +370,7 @@ export default function JournalEntriesPage() {
                           size="sm"
                           onClick={(e) => {
                             e.stopPropagation();
-                            updateJournalEntryStatus(entry.id, "approved", displayEmail || "reviewer");
-                            refresh();
+                            void updateJournalEntryStatus(entry.id, "approved", displayEmail || "reviewer").then(() => refresh());
                           }}
                         >
                           اعتماد
@@ -382,8 +382,7 @@ export default function JournalEntriesPage() {
                           size="sm"
                           onClick={(e) => {
                             e.stopPropagation();
-                            updateJournalEntryStatus(entry.id, "posted", displayEmail || "approver");
-                            refresh();
+                            void updateJournalEntryStatus(entry.id, "posted", displayEmail || "approver").then(() => refresh());
                           }}
                         >
                           ترحيل

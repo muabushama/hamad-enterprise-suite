@@ -94,13 +94,13 @@ export function loadGoodsReceipts(): GoodsReceiptRow[] {
 export function saveGoodsReceipts(rows: GoodsReceiptRow[]) {
   if (rows.length > 0) markSystemDataActive();
   const serialized = JSON.stringify(rows.map(normalizeRow));
-  if (readBusinessRaw(KEY) === serialized) return;
-  void writeBusinessRaw(KEY, serialized);
+  if (readBusinessRaw(KEY) === serialized) return Promise.resolve(true);
   try {
     window.dispatchEvent(new Event("erp-goods-receipts-updated"));
   } catch {
     /* ignore */
   }
+  return writeBusinessRaw(KEY, serialized);
 }
 
 export function nextGoodsReceiptId(rows: GoodsReceiptRow[]): string {

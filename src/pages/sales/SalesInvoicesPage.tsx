@@ -775,8 +775,8 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       warehouse: form.warehouse || undefined,
     };
 
-    const postPaymentAndWallet = (invoiceId: string, prevOverpay = 0) => {
-      upsertCustomerReceiptJournal({
+    const postPaymentAndWallet = async (invoiceId: string, prevOverpay = 0) => {
+      await upsertCustomerReceiptJournal({
         customer: { id: customer.id, name: customer.name },
         amount: paidTowardInvoice,
         payTo: isPos && paymentMethod !== "cash" ? "bank" : "cash",
@@ -786,7 +786,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
       const walletDelta = overpay - prevOverpay;
       if (walletDelta !== 0) {
         // الفائض بيتقيد على 3232 دفعات مقدمة — مش على حساب العملاء عشان ما يتحسبش مرتين
-        createCustomerAdvanceJournal({
+        await createCustomerAdvanceJournal({
           customer: { id: customer.id, name: customer.name },
           amount: Math.abs(walletDelta),
           payTo: isPos && paymentMethod !== "cash" ? "bank" : "cash",
@@ -901,7 +901,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
         ...meta,
       };
       try {
-        repostSalesInvoiceJournal({
+        await repostSalesInvoiceJournal({
           invoiceId: editItem.id,
           customer: { id: customer.id, name: customer.name },
           subtotal,
@@ -910,7 +910,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           date: updated.date,
           statement: form.statement || `فاتورة بيع ${editItem.id}`,
         });
-        postPaymentAndWallet(editItem.id, Number(editItem.overpayAmount) || 0);
+        await postPaymentAndWallet(editItem.id, Number(editItem.overpayAmount) || 0);
         const stockLines = (invoiceItems || []).map((it) => ({
           sku: it.sku,
           name: it.name,
@@ -990,7 +990,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
             idempotencyKey: getOrCreatePosIdempotencyKey(newInv.id),
           });
         } else {
-          createSalesInvoiceJournal({
+          await createSalesInvoiceJournal({
             invoiceId: newInv.id,
             customer: { id: customer.id, name: customer.name },
             subtotal,
@@ -998,7 +998,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
             tax,
             statement: form.statement || `فاتورة بيع ${newInv.id}`,
           });
-          postPaymentAndWallet(newInv.id, 0);
+          await postPaymentAndWallet(newInv.id, 0);
           await persistBusinessRecord(invoiceKey, newInv as unknown as Record<string, unknown>);
         }
       } catch (err) {

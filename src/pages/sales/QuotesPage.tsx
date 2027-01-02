@@ -301,7 +301,7 @@ export default function QuotesPage() {
     setConvertAsk({ quote: q, total: Math.max(0, q.subtotal - q.discount), customerName: customer.name });
   };
 
-  const performConvert = (row: QuoteRow, payment: InvoicePaymentResult) => {
+  const performConvert = async (row: QuoteRow, payment: InvoicePaymentResult) => {
     const q = normalizeQuote(row);
     const customer = customers.find((c) => c.id === q.customerId) || customers.find((c) => c.name === q.customer);
     if (!customer) {
@@ -338,7 +338,7 @@ export default function QuotesPage() {
       creditAmount: Math.max(0, q.subtotal - q.discount - payment.paidAmount),
     };
       try {
-        createSalesInvoiceJournal({
+        await createSalesInvoiceJournal({
           invoiceId: newId,
           customer: { id: customer.id, name: customer.name },
           subtotal: q.subtotal,
@@ -347,7 +347,7 @@ export default function QuotesPage() {
           statement: newInv.statement,
         });
       if (payment.paidAmount > 0) {
-        upsertCustomerReceiptJournal({
+        await upsertCustomerReceiptJournal({
           customer: { id: customer.id, name: customer.name },
           amount: payment.paidAmount,
           payTo: payment.payTo,

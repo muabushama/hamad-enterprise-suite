@@ -52,9 +52,14 @@ function reportPersistError(key: string, err: unknown) {
     .catch(() => undefined);
 }
 
-export function writeBusinessRaw(key: string, value: string): boolean {
-  void persistJson(key, value).catch((err) => reportPersistError(key, err));
-  return true;
+export async function writeBusinessRaw(key: string, value: string): Promise<boolean> {
+  try {
+    await persistJson(key, value);
+    return true;
+  } catch (err) {
+    reportPersistError(key, err);
+    throw err;
+  }
 }
 
 export async function writeBusinessRawAuthoritative(key: string, value: string): Promise<void> {
@@ -75,7 +80,7 @@ export async function removeBusinessRecord(key: string, id: string) {
   return result;
 }
 
-export function writeBusinessArray<T>(key: string, rows: T[]): boolean {
+export async function writeBusinessArray<T>(key: string, rows: T[]): Promise<boolean> {
   return writeBusinessRaw(key, JSON.stringify(rows));
 }
 
@@ -83,7 +88,7 @@ export async function writeBusinessArrayAuthoritative<T>(key: string, rows: T[])
   await writeBusinessRawAuthoritative(key, JSON.stringify(rows));
 }
 
-export function writeBusinessObject(key: string, value: unknown): boolean {
+export async function writeBusinessObject(key: string, value: unknown): Promise<boolean> {
   return writeBusinessRaw(key, JSON.stringify(value));
 }
 

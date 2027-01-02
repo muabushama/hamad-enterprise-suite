@@ -5,6 +5,7 @@ import {
   POS_CATALOG_CHILD_TABLES,
   detailSelect,
   listSelect,
+  moneyValue,
   pkColumn,
   tableHas,
 } from "@/lib/db/columns";
@@ -21,7 +22,9 @@ import {
   childrenOf,
   documentToSqlRow,
   flattenTree,
+  flattenWarehouseNodes,
   nestTree,
+  nestWarehouseNodes,
   rowToKvDocument,
 } from "@/lib/db/mappers";
 import { erpQueryClient } from "@/lib/db/queryClient";
@@ -341,6 +344,37 @@ async function replaceChildSpec(
     if (error) throw new Error(error.message);
     return;
   }
+  if (spec.mode === "branch_stock") {
+    const del = await erpTable(spec.table).delete().eq(spec.fk, parentId);
+    if (del.error) throw new Error(del.error.message);
+    const list = Array.isArray(rec.branchStocks) ? (rec.branchStocks as Record<string, unknown>[]) : [];
+    const payload = list
+      .map((row) => {
+        const branchId = String(row.branchId || row.branch_id || "").trim();
+        if (!branchId) return null;
+        return {
+          workspace_id: workspace,
+          product_id: parentId,
+          branch_id: branchId,
+          qty: moneyValue(row.qty ?? row.quantity) ?? 0,
+          extra: {},
+        };
+      })
+      .filter(Boolean);
+    if (!payload.length) return;
+    const { error } = await erpTable(spec.table).upsert(payload, { onConflict: "workspace_id,product_id,branch_id" });
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (spec.mode === "warehouse_nodes") {
+    const del = await erpTable(spec.table).delete().eq(spec.fk, parentId);
+    if (del.error) throw new Error(del.error.message);
+    const payload = flattenWarehouseNodes(rec, parentId, workspace);
+    if (!payload.length) return;
+    const { error } = await erpTable(spec.table).upsert(payload, { onConflict: "workspace_id,id" });
+    if (error) throw new Error(error.message);
+    return;
+  }
   const kids = childrenOf(rec, spec.fields);
   const existing = await erpTable(spec.table).select("id").eq(spec.fk, parentId);
   if (existing.error) throw new Error(existing.error.message);
@@ -413,6 +447,22 @@ function applyChildRows(
       const mapped = lines.map(rowToKvDocument);
       doc.comboLines = mapped.filter((row) => row.kind !== "assembly");
       doc.assemblyLines = mapped.filter((row) => row.kind === "assembly");
+      continue;
+    }
+    if (spec.mode === "branch_stock") {
+      doc.branchStocks = lines.map(rowToKvDocument);
+      continue;
+    }
+    if (spec.mode === "warehouse_nodes") {
+      const rooms = nestWarehouseNodes(lines);
+      const floors =
+        doc.roomFloors && typeof doc.roomFloors === "object" && !Array.isArray(doc.roomFloors)
+          ? (doc.roomFloors as Record<string, unknown>)
+          : {};
+      doc.rooms = rooms.map((room) => ({
+        ...room,
+        floor: floors[String(room.id)] ?? room.floor,
+      }));
       continue;
     }
     doc[spec.fields[0]] = lines.map(rowToKvDocument);
@@ -647,7 +697,8 @@ export async function upsertRecord(key: string, rec: Record<string, unknown>): P
     if (!table) throw new Error(`unmapped domain ${key}`);
     const id = recordId(rec);
     if (!id) throw new Error("record id required");
-    if (await writeViaRpc(key, table, rec)) {
+    const rpcNeedsExistingRow = table === "erp_sales_returns" || table === "erp_purchase_returns";
+    if (!rpcNeedsExistingRow && (await writeViaRpc(key, table, rec))) {
       patchCommittedRecord(key, id, rec, "UPDATE");
       return { ok: true, id };
     }
@@ -663,6 +714,11 @@ export async function upsertRecord(key: string, rec: Record<string, unknown>): P
     const { error } = await erpTable(table).upsert(sql, { onConflict: conflict });
     if (error) throw new Error(error.message);
     await replaceChildren(table, id, rec, ws);
+    if (rpcNeedsExistingRow && (await writeViaRpc(key, table, rec))) {
+      await upsertAuthSecret(key, rec, ws);
+      patchCommittedRecord(key, id, rec, "UPDATE");
+      return { ok: true, id };
+    }
     await upsertAuthSecret(key, rec, ws);
     patchCommittedRecord(key, id, rec, "UPDATE");
     return { ok: true, id };
@@ -788,8 +844,7 @@ async function persistCollectionInner(
   let rows = Array.isArray(parsed) ? (parsed as Record<string, unknown>[]) : [];
   if (TREE_TABLES.has(table)) rows = flattenTree(rows);
   const nextIds = new Set(rows.map(recordId).filter(Boolean));
-  const loadedIds = (previousIds ?? []).filter(Boolean);
-  const prevIds = rows.length === 0 ? await existingRecordIds(key, table) : loadedIds.length ? loadedIds : await existingRecordIds(key, table);
+  const prevIds = (previousIds ?? []).filter(Boolean);
   for (const id of prevIds) {
     if (!nextIds.has(id)) {
       const result = await deleteRecord(key, id);

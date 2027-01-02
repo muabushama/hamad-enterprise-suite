@@ -95,7 +95,7 @@ export function loadCustomers(fallback: Customer[] = DEFAULT_CUSTOMERS): Custome
 
 export function saveCustomers(rows: Customer[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(KEY, JSON.stringify(rows));
+  return writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextCustomerId(rows: Customer[], reservedIds: string[] = []): string {

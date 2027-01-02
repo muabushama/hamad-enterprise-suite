@@ -120,8 +120,8 @@ describe("pos discount approval", () => {
     expect(loadPosDiscountRequests()[0]?.status).toBe("rejected");
   });
 
-  it("sale without discount still commits immediately", () => {
-    commitPosSale({
+  it("sale without discount still commits immediately", async () => {
+    await commitPosSale({
       invoice: { ...invoice(), discount: 0, amount: "200", paidAmount: 200, id: "POS-NODISC" },
       items: [{ sku: SKU, productId: "P-DISC-1", name: "صنف خصم", qty: 1 }],
       customer: { id: "C-POS", name: "عميل نقدي" },

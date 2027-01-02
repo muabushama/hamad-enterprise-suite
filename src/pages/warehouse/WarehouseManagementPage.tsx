@@ -89,8 +89,17 @@ export default function WarehouseManagementPage() {
       skipWarehousePersist.current = false;
       return;
     }
-    saveWarehouses(warehouses);
-    notifyWarehousesUpdated();
+    let cancelled = false;
+    void Promise.resolve(saveWarehouses(warehouses))
+      .then(() => {
+        if (!cancelled) notifyWarehousesUpdated();
+      })
+      .catch((err) => {
+        if (!cancelled) toast.error(err instanceof Error ? err.message : "تعذر حفظ هيكل المخازن");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [warehouses]);
   const [expanded, setExpanded] = useState<Set<string>>(
     () => new Set(loadWarehouses().map((w) => w.id))

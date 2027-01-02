@@ -125,13 +125,14 @@ export async function startIsolatedErpPostgres(
     const port = Number(String(portOut.stdout).trim().split(":").pop());
     if (!Number.isFinite(port) || port <= 0) throw new Error(`bad mapped port: ${portOut.stdout}`);
 
+    process.env.PGSSLMODE = "disable";
     const ctx: IsolatedErpPostgres = {
       host: "127.0.0.1",
       port,
       user: "postgres",
       password,
       database,
-      connectionString: `postgres://postgres:${password}@127.0.0.1:${port}/${database}`,
+      connectionString: `postgres://postgres:${password}@127.0.0.1:${port}/${database}?sslmode=disable`,
       connect: async () => {
         let lastError: unknown;
         for (let i = 0; i < 8; i += 1) {
@@ -141,6 +142,7 @@ export async function startIsolatedErpPostgres(
             user: "postgres",
             password,
             database,
+            ssl: false,
           });
           try {
             await client.connect();

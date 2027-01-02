@@ -152,8 +152,8 @@ export async function runEtl({ connectionString, client: existingClient, snapsho
   const client =
     existingClient ||
     new Client({
-      connectionString: connectionString.replace(/[?&]sslmode=[^&]*/g, ""),
-      ssl: { rejectUnauthorized: false },
+      connectionString: connectionString.replace(/[?&]sslmode=[^&]*/g, "").replace(/[?&]$/, ""),
+      ssl: false,
     });
   if (owned) {
     await client.connect();

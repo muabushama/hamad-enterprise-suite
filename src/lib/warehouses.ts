@@ -374,8 +374,14 @@ export function loadWarehouses(): Warehouse[] {
 }
 
 export function saveWarehouses(data: Warehouse[]) {
+  if (data.length === 0) {
+    const existing = loadWarehouses();
+    if (existing.length > 0) {
+      return Promise.reject(new Error("رفض حفظ قائمة مخازن فارغة فوق هيكل موجود"));
+    }
+  }
   if (data.length > 0) markSystemDataActive();
-  void writeBusinessRaw(WAREHOUSES_STORAGE_KEY, JSON.stringify(data));
+  return writeBusinessRaw(WAREHOUSES_STORAGE_KEY, JSON.stringify(data));
 }
 
 export function notifyWarehousesUpdated() {

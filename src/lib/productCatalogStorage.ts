@@ -107,7 +107,7 @@ export function newNamedPriceId(): string {
 export function ensureSingleDefaultNamedPrices(
   list: NamedPrice[] | undefined | null
 ): NamedPrice[] {
-  const rows = (list || []).map((r) => ({
+  const rows = (Array.isArray(list) ? list : []).map((r) => ({
     id: r.id || newNamedPriceId(),
     label: String(r.label ?? ""),
     amount: Math.max(0, Number(r.amount) || 0),
@@ -132,7 +132,7 @@ export function namedPriceDisplayLabel(r: NamedPrice): string {
 
 /** مثل السابق لكن يحذف الصفوف الفارغة أيضاً — يُستخدم عند الحفظ لا أثناء التحرير */
 export function normalizeNamedPrices(list: NamedPrice[] | undefined | null): NamedPrice[] {
-  const kept = (list || []).filter(
+  const kept = (Array.isArray(list) ? list : []).filter(
     (r) => String(r?.label ?? "").trim() || (Number(r?.amount) || 0) > 0
   );
   return ensureSingleDefaultNamedPrices(kept).map((r) => ({ ...r, label: r.label.trim() }));
@@ -550,7 +550,7 @@ export function setInnerUnitsOf(p: CatalogProduct): SaleUnitInner[] {
 
 export function normalizeSaleInners(list: SaleUnitInner[] | undefined | null): SaleUnitInner[] {
   const byName = new Map<string, number>();
-  for (const row of list || []) {
+  for (const row of Array.isArray(list) ? list : []) {
     const unitName = String(row.unitName || "").trim();
     const qty = Math.max(0, Number(row.qty) || 0);
     if (!unitName || qty <= 0) continue;
@@ -697,7 +697,7 @@ export function emptyProductColor(partial?: Partial<ProductColorVariant>): Produ
 }
 
 export function normalizeColorVariants(list: ProductColorVariant[] | undefined | null): ProductColorVariant[] {
-  return (list || [])
+  return (Array.isArray(list) ? list : [])
     .map((row) => ({
       ...row,
       id: row.id || newProductColorId(),
@@ -1229,13 +1229,13 @@ export function saveCatalog(rows: CatalogProduct[], opts?: { allowEmpty?: boolea
     }
   }
   const json = JSON.stringify(stamped);
-  void writeBusinessRaw(KEY, json);
   persistLastGoodCatalog(stamped);
   try {
     window.dispatchEvent(new CustomEvent(CATALOG_UPDATED_EVENT));
   } catch {
     /* SSR / non-browser */
   }
+  return writeBusinessRaw(KEY, json);
 }
 
 /** إضافة أو استبدال منتج في الكتالوج بالمعرّف — ما يضيعش التعديل لو الصف مش في نفس ترتيب القائمة */
@@ -1245,10 +1245,9 @@ export function upsertCatalogProduct(product: CatalogProduct) {
   if (idx >= 0) {
     const next = rows.slice();
     next[idx] = product;
-    saveCatalog(next);
-    return;
+    return saveCatalog(next);
   }
-  saveCatalog([product, ...rows]);
+  return saveCatalog([product, ...rows]);
 }
 
 export function nextCatalogId(rows: CatalogProduct[]): string {

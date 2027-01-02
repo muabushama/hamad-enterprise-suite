@@ -85,7 +85,7 @@ export function loadSalesInvoices(): SalesInvoiceDoc[] {
 
 export function saveSalesInvoices(rows: SalesInvoiceDoc[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(SALES_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(SALES_KEY, JSON.stringify(rows));
 }
 
 export function loadPurchaseInvoices(): PurchaseInvoiceDoc[] {
@@ -94,7 +94,7 @@ export function loadPurchaseInvoices(): PurchaseInvoiceDoc[] {
 
 export function savePurchaseInvoices(rows: PurchaseInvoiceDoc[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(PURCHASES_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(PURCHASES_KEY, JSON.stringify(rows));
 }
 
 export function loadSalesReturns(): SalesReturnDoc[] {
@@ -103,7 +103,7 @@ export function loadSalesReturns(): SalesReturnDoc[] {
 
 export function saveSalesReturns(rows: SalesReturnDoc[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(RETURNS_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(RETURNS_KEY, JSON.stringify(rows));
 }
 
 /** تكلفة شراء الوحدة بعد توزيع مصروفات الفاتورة (من الصور) */

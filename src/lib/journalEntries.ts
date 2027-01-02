@@ -194,7 +194,7 @@ function load(): JournalEntry[] {
       if (isSeedDataDisabled()) return dropSeedJournals(parsed);
       // بيئة عرض تجريبية فقط: استبدل بالـ seed إن لم يُمسح النظام
       if (parsed.length === 0) {
-        save(seedEntries);
+        void save(seedEntries);
         return seedEntries;
       }
       return parsed;
@@ -205,20 +205,24 @@ function load(): JournalEntry[] {
   }
 }
 
-function save(rows: JournalEntry[]) {
+async function save(rows: JournalEntry[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRawAuthoritative(KEY, JSON.stringify(rows)).catch((err) => {
+  try {
+    await writeBusinessRawAuthoritative(KEY, JSON.stringify(rows));
+    notifyJournalUpdated();
+  } catch (err) {
     console.warn("[journal] persist failed", err);
-    if (import.meta.env.MODE === "test") return;
-    void import("sonner").then(({ toast }) => {
-      toast.error(err instanceof Error ? err.message : "تعذر حفظ القيود المحاسبية");
-    });
-  });
-  notifyJournalUpdated();
+    if (import.meta.env.MODE !== "test") {
+      void import("sonner").then(({ toast }) => {
+        toast.error(err instanceof Error ? err.message : "تعذر حفظ القيود المحاسبية");
+      });
+    }
+    throw err;
+  }
 }
 
-export function resetJournalEntriesToSeed(): JournalEntry[] {
-  save(seedEntries);
+export async function resetJournalEntriesToSeed(): Promise<JournalEntry[]> {
+  await save(seedEntries);
   return seedEntries;
 }
 
@@ -292,7 +296,7 @@ function assertCashBankNotNegative(
   }
 }
 
-export function addJournalEntry(entry: Omit<JournalEntry, "id" | "createdAt">): JournalEntry {
+export async function addJournalEntry(entry: Omit<JournalEntry, "id" | "createdAt">): Promise<JournalEntry> {
   if (isDateLocked(entry.date)) {
     throw new Error("لا يمكن الترحيل: الفترة مغلقة محاسبياً");
   }
@@ -309,7 +313,7 @@ export function addJournalEntry(entry: Omit<JournalEntry, "id" | "createdAt">): 
     createdAt: new Date().toISOString(),
   };
   const next = [newEntry, ...rows];
-  save(next);
+  await save(next);
   addAccountingAudit({
     entity: "journal_entry",
     entityId: newEntry.id,
@@ -320,7 +324,7 @@ export function addJournalEntry(entry: Omit<JournalEntry, "id" | "createdAt">): 
   return newEntry;
 }
 
-export function updateJournalEntryStatus(
+export async function updateJournalEntryStatus(
   id: string,
   status: JournalEntry["status"],
   by: string
@@ -339,7 +343,7 @@ export function updateJournalEntryStatus(
         }
       : r
   );
-  save(nextRows);
+  await save(nextRows);
   addAccountingAudit({
     entity: "journal_entry",
     entityId: id,
@@ -356,7 +360,7 @@ export function updateJournalEntryStatus(
   return nextRows.find((r) => r.id === id) || null;
 }
 
-export function deleteJournalEntry(id: string) {
+export async function deleteJournalEntry(id: string) {
   const rows = load();
   const target = rows.find((e) => e.id === id);
   if (!target) return;
@@ -367,7 +371,7 @@ export function deleteJournalEntry(id: string) {
     throw new Error("لا يمكن الحذف: الفترة مغلقة");
   }
   const next = rows.filter((e) => e.id !== id);
-  save(next);
+  await save(next);
   addAccountingAudit({
     entity: "journal_entry",
     entityId: id,
@@ -406,7 +410,7 @@ export function createSalesInvoiceJournal(params: {
   date?: string;
   statement?: string;
   cogs?: number;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
   const discount = Math.max(0, Math.round(params.discount || 0));
@@ -457,7 +461,7 @@ export function createPurchaseInvoiceJournal(params: {
   exchangeRate?: number;
   amountForeign?: number;
   invoiceKind?: "local" | "import";
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
   const discount = Math.min(subtotal, Math.max(0, Math.round(params.discount || 0)));
@@ -501,7 +505,7 @@ export function createGoodsReceiptJournal(params: {
   date?: string;
   statement?: string;
   supplier?: PartyRef;
-}): JournalEntry | null {
+}): Promise<JournalEntry | null> {
   const amount = Math.max(0, Math.round(params.amount));
   if (!amount) return null;
   const existing = findPostedJournal(params.receiptId, "goods_receipt");
@@ -532,7 +536,7 @@ export function createCogsJournal(params: {
   date?: string;
   statement?: string;
   customer?: PartyRef;
-}): JournalEntry | null {
+}): Promise<JournalEntry | null> {
   const amount = Math.max(0, Math.round(params.amount));
   if (!amount) return null;
   const existing = findPostedJournal(params.invoiceId, "cogs");
@@ -565,7 +569,7 @@ export function createSalesReturnJournal(params: {
   statement?: string;
   /** وصف القيد، مثل مرتجع تالف بسعر الشراء */
   label?: string;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const amount = Math.max(0, Math.round(params.amount));
   const returns = resolveAccountLine(map.salesReturns);
@@ -594,7 +598,7 @@ export function createPurchaseReturnJournal(params: {
   tax?: number;
   date?: string;
   statement?: string;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const amount = Math.max(0, Math.round(params.amount));
   const tax = 0; // الضريبة ملغاة من النظام
@@ -671,7 +675,7 @@ export function createCustomerAdvanceJournal(params: {
   statement?: string;
   /** ردّ/تسوية دفعة مقدمة — يعكس اتجاه القيد */
   reverse?: boolean;
-}): JournalEntry | null {
+}): Promise<JournalEntry | null> {
   const amount = Math.max(0, Math.round(params.amount));
   if (amount <= 0) return null;
   const map = loadAccountingGovernance().operationMap;
@@ -716,7 +720,7 @@ export function createSupplierAdvanceJournal(params: {
   statement?: string;
   /** ردّ/تسوية دفعة مقدمة — يعكس اتجاه القيد */
   reverse?: boolean;
-}): JournalEntry | null {
+}): Promise<JournalEntry | null> {
   const amount = Math.max(0, Math.round(params.amount));
   if (amount <= 0) return null;
   const map = loadAccountingGovernance().operationMap;
@@ -759,7 +763,7 @@ export function createCustomerReceiptJournal(params: {
   reference?: string;
   date?: string;
   statement?: string;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const amount = Math.max(0, Math.round(params.amount));
   const payTo = params.payTo || "bank";
   return addJournalEntry({
@@ -786,7 +790,7 @@ export function upsertCustomerReceiptJournal(params: {
   reference: string;
   date?: string;
   statement?: string;
-}): JournalEntry | null {
+}): Promise<JournalEntry | null> {
   const amount = Math.max(0, Math.round(params.amount));
   const payTo = params.payTo || "bank";
   const existing = findPostedJournal(params.reference, "receipt");
@@ -816,7 +820,7 @@ export function createSupplierPaymentJournal(params: {
   reference?: string;
   date?: string;
   statement?: string;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const amount = Math.max(0, Math.round(params.amount));
   const payFrom = params.payFrom || "bank";
   return addJournalEntry({
@@ -840,7 +844,7 @@ export function upsertSupplierPaymentJournal(params: {
   reference: string;
   date?: string;
   statement?: string;
-}): JournalEntry | null {
+}): Promise<JournalEntry | null> {
   const amount = Math.max(0, Math.round(params.amount));
   const payFrom = params.payFrom || "bank";
   const existing = findPostedJournal(params.reference, "payment");
@@ -867,7 +871,7 @@ export function createExpenseJournal(
   category: string,
   amount: number,
   payFrom: "cash" | "bank" = "cash"
-): JournalEntry {
+): Promise<JournalEntry> {
   const gov = loadAccountingGovernance();
   const map = gov.operationMap;
   const expAcc = getExpenseAccount(category, map.payrollExpense);
@@ -900,7 +904,7 @@ export function createReceiptJournal(
   amount: number,
   payTo: "cash" | "bank" = "bank",
   party?: { type: PartyType; id?: string; name: string }
-): JournalEntry {
+): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const debitAcc = resolveAccountLine(payTo === "cash" ? map.cash : map.bank);
   if (party?.type === "customer") {
@@ -933,7 +937,7 @@ export function createPaymentJournal(
   amount: number,
   payFrom: "cash" | "bank" = "cash",
   party?: { type: PartyType; id?: string; name: string }
-): JournalEntry {
+): Promise<JournalEntry> {
   if (party?.type === "supplier") {
     return createSupplierPaymentJournal({
       supplier: { id: party.id, name: party.name },
@@ -971,7 +975,7 @@ export function createPayrollJournal(params: {
   payFrom?: "cash" | "bank" | "accrual";
   date?: string;
   reference?: string;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const gross = Math.max(0, Math.round(params.grossTotal));
   const net = Math.max(0, Math.round(params.netTotal));
@@ -1068,7 +1072,7 @@ export function findPostedJournal(
 }
 
 /** تحديث قيد مرحّل (إعادة تسميع بعد تعديل فاتورة) */
-export function updatePostedJournal(
+export async function updatePostedJournal(
   id: string,
   patch: Partial<
     Pick<
@@ -1076,7 +1080,7 @@ export function updatePostedJournal(
       "description" | "lines" | "partyId" | "partyName" | "partyType" | "date" | "currency" | "exchangeRate"
     >
   >
-): JournalEntry {
+): Promise<JournalEntry> {
   const rows = load();
   const before = rows.find((r) => r.id === id);
   if (!before) throw new Error("القيد غير موجود");
@@ -1094,7 +1098,7 @@ export function updatePostedJournal(
   };
   assertCashBankNotNegative(updated, id);
   const next = rows.map((r) => (r.id === id ? updated : r));
-  save(next);
+  await save(next);
   addAccountingAudit({
     entity: "journal_entry",
     entityId: id,
@@ -1110,7 +1114,7 @@ export function updatePostedJournal(
 export function voidPostedJournalByReference(
   reference: string,
   referenceType: JournalEntry["referenceType"]
-): JournalEntry | null {
+): Promise<JournalEntry | null> {
   if (hasVoidAdjustment(reference)) return null;
   const entry = findPostedJournal(reference, referenceType);
   if (!entry) return null;
@@ -1150,12 +1154,12 @@ export function voidInvoiceWithRelatedPayments(
 }
 
 /** نقل قيود طرف من معرّف لآخر (دمج عملاء/موردين) */
-export function reassignJournalParty(
+export async function reassignJournalParty(
   partyType: PartyType,
   fromPartyId: string,
   toPartyId: string,
   toPartyName: string
-): number {
+): Promise<number> {
   const rows = load();
   let count = 0;
   const next = rows.map((e) => {
@@ -1165,7 +1169,7 @@ export function reassignJournalParty(
     }
     return e;
   });
-  if (count) save(next);
+  if (count) await save(next);
   return count;
 }
 
@@ -1178,7 +1182,7 @@ export function repostSalesInvoiceJournal(params: {
   tax?: number;
   date?: string;
   statement?: string;
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
   const discount = Math.max(0, Math.round(params.discount || 0));
@@ -1226,7 +1230,7 @@ export function repostPurchaseInvoiceJournal(params: {
   exchangeRate?: number;
   amountForeign?: number;
   invoiceKind?: "local" | "import";
-}): JournalEntry {
+}): Promise<JournalEntry> {
   const map = loadAccountingGovernance().operationMap;
   const subtotal = Math.max(0, Math.round(params.subtotal));
   const discount = Math.min(subtotal, Math.max(0, Math.round(params.discount || 0)));

@@ -172,8 +172,9 @@ export default function PendingSalesPage() {
 
   const doConfirm = (row: SalesInvoiceRow) => {
     const newId = row.id.replace("DRAFT", "INV");
+    void (async () => {
     try {
-      createSalesInvoiceJournal({
+      await createSalesInvoiceJournal({
         invoiceId: newId,
         customer: { id: row.customerId!, name: row.customer },
         subtotal: row.subtotal,
@@ -192,10 +193,11 @@ export default function PendingSalesPage() {
       confirmed: true,
     };
     const rows = loadSalesInvoiceRows();
-    saveSalesInvoiceRows([confirmed, ...rows]);
-    upsertSalesInvoiceDoc(confirmed);
+    await saveSalesInvoiceRows([confirmed, ...rows]);
+    await upsertSalesInvoiceDoc(confirmed);
     setPending(pending.filter((p) => p.id !== row.id));
     toast.success("تم تأكيد الفاتورة وتسميعها — الصرف بعد إذن الصرف");
+    })();
   };
 
   const saveQuickCustomer = () => {

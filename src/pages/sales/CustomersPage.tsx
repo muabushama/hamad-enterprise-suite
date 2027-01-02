@@ -318,10 +318,11 @@ export default function CustomersPage() {
       walletBalance: getCustomerWallet(primary) + getCustomerWallet(secondary),
       customFields: [...(primary.customFields ?? []), ...(secondary.customFields ?? [])],
     };
-    const movedJournals = reassignJournalParty("customer", secondary.id, primary.id, primary.name);
-    void persistBusinessRecord("erp_customers_v1", merged as unknown as Record<string, unknown>)
-      .then(() => removeBusinessRecord("erp_customers_v1", secondary.id))
-      .then(() => {
+    void (async () => {
+      try {
+        const movedJournals = await reassignJournalParty("customer", secondary.id, primary.id, primary.name);
+        await persistBusinessRecord("erp_customers_v1", merged as unknown as Record<string, unknown>);
+        await removeBusinessRecord("erp_customers_v1", secondary.id);
         setCustomers(customers.filter((c) => c.id !== secondary.id).map((c) => (c.id === primary.id ? merged : c)));
         toast.success(
           movedJournals
@@ -329,8 +330,10 @@ export default function CustomersPage() {
             : `تم دمج «${secondary.name}» داخل «${primary.name}» وتجميع الرصيد`
         );
         setMergeOpen(false); setMergePrimary(""); setMergeSecondary("");
-      })
-      .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
+    })();
   };
 
   const runCollect = (choice: OverpaymentChoice) => {

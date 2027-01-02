@@ -110,8 +110,8 @@ describe("payroll journal", () => {
     localStorage.removeItem("erp_accounting_governance_v2");
   });
 
-  it("posts a balanced payroll entry using tax/SI/martyrs accounts", () => {
-    const entry = createPayrollJournal({
+  it("posts a balanced payroll entry using tax/SI/martyrs accounts", async () => {
+    const entry = await createPayrollJournal({
       periodKey: "2026-09",
       grossTotal: 10000,
       netTotal: 8000,

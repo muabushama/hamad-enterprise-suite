@@ -41,8 +41,8 @@ const initialTransactions: TreasuryRow[] = [
   { id: "TXN-003", type: "وارد", description: "تحصيل فاتورة INV-004", amount: "89,200 ج.م", date: "2026-03-26", by: "أحمد محمد", payVia: "bank" },
 ];
 
-function parseAmount(s: string): number {
-  return Number(s.replace(/[^\d]/g, "")) || 0;
+function parseAmount(s: string | number | null | undefined): number {
+  return Number(String(s ?? "").replace(/[^\d]/g, "")) || 0;
 }
 
 export default function TreasuryPage() {
@@ -83,7 +83,7 @@ export default function TreasuryPage() {
     setForm({
       type: row.type,
       description: row.description,
-      amount: row.amount.replace(/[^\d]/g, ""),
+      amount: String(row.amount ?? "").replace(/[^\d]/g, ""),
       by: row.by,
       payVia: row.payVia,
     });

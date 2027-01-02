@@ -151,13 +151,13 @@ export function nextSalesInvoiceId(rows: SalesInvoiceRow[] = loadSalesInvoiceRow
 
 export function saveSalesInvoiceRows(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(ROWS_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(ROWS_KEY, JSON.stringify(rows));
 }
 
-export function upsertSalesInvoiceRow(row: SalesInvoiceRow) {
+export async function upsertSalesInvoiceRow(row: SalesInvoiceRow) {
   const rows = loadSalesInvoiceRows();
-  saveSalesInvoiceRows([row, ...rows.filter((r) => r.id !== row.id)]);
-  upsertSalesInvoiceDoc(row);
+  await saveSalesInvoiceRows([row, ...rows.filter((r) => r.id !== row.id)]);
+  await upsertSalesInvoiceDoc(row);
 }
 
 export function rowToDoc(row: SalesInvoiceRow): SalesInvoiceDoc {
@@ -189,13 +189,13 @@ export function rowToDoc(row: SalesInvoiceRow): SalesInvoiceDoc {
 }
 
 /** مزامنة الفاتورة إلى مستندات التقارير */
-export function upsertSalesInvoiceDoc(row: SalesInvoiceRow) {
+export async function upsertSalesInvoiceDoc(row: SalesInvoiceRow) {
   const docs = loadSalesInvoices();
   const doc = rowToDoc(row);
   const idx = docs.findIndex((d) => d.id === row.id);
   if (idx >= 0) docs[idx] = doc;
   else docs.unshift(doc);
-  saveSalesInvoices(docs);
+  await saveSalesInvoices(docs);
 }
 
 // ─── المبيعات المنتظرة / المسودات ───
@@ -213,7 +213,7 @@ export function loadPendingSales(): SalesInvoiceRow[] {
 
 export function savePendingSales(rows: SalesInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(PENDING_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(PENDING_KEY, JSON.stringify(rows));
 }
 
 // ─── تجهيز الفواتير عبر المهام ───

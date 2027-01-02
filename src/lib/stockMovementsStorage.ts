@@ -157,8 +157,8 @@ function notifyStockUpdated() {
 export function saveStockMovements(rows: StockMovement[]) {
   if (rows.length > 0) markSystemDataActive();
   movementsMemo = null;
-  void writeBusinessRaw(KEY, JSON.stringify(rows));
   notifyStockUpdated();
+  return writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 function nextId(rows: StockMovement[]): string {

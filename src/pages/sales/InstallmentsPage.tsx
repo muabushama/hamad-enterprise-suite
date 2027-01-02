@@ -81,7 +81,7 @@ export default function InstallmentsPage() {
     )}
   ];
 
-  const handleSave = (overpayChoice?: OverpaymentChoice) => {
+  const handleSave = async (overpayChoice?: OverpaymentChoice) => {
     const customer = customers.find((c) => c.id === form.customerId);
     if (!customer) { toast.error("اختر العميل من القائمة"); return; }
     const totalAmount = Number(form.totalAmount) || 0;
@@ -106,7 +106,7 @@ export default function InstallmentsPage() {
     try {
       // إن لم تُربط بفاتورة موجودة: أنشئ قيد مبيعات (ذمم) ثم المقدم كتحصيل
       if (!linkedInvoice) {
-        createSalesInvoiceJournal({
+        await createSalesInvoiceJournal({
           invoiceId: saleRef,
           customer: { id: customer.id, name: customer.name },
           subtotal: totalAmount,
@@ -117,7 +117,7 @@ export default function InstallmentsPage() {
         });
       }
       if (downPayment > 0) {
-        createCustomerReceiptJournal({
+        await createCustomerReceiptJournal({
           customer: { id: customer.id, name: customer.name },
           amount: downPayment,
           payTo: "bank",
@@ -127,7 +127,7 @@ export default function InstallmentsPage() {
         });
       }
       if (credit > 0) {
-        createCustomerAdvanceJournal({
+        await createCustomerAdvanceJournal({
           customer: { id: customer.id, name: customer.name },
           amount: credit,
           payTo: "bank",

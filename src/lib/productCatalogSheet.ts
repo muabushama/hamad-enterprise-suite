@@ -392,7 +392,7 @@ function supplierNameOf(link: ProductSupplierLink): string {
 }
 
 function formatNamedPrices(list?: NamedPrice[]): string {
-  return (list || [])
+  return (Array.isArray(list) ? list : [])
     .filter((r) => String(r.label || "").trim() || (Number(r.amount) || 0) > 0)
     .map((r) => {
       const star = r.isDefault ? "*" : "";

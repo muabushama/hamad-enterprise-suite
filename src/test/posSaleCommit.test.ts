@@ -78,8 +78,8 @@ describe("commitPosSale", () => {
     saveInventory([inv(SKU, 10)]);
   });
 
-  it("saves invoice, deducts stock, posts cash receipt and treasury inbound", () => {
-    const result = commitPosSale({
+  it("saves invoice, deducts stock, posts cash receipt and treasury inbound", async () => {
+    const result = await commitPosSale({
       invoice: invoice(),
       items: [{ sku: SKU, productId: "P-POS-1", name: "صنف نقطة بيع", qty: 2 }],
       customer: { id: "C-POS", name: "عميل نقدي" },
@@ -109,19 +109,19 @@ describe("commitPosSale", () => {
     expect(readPosLiveQty(patched, SKU, "P-POS-1")).toBe(8);
   });
 
-  it("rejects a line without sku and does not save", () => {
-    expect(() =>
+  it("rejects a line without sku and does not save", async () => {
+    await expect(
       commitPosSale({
         invoice: invoice({ id: "POS-NO-SKU" }),
         items: [{ name: "صنف بلا كود", qty: 1 }],
         customer: { id: "C-POS", name: "عميل نقدي" },
       })
-    ).toThrow(/غير مربوط/);
+    ).rejects.toThrow(/غير مربوط/);
     expect(loadPosInvoiceRows()).toHaveLength(0);
     expect(getSellableQty(SKU)).toBe(10);
   });
 
-  it("deducts alias sale sku against warehouse sku", () => {
+  it("deducts alias sale sku against warehouse sku", async () => {
     saveCatalog([
       product({
         id: "P-ALIAS",
@@ -131,7 +131,7 @@ describe("commitPosSale", () => {
       }),
     ]);
     saveInventory([inv(WH_SKU, 5)]);
-    const result = commitPosSale({
+    const result = await commitPosSale({
       invoice: invoice({ id: "POS-ALIAS", paidAmount: 50, amount: "50", subtotal: 50 }),
       items: [{ sku: SALE_SKU, productId: "P-ALIAS", name: "صنف نقاط", qty: 2 }],
       customer: { id: "C-POS", name: "عميل نقدي" },
@@ -141,8 +141,8 @@ describe("commitPosSale", () => {
     expect(getSellableQty(WH_SKU)).toBe(3);
   });
 
-  it("posts card payment to the bank account", () => {
-    commitPosSale({
+  it("posts card payment to the bank account", async () => {
+    await commitPosSale({
       invoice: invoice({ id: "POS-CARD", paymentMethod: "card" }),
       items: [{ sku: SKU, productId: "P-POS-1", name: "صنف نقطة بيع", qty: 1 }],
       customer: { id: "C-POS", name: "عميل نقدي" },

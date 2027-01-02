@@ -36,7 +36,7 @@ export type ChildSpec = {
   table: string;
   fk: string;
   fields: string[];
-  mode?: "rows" | "barcodes" | "prices" | "components";
+  mode?: "rows" | "barcodes" | "prices" | "components" | "warehouse_nodes" | "branch_stock";
 };
 
 export const POS_CATALOG_CHILD_TABLES = new Set([
@@ -52,6 +52,7 @@ export const CHILD_TABLES: Record<string, ChildSpec[]> = {
   erp_journal_entries: [{ table: "erp_journal_lines", fk: "entry_id", fields: ["lines"] }],
   erp_goods_receipts: [{ table: "erp_goods_receipt_lines", fk: "receipt_id", fields: ["items", "lines"] }],
   erp_payroll_runs: [{ table: "erp_payroll_lines", fk: "run_id", fields: ["rows"] }],
+  erp_warehouses: [{ table: "erp_warehouse_nodes", fk: "warehouse_id", fields: ["rooms"], mode: "warehouse_nodes" }],
   erp_products: [
     { table: "erp_product_barcodes", fk: "product_id", fields: ["barcodes"], mode: "barcodes" },
     { table: "erp_product_suppliers", fk: "product_id", fields: ["supplierLinks"] },
@@ -64,7 +65,7 @@ export const CHILD_TABLES: Record<string, ChildSpec[]> = {
     },
     { table: "erp_product_components", fk: "product_id", fields: ["comboLines", "assemblyLines"], mode: "components" },
     { table: "erp_product_colors", fk: "product_id", fields: ["colorVariants"] },
-    { table: "erp_product_branch_stock", fk: "product_id", fields: ["branchStocks"] },
+    { table: "erp_product_branch_stock", fk: "product_id", fields: ["branchStocks"], mode: "branch_stock" },
   ],
 };
 

@@ -97,7 +97,7 @@ export function loadSuppliers(fallback: Supplier[] = DEFAULT_SUPPLIERS): Supplie
 
 export function saveSuppliers(rows: Supplier[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(KEY, JSON.stringify(rows));
+  return writeBusinessRaw(KEY, JSON.stringify(rows));
 }
 
 export function nextSupplierId(rows: Supplier[], reservedIds: string[] = []): string {

@@ -103,7 +103,7 @@ export default function DepartmentFormPage() {
     setReady(true);
   }, [isNew, deptId, navigate, parentFromUrl]);
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!name.trim()) {
       toast.error("أدخل اسم القسم");
       return;
@@ -137,7 +137,11 @@ export default function DepartmentFormPage() {
         }
         return e;
       });
-      saveEmployees(nextEmps);
+      const ok = await saveEmployees(nextEmps);
+      if (!ok) {
+        toast.error("تم حفظ القسم لكن تحديث الموظفين فشل");
+        return;
+      }
     }
 
     navigate("/hr/employees/departments");

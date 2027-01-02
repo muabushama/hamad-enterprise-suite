@@ -1,42 +1,9 @@
 {
-  "measuredAt": "2027-01-02T05:25:00.000Z",
-  "isolated": {
-    "dataset": "representative-snapshot",
-    "etlRows": 209,
-    "exceptions": 0,
-    "productsListMs": 5,
-    "notes": "Isolated Docker Postgres + representative fixture (not production KV)."
-  },
-  "live": {
-    "project": "zqaujjvipypanhushgjw",
-    "workspace": "eltemna-group",
-    "kvRows": 133,
-    "kvArchive": 133,
-    "kvFrozen": true,
-    "etlRows": 25289,
-    "exceptionsThisPass": 86,
-    "products": 25,
-    "invoices": 25,
-    "invoiceLines": 31,
-    "employees": 24,
-    "lots": 62,
-    "journals": 37,
-    "unbalancedJournals": 0,
-    "payrollLines": 19,
-    "treasury": 26,
-    "productsWithNameArInExtra": 0,
-    "login": {
-      "url": "http://localhost:8080/login",
-      "domContentLoadedMs": 2064,
-      "loadMs": 2116,
-      "transferBytes": 3116177,
-      "requests": 214
-    },
-    "dataApi": {
-      "erp_products": 401,
-      "erp_invoices": 401,
-      "erp_stock_balances": 401
-    },
-    "edgeFunctions": ["erp-access", "google-payroll", "ai-chat"]
-  }
+  "measuredAt": "2027-01-02T06:43:13.247Z",
+  "isolated": true,
+  "dataset": "representative-snapshot",
+  "etlRows": 215,
+  "exceptions": 0,
+  "productsListMs": 26,
+  "notes": "Isolated Docker Postgres + representative fixture (not production KV)."
 }

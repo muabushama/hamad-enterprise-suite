@@ -246,7 +246,7 @@ export function loadPurchaseInvoiceRows(): PurchaseInvoiceRow[] {
 
 export function savePurchaseInvoiceRows(rows: PurchaseInvoiceRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(ROWS_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(ROWS_KEY, JSON.stringify(rows));
 }
 
 export function loadPurchaseReturnRows(): PurchaseReturnRow[] {
@@ -262,7 +262,7 @@ export function loadPurchaseReturnRows(): PurchaseReturnRow[] {
 
 export function savePurchaseReturnRows(rows: PurchaseReturnRow[]) {
   if (rows.length > 0) markSystemDataActive();
-  void writeBusinessRaw(RETURNS_KEY, JSON.stringify(rows));
+  return writeBusinessRaw(RETURNS_KEY, JSON.stringify(rows));
 }
 
 export function addPurchaseReturnRow(row: PurchaseReturnRow) {
