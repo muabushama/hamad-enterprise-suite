@@ -115,8 +115,8 @@ describe("isolated KV CAS + last-unit checkout", () => {
     const a = await db.connect();
     const b = await db.connect();
     try {
-      await asAuthenticatedAdmin(a);
-      await asAuthenticatedAdmin(b);
+      await asAuthenticatedAdmin(a, workspace);
+      await asAuthenticatedAdmin(b, workspace);
       await expect(
         a.query(
           `INSERT INTO public.erp_sync_kv (workspace_id, storage_key, value, updated_at_ms)
@@ -155,8 +155,8 @@ describe("isolated KV CAS + last-unit checkout", () => {
     const a = await db.connect();
     const b = await db.connect();
     try {
-      await asAuthenticatedAdmin(a);
-      await asAuthenticatedAdmin(b);
+      await asAuthenticatedAdmin(a, workspace);
+      await asAuthenticatedAdmin(b, workspace);
       const tombsA: TombstoneMap = { [INVOICES]: { "REC-A": 40 } };
       const localA = new Map([
         [ERP_SYNC_TOMBSTONE_KEY, JSON.stringify(tombsA)],
@@ -246,8 +246,8 @@ describe("isolated KV CAS + last-unit checkout", () => {
     const a = await db.connect();
     const b = await db.connect();
     try {
-      await asAuthenticatedAdmin(a);
-      await asAuthenticatedAdmin(b);
+      await asAuthenticatedAdmin(a, workspace);
+      await asAuthenticatedAdmin(b, workspace);
       const results = await Promise.allSettled([
         a.query("SELECT public.erp_pos_checkout($1::text, $2::text, $3::jsonb) AS body", [
           workspace,

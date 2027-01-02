@@ -41,6 +41,7 @@ const MIGRATION_FILES = [
   "20270101220000_erp_pos_checkout_atomic.sql",
   "20270102140000_erp_sync_kv_payload_replace.sql",
   "20270102150000_erp_sync_kv_cas.sql",
+  "20270102160000_erp_kv_cas_authz.sql",
 ];
 
 export type IsolatedErpPostgres = {
@@ -145,12 +146,34 @@ export async function startIsolatedErpPostgres(): Promise<IsolatedErpPostgres> {
   }
 }
 
-export async function asAuthenticatedAdmin(client: Client) {
+export async function asJwtRole(
+  client: Client,
+  sessionRole: "authenticated" | "anon",
+  claims: Record<string, unknown>,
+) {
   await client.query("RESET ROLE");
-  await client.query("SET ROLE authenticated");
-  await client.query("SELECT set_config('request.jwt.claims', $1, false)", [
-    JSON.stringify({ app_role: "admin", role: "authenticated" }),
-  ]);
+  await client.query(`SET ROLE ${sessionRole}`);
+  await client.query("SELECT set_config('request.jwt.claims', $1, false)", [JSON.stringify(claims)]);
+}
+
+export async function asAuthenticatedAdmin(client: Client, workspace = "eltemna-group") {
+  await asJwtRole(client, "authenticated", {
+    app_role: "admin",
+    role: "authenticated",
+    workspace_id: workspace,
+  });
+}
+
+export async function asAuthenticatedEmployee(client: Client, workspace = "eltemna-group") {
+  await asJwtRole(client, "authenticated", {
+    app_role: "employee",
+    role: "authenticated",
+    workspace_id: workspace,
+  });
+}
+
+export async function asAnonymous(client: Client) {
+  await asJwtRole(client, "anon", { role: "anon" });
 }
 
 export async function asPostgres(client: Client) {

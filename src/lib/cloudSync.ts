@@ -1,4 +1,4 @@
-import { getErpAccessToken, supabaseKv } from "@/integrations/supabase/client";
+import { getErpAccessToken, supabase, supabaseKv } from "@/integrations/supabase/client";
 import { cloudHoldsPayload, mergeStockHoldsPreferLocalCart } from "@/lib/salesHoldStorage";
 import { durableDelete, durableSet, restoreDurableBackup } from "@/lib/durableLocalBackup";
 import {
@@ -674,7 +674,10 @@ async function casKeysSupabase(
       expected_revision: getKvRevision(row.key),
       updated_at_ms: row.updated_at_ms,
     }));
-    const { data, error } = await db.rpc("erp_kv_cas", {
+    if (!getErpAccessToken()) {
+      throw new Error("erp_kv_cas_auth_required");
+    }
+    const { data, error } = await supabase.rpc("erp_kv_cas", {
       p_workspace: WORKSPACE_ID,
       p_rows: payload,
     });

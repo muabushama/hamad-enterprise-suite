@@ -229,6 +229,7 @@ async function mintSession(
     sub: sessionId,
     session_id: sessionId,
     app_role: args.role,
+    workspace_id: WORKSPACE,
     employee_id: args.employeeId || "",
     device_id: args.deviceId || "",
     email: args.subEmail,
@@ -490,6 +491,7 @@ Deno.serve(async (req) => {
         sub: session.id,
         session_id: session.id,
         app_role: session.role,
+        workspace_id: WORKSPACE,
         employee_id: session.employee_id || "",
         device_id: session.device_id || "",
       });

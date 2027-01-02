@@ -39,11 +39,11 @@ function isErpSyncKvRequest(input: RequestInfo | URL): boolean {
   }
 }
 
-function withKvAnonHeaders(headers: Headers) {
+function withErpAccessHeaders(headers: Headers) {
   const key = String(SUPABASE_PUBLISHABLE_KEY || "");
-  if (!key) return headers;
-  headers.set("apikey", key);
-  headers.set("Authorization", `Bearer ${key}`);
+  if (key) headers.set("apikey", key);
+  if (erpAccessToken) headers.set("Authorization", `Bearer ${erpAccessToken}`);
+  else if (key) headers.set("Authorization", `Bearer ${key}`);
   return headers;
 }
 
@@ -57,12 +57,10 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
     fetch: (input, init) => {
       const headers = new Headers(init?.headers);
       if (isErpSyncKvRequest(input)) {
-        withKvAnonHeaders(headers);
+        withErpAccessHeaders(headers);
       } else {
         const role = erpAccessAppRole(erpAccessToken);
-        // Employee JWT is limited by RLS to attendance keys; attaching it would
-        // block catalog/invoices/etc. Admin/HR JWT keeps full workspace access.
-        if (erpAccessToken && (role === "admin" || role === "hr")) {
+        if (erpAccessToken && (role === "admin" || role === "hr" || role === "employee")) {
           headers.set("Authorization", `Bearer ${erpAccessToken}`);
         }
       }
@@ -71,7 +69,7 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
   },
 });
 
-/** KV + realtime always as anon — not the signed-in Google/Supabase user. */
+/** KV + realtime use the ERP access JWT when present; otherwise the publishable key. */
 export const supabaseKv = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
     persistSession: false,
@@ -81,7 +79,7 @@ export const supabaseKv = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHA
   },
   global: {
     fetch: (input, init) => {
-      const headers = withKvAnonHeaders(new Headers(init?.headers));
+      const headers = withErpAccessHeaders(new Headers(init?.headers));
       return fetch(input, { ...init, cache: "no-store", headers });
     },
   },
