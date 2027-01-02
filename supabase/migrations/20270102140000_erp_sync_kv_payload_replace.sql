@@ -18,6 +18,51 @@
 --
 -- Revert: restore public.erp_sync_kv_reject_empty_overwrite from
 -- supabase/migrations/20261224190000_strip_tombstoned_ids_on_kv_merge.sql
+-- Live probe on workspace authority-verify-20270102 (2027-01-02): pushing
+-- [{"id":"A"}] over [{"id":"A"},{"id":"B"}] stored both rows, and a tombstone
+-- for B did not strip it — production still union-merges and may lack strip.
+
+CREATE OR REPLACE FUNCTION public.erp_jsonb_strip_tombstoned_ids(
+  storage_key text,
+  value_txt text,
+  tombstones_txt text
+)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $$
+DECLARE
+  arr jsonb;
+  tombs jsonb;
+  dead jsonb;
+  rec jsonb;
+  id text;
+  out_arr jsonb := '[]'::jsonb;
+BEGIN
+  BEGIN arr := value_txt::jsonb; EXCEPTION WHEN others THEN RETURN value_txt; END;
+  IF jsonb_typeof(arr) IS DISTINCT FROM 'array' THEN
+    RETURN value_txt;
+  END IF;
+  BEGIN tombs := tombstones_txt::jsonb; EXCEPTION WHEN others THEN RETURN value_txt; END;
+  IF jsonb_typeof(tombs) IS DISTINCT FROM 'object' THEN
+    RETURN value_txt;
+  END IF;
+  dead := tombs -> storage_key;
+  IF dead IS NULL OR jsonb_typeof(dead) IS DISTINCT FROM 'object' THEN
+    RETURN value_txt;
+  END IF;
+
+  FOR rec IN SELECT value FROM jsonb_array_elements(arr) AS t(value) LOOP
+    id := coalesce(nullif(rec->>'id',''), rec->>'sku', rec->>'code', rec->>'productId');
+    IF id IS NOT NULL AND (dead ? id) THEN
+      CONTINUE;
+    END IF;
+    out_arr := out_arr || jsonb_build_array(rec);
+  END LOOP;
+  RETURN out_arr::text;
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION public.erp_sync_kv_reject_empty_overwrite()
 RETURNS trigger
