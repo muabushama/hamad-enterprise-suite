@@ -44,13 +44,29 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = {
   gemini: "Gemini",
 };
 
+function aiChatUrl() {
+  const base = String(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+  return `${base}/functions/v1/ai-chat`;
+}
+
+function aiChatHeaders(json = false): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (json) headers["Content-Type"] = "application/json";
+  const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "").trim();
+  if (key) {
+    headers.apikey = key;
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
+}
+
 /** يسأل السيرفر أي مزوّد مفعّل بدون كشف المفاتيح */
 export async function probeProvider(force = false): Promise<ProviderStatus> {
   const cached = readStatus();
   if (!force && cached && Date.now() - cached.checkedAt < 45_000) return cached;
 
   try {
-    const res = await fetch("/api/ai-chat", { method: "GET" });
+    const res = await fetch(aiChatUrl(), { method: "GET", headers: aiChatHeaders() });
     if (!res.ok) {
       const status: ProviderStatus = { available: false, checkedAt: Date.now(), reason: `http_${res.status}` };
       writeStatus(status);
@@ -107,9 +123,9 @@ export async function generateLlmReply(
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
-    const res = await fetch("/api/ai-chat", {
+    const res = await fetch(aiChatUrl(), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: aiChatHeaders(true),
       body: JSON.stringify({
         question,
         answer: answer.text,

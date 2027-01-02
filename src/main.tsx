@@ -13,6 +13,7 @@ import { purgeDefaultSeedCatalogFromStorage, recoverCatalogFromLocalBackup } fro
 import { applyMandatoryProductsReset } from "@/lib/productsReset";
 import { purgeRememberedLogin } from "@/lib/loginRemember";
 import { installLiveReleaseWatch } from "@/lib/liveRelease";
+import { startCompanyModelWatcher } from "@/lib/ai/companyModel";
 import { isTemnaMobileApp } from "@/lib/mobileAppShell";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
@@ -136,3 +137,4 @@ void initializeCloudSync().catch((error) => {
 });
 
 installLiveReleaseWatch();
+startCompanyModelWatcher();

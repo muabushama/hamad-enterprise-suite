@@ -10,22 +10,18 @@ import {
   MicOff,
   ThumbsUp,
   ThumbsDown,
-  Sparkles,
   Loader2,
   RefreshCw,
   Bot,
   User,
 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  answerQuestion,
-  normalizeAr,
-  type Answer,
-  type AnswerIntent,
-} from "@/lib/ai/questionEngine";
+import { normalizeAr, type Answer, type AnswerIntent } from "@/lib/ai/questionEngine";
+import { generateAnswer } from "@/lib/ai/generateAnswer";
 import { buildSystemSnapshot, invalidateSystemSnapshot } from "@/lib/ai/systemIndex";
-import { generateLlmReply, probeProvider, PROVIDER_LABEL, type ProviderStatus } from "@/lib/ai/provider";
-import { AI_ASK_EVENT, sampleTrainingQuestions, TRAINING_COUNT } from "@/lib/ai/trainingCorpus";
+import { trainCompanyModel } from "@/lib/ai/companyModel";
+import { generateLlmReply, PROVIDER_LABEL } from "@/lib/ai/provider";
+import { AI_ASK_EVENT } from "@/lib/ai/trainingCorpus";
 import { recordAsked, recordCorrection, recordPositive } from "@/lib/ai/learning";
 import { AnswerChart, AnswerTable } from "@/components/ai/AnswerCharts";
 import { createSpeechRecognizer, isSpeechRecognitionSupported } from "@/lib/speechRecognition";
@@ -35,18 +31,9 @@ type Msg = {
   role: "user" | "assistant";
   text: string;
   answer?: Answer;
-  polishedBy?: string;
   rated?: "up" | "down";
+  generatedBy?: string;
 };
-
-const CORE_STARTERS = [
-  "إيه ملخص الشركة؟",
-  "هتبقى المبيعات كام الشهر الجاي؟",
-  "توقع أرباح 3 شهور",
-  "إيه أفضل المنتجات مبيعاً؟",
-  "مين عليه مديونية؟",
-  "إيه الأصناف الناقصة؟",
-];
 
 const CORRECTION_OPTIONS: Array<{ intent: AnswerIntent; label: string }> = [
   { intent: "sales_summary", label: "المبيعات" },
@@ -63,28 +50,23 @@ const CORRECTION_OPTIONS: Array<{ intent: AnswerIntent; label: string }> = [
   { intent: "purchases_summary", label: "المشتريات" },
   { intent: "returns", label: "المرتجعات" },
   { intent: "anomalies", label: "الشهور الشاذة" },
+  { intent: "hr_summary", label: "الموظفين" },
+  { intent: "attendance", label: "الحضور" },
+  { intent: "leaves", label: "الإجازات" },
+  { intent: "tasks", label: "المهام" },
+  { intent: "treasury", label: "الخزينة" },
 ];
 
 export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [neuralBusy, setNeuralBusy] = useState(false);
   const [listening, setListening] = useState(false);
   const [correctFor, setCorrectFor] = useState<string | null>(null);
   const recognizerRef = useRef<{ start: () => boolean; stop: () => void } | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const voiceSupported = useMemo(() => isSpeechRecognitionSupported(), []);
-  const [status, setStatus] = useState<ProviderStatus | null>(null);
-  const [llmBusy, setLlmBusy] = useState(false);
-  const [starters] = useState(() => {
-    const extras = sampleTrainingQuestions(6).filter((q) => !CORE_STARTERS.includes(q));
-    return [...CORE_STARTERS, ...extras].slice(0, 12);
-  });
-
-  useEffect(() => {
-    void probeProvider().then(setStatus);
-  }, []);
-
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, busy]);
@@ -98,32 +80,22 @@ export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
     setMessages((m) => [...m, userMsg]);
 
     try {
+      trainCompanyModel();
       const snapshot = buildSystemSnapshot();
-      const answer = answerQuestion(q, snapshot);
+      const answer = generateAnswer(q, snapshot);
       recordAsked(q, normalizeAr(q), answer.intent);
 
       const assistantId = `a-${Date.now()}`;
       setMessages((m) => [...m, { id: assistantId, role: "assistant", text: answer.text, answer }]);
 
-      // صياغة أفضل من المزوّد لو متاح — الأرقام ثابتة كما هي
-      setLlmBusy(true);
-      const polished = await generateLlmReply(q, answer);
-      setLlmBusy(false);
-      if (polished.text !== answer.text) {
+      setNeuralBusy(true);
+      const neural = await generateLlmReply(q, answer);
+      if (neural.provider && neural.text) {
         setMessages((m) =>
           m.map((msg) =>
-            msg.id === assistantId ? { ...msg, text: polished.text, polishedBy: polished.provider } : msg
-          )
+            msg.id === assistantId ? { ...msg, text: neural.text, generatedBy: neural.provider } : msg,
+          ),
         );
-        if (polished.provider) {
-          setStatus((s) => ({
-            available: true,
-            provider: polished.provider,
-            providers: s?.providers,
-            models: s?.models,
-            checkedAt: Date.now(),
-          }));
-        }
       }
     } catch (e) {
       setMessages((m) => [
@@ -135,7 +107,7 @@ export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
         },
       ]);
     } finally {
-      setLlmBusy(false);
+      setNeuralBusy(false);
       setBusy(false);
     }
   }, [busy]);
@@ -209,27 +181,14 @@ export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex h-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="secondary" className="gap-1 text-[11px]">
-          <Sparkles className="h-3 w-3" />
-          كل الأرقام محسوبة من بيانات النظام
-        </Badge>
-        {status?.available && status.provider ? (
-          <Badge variant="outline" className="text-[11px]">
-            الرد من {PROVIDER_LABEL[status.provider]}
-          </Badge>
-        ) : (
-          <Badge variant="outline" className="text-[11px]">
-            محرك محلي — أضف مفتاح OpenAI أو Hugging Face
-          </Badge>
-        )}
         <Button
           size="sm"
           variant="ghost"
           className="ms-auto h-7 gap-1 px-2 text-[11px]"
           onClick={() => {
             invalidateSystemSnapshot();
-            buildSystemSnapshot(true);
-            toast.success("تم تحديث فهرس بيانات النظام");
+            trainCompanyModel(true);
+            toast.success("تم تحديث البيانات وإعادة تدريب الموديل");
           }}
         >
           <RefreshCw className="h-3 w-3" />
@@ -241,22 +200,6 @@ export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
         {!messages.length && (
           <div className="space-y-3 py-4 text-center">
             <Bot className="mx-auto h-8 w-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              اسألني بالعامية عن أي حاجة في السيستم — مبيعات، أرباح، مخزون، عملاء، توقعات.
-            </p>
-            <div className="flex flex-wrap justify-center gap-1.5">
-              {starters.map((s) => (
-                <Button
-                  key={s}
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-[11px]"
-                  onClick={() => void ask(s)}
-                >
-                  {s}
-                </Button>
-              ))}
-            </div>
           </div>
         )}
 
@@ -303,9 +246,10 @@ export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
                     <Badge variant="outline" className="text-[10px]">
                       {msg.answer.sources.join(" · ")}
                     </Badge>
-                    {msg.polishedBy && (
+                    {msg.generatedBy && (
                       <Badge variant="secondary" className="text-[10px]">
-                        صياغة {PROVIDER_LABEL[msg.polishedBy as keyof typeof PROVIDER_LABEL] ?? msg.polishedBy}
+                        توليد{" "}
+                        {PROVIDER_LABEL[msg.generatedBy as keyof typeof PROVIDER_LABEL] ?? msg.generatedBy}
                       </Badge>
                     )}
                     <Button
@@ -367,18 +311,10 @@ export function SystemChatPanel({ compact = false }: { compact?: boolean }) {
             </div>
           ))}
 
-          {busy && !llmBusy && (
+          {busy && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              بحلّل بيانات النظام…
-            </div>
-          )}
-          {llmBusy && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              {status?.provider
-                ? `جاري صياغة الرد من ${PROVIDER_LABEL[status.provider]}…`
-                : "جاري صياغة الرد من النموذج…"}
+              {neuralBusy ? "الموديل العصبي بيولّد الرد…" : "بجمع حقائق النظام…"}
             </div>
           )}
           <div ref={bottomRef} />

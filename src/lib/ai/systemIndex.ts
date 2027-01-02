@@ -11,6 +11,13 @@ import { loadCustomers } from "@/lib/customersStorage";
 import { loadSuppliers } from "@/lib/suppliersStorage";
 import { loadReceipts } from "@/lib/receiptsStorage";
 import { loadLoadingPlans, loadLoadingShipments } from "@/lib/container/loadPlanStorage";
+import { loadEmployees } from "@/lib/employeesStorage";
+import { loadAttendance } from "@/lib/attendanceStorage";
+import { loadLeaves } from "@/lib/leavesStorage";
+import { loadHrTasks } from "@/lib/hrTasksStorage";
+import { loadCompanyProfile } from "@/lib/companyProfileStorage";
+import { loadTreasuryTransactions } from "@/lib/posSaleCommit";
+import { loadPosInvoiceRows } from "@/lib/posInvoicesStorage";
 
 export type MoneyPoint = { month: string; value: number };
 
@@ -118,6 +125,43 @@ export type SystemSnapshot = {
   };
   lowStock: Array<{ sku: string; name: string; qty: number; minQty: number }>;
   deadStock: Array<{ sku: string; name: string; qty: number; stockValue: number }>;
+  companyName: string;
+  employees: Array<{
+    id: string;
+    name: string;
+    department: string;
+    position: string;
+    status: string;
+    phone: string;
+    salary: string;
+  }>;
+  attendanceToday: Array<{
+    employeeId: string;
+    name: string;
+    department: string;
+    checkIn: string;
+    checkOut: string;
+    status: string;
+    location: string;
+  }>;
+  leaves: Array<{
+    employeeName: string;
+    type: string;
+    from: string;
+    to: string;
+    days: number;
+    status: string;
+  }>;
+  tasks: Array<{
+    id: string;
+    title: string;
+    assigneeName: string;
+    status: string;
+    dueDate: string;
+    priority: string;
+  }>;
+  treasury: { count: number; total: number };
+  posCount: number;
 };
 
 function currentMonth(): string {
@@ -407,6 +451,65 @@ export function buildSystemSnapshot(force = false): SystemSnapshot {
     .slice(0, 30)
     .map((p) => ({ sku: p.sku, name: p.name, qty: p.stockQty, stockValue: p.stockValue }));
 
+  const today = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(
+    new Date().getDate()
+  ).padStart(2, "0")}`;
+  const employees = loadEmployees([]).map((e) => ({
+    id: e.id,
+    name: e.name,
+    department: e.department || "",
+    position: e.position || "",
+    status: e.status || "",
+    phone: e.phone || "",
+    salary: e.salary || "",
+  }));
+  const attendanceToday = loadAttendance([])
+    .filter((r) => String(r.date || "").slice(0, 10) === today)
+    .map((r) => ({
+      employeeId: r.employeeId,
+      name: r.name,
+      department: r.department || "",
+      checkIn: r.checkIn || "",
+      checkOut: r.checkOut || "",
+      status: r.status || "",
+      location: r.workLocationName || r.checkInLocation || "",
+    }));
+  const leaves = loadLeaves()
+    .slice()
+    .sort((a, b) => String(b.from).localeCompare(String(a.from)))
+    .slice(0, 40)
+    .map((l) => ({
+      employeeName: l.employeeName,
+      type: l.type,
+      from: l.from,
+      to: l.to,
+      days: Number(l.days) || 0,
+      status: l.status,
+    }));
+  const tasks = loadHrTasks([])
+    .slice()
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
+    .slice(0, 40)
+    .map((t) => ({
+      id: t.code || t.id,
+      title: t.title,
+      assigneeName: t.assigneeName || (t.assigneeNames ?? []).join("، "),
+      status: t.status,
+      dueDate: t.dueDate || "",
+      priority: t.priority,
+    }));
+  const treasuryRows = loadTreasuryTransactions();
+  const treasury = {
+    count: treasuryRows.length,
+    total: treasuryRows.reduce((a, r) => a + num(r.amount), 0),
+  };
+  let posCount = 0;
+  try {
+    posCount = loadPosInvoiceRows().length;
+  } catch {
+    posCount = 0;
+  }
+
   const snapshot: SystemSnapshot = {
     builtAt: new Date().toISOString(),
     sales,
@@ -447,6 +550,13 @@ export function buildSystemSnapshot(force = false): SystemSnapshot {
     },
     lowStock,
     deadStock,
+    companyName: loadCompanyProfile().nameAr,
+    employees,
+    attendanceToday,
+    leaves,
+    tasks,
+    treasury,
+    posCount,
   };
 
   cache = { snapshot, at: Date.now() };
