@@ -237,7 +237,7 @@ export default function CustomersPage() {
     },
   ];
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.name || !form.phone) { toast.error("يرجى إدخال الاسم والهاتف على الأقل"); return; }
     if (!form.category) {
       toast.error("اختر المجموعة البيعية (طريقة التسعير)");
@@ -257,10 +257,13 @@ export default function CustomersPage() {
         walletBalance: getCustomerWallet(editItem),
         customFields: cleanCustom,
       };
+      try {
+        await persistBusinessRecord("erp_customers_v1", next as unknown as Record<string, unknown>);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+        return;
+      }
       setCustomers(customers.map((c) => (c.id === editItem.id ? next : c)));
-      void persistBusinessRecord("erp_customers_v1", next as unknown as Record<string, unknown>).catch((err) =>
-        toast.error(err instanceof Error ? err.message : String(err)),
-      );
       toast.success("تم تعديل بيانات العميل");
     } else {
       const reservedIds = getJournalEntries()
@@ -276,10 +279,13 @@ export default function CustomersPage() {
         status: "active",
         customFields: cleanCustom,
       };
+      try {
+        await persistBusinessRecord("erp_customers_v1", next as unknown as Record<string, unknown>);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+        return;
+      }
       setCustomers([next, ...customers]);
-      void persistBusinessRecord("erp_customers_v1", next as unknown as Record<string, unknown>).catch((err) =>
-        toast.error(err instanceof Error ? err.message : String(err)),
-      );
       toast.success("تم إضافة العميل بنجاح");
     }
     setOpen(false); setEditItem(null);
@@ -313,16 +319,18 @@ export default function CustomersPage() {
       customFields: [...(primary.customFields ?? []), ...(secondary.customFields ?? [])],
     };
     const movedJournals = reassignJournalParty("customer", secondary.id, primary.id, primary.name);
-    setCustomers(customers.filter((c) => c.id !== secondary.id).map((c) => (c.id === primary.id ? merged : c)));
     void persistBusinessRecord("erp_customers_v1", merged as unknown as Record<string, unknown>)
       .then(() => removeBusinessRecord("erp_customers_v1", secondary.id))
+      .then(() => {
+        setCustomers(customers.filter((c) => c.id !== secondary.id).map((c) => (c.id === primary.id ? merged : c)));
+        toast.success(
+          movedJournals
+            ? `تم دمج «${secondary.name}» داخل «${primary.name}» ونقل ${movedJournals} قيد محاسبي`
+            : `تم دمج «${secondary.name}» داخل «${primary.name}» وتجميع الرصيد`
+        );
+        setMergeOpen(false); setMergePrimary(""); setMergeSecondary("");
+      })
       .catch((err) => toast.error(err instanceof Error ? err.message : String(err)));
-    toast.success(
-      movedJournals
-        ? `تم دمج «${secondary.name}» داخل «${primary.name}» ونقل ${movedJournals} قيد محاسبي`
-        : `تم دمج «${secondary.name}» داخل «${primary.name}» وتجميع الرصيد`
-    );
-    setMergeOpen(false); setMergePrimary(""); setMergeSecondary("");
   };
 
   const runCollect = (choice: OverpaymentChoice) => {

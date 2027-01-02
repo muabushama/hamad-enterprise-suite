@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { documentToSqlRow, nestTree, rowToKvDocument, stripCredentialFields, KV_TABLE, PERIOD_BAG_KEYS, SINGLETON_KEYS } from "@/lib/db/mappers";
-import { listSelect } from "@/lib/db/columns";
+import { documentToSqlRow, nestTree, rowToKvDocument, stripCredentialFields, CHILD_OWNED_KV_KEYS, KV_TABLE, PERIOD_BAG_KEYS, SINGLETON_KEYS } from "@/lib/db/mappers";
+import { listSelect, moneyValue } from "@/lib/db/columns";
 import { hydrateAllSql } from "@/lib/db/hydrate";
 import { isBusinessDatasetKey } from "@/lib/erpStorage";
 import { domainKeys } from "@/lib/db/repositories";
@@ -12,6 +12,7 @@ describe("relational data layer", () => {
     expect(KV_TABLE.erp_google_payroll_v1).toBe("erp_google_payroll_runs");
     expect(SINGLETON_KEYS.erp_hr_policy_v1.table).toBe("erp_hr_policy");
     expect(PERIOD_BAG_KEYS.has("erp_payroll_runs_v1")).toBe(true);
+    expect(CHILD_OWNED_KV_KEYS.has("erp_payroll_v1")).toBe(true);
     expect(domainKeys().length).toBeGreaterThan(40);
   });
 
@@ -139,6 +140,118 @@ describe("relational data layer", () => {
     );
     expect((journal.extra as Record<string, unknown>).lines).toBeUndefined();
     expect((journal.extra as Record<string, unknown>).memo).toBe("داخلي");
+  });
+
+  it("maps branch and warehouse code columns instead of inserting null", () => {
+    const branch = documentToSqlRow(
+      "erp_activity_branches",
+      { id: "BR-003", code: "BR03", name: "فرع التجمع", isActive: true, warehouseIds: ["WH-1"] },
+      "eltemna-group",
+    );
+    expect(branch.id).toBe("BR-003");
+    expect(branch.code).toBe("BR03");
+    expect(branch.name).toBe("فرع التجمع");
+    expect(branch.is_active).toBe(true);
+
+    const missingCode = documentToSqlRow(
+      "erp_activity_branches",
+      { id: "BR-009", name: "فرع بدون كود" },
+      "eltemna-group",
+    );
+    expect(missingCode.code).toBe("BR-009");
+
+    const warehouse = documentToSqlRow(
+      "erp_warehouses",
+      { id: "WH-001", code: "WH01", name: "المخزن الرئيسي" },
+      "eltemna-group",
+    );
+    expect(warehouse.code).toBe("WH01");
+  });
+
+  it("defaults payroll line cells instead of inserting null", () => {
+    const missing = documentToSqlRow(
+      "erp_payroll_lines",
+      {
+        id: "EMP-025",
+        name: "موظف",
+        periodKey: "2026-01",
+        baseSalary: "5000",
+        incentives: "0",
+        deductions: "0",
+        tax: "0",
+        insurance: "0",
+        net: "5000",
+      },
+      "eltemna-group",
+    );
+    expect(missing.cells).toEqual({});
+    expect(missing.run_id).toBe("2026-01");
+    expect(missing.net).toBe(5000);
+
+    const explicitNull = documentToSqlRow(
+      "erp_payroll_lines",
+      { id: "EMP-025", cells: null, runId: "2026-02" },
+      "eltemna-group",
+    );
+    expect(explicitNull.cells).toEqual({});
+    expect(explicitNull.run_id).toBe("2026-02");
+    expect(missing.employee_id).toBe("EMP-025");
+  });
+
+  it("fills live NOT NULL columns from camelCase document fields", () => {
+    const product = documentToSqlRow("erp_products", { id: "P-1", name: "فلتر" }, "eltemna-group");
+    expect(product.name_ar).toBe("فلتر");
+
+    const journal = documentToSqlRow(
+      "erp_journal_entries",
+      { id: "J-1", date: "2026-03-15", memo: "قيد" },
+      "eltemna-group",
+    );
+    expect(journal.entry_date).toBe("2026-03-15");
+
+    const line = documentToSqlRow(
+      "erp_journal_lines",
+      { id: "L-1", account: { code: "142", name: "عملاء" }, debit: 10, credit: 0 },
+      "eltemna-group",
+    );
+    expect(line.account_code).toBe("142");
+    expect(line.account_name).toBe("عملاء");
+
+    const item = documentToSqlRow(
+      "erp_invoice_lines",
+      { id: "IL-1", name: "صنف", qty: "2", price: "15.5" },
+      "eltemna-group",
+    );
+    expect(item.qty).toBe(2);
+    expect(item.unit_price).toBe(15.5);
+
+    const attendance = documentToSqlRow(
+      "erp_attendance",
+      { id: "A-1", employeeId: "EMP-061", date: "2026-01-02" },
+      "eltemna-group",
+    );
+    expect(attendance.session_date).toBe("2026-01-02");
+    expect(attendance.employee_id).toBe("EMP-061");
+
+    const movement = documentToSqlRow(
+      "erp_stock_movements",
+      { id: "M-1", sku: "SKU-1", date: "2026-01-02", qtyOut: 1 },
+      "eltemna-group",
+    );
+    expect(movement.moved_on).toBe("2026-01-02");
+
+    const hold = documentToSqlRow(
+      "erp_stock_holds",
+      { id: "H-1", sku: "SKU-1", qty: 1 },
+      "eltemna-group",
+    );
+    expect(hold.session_id).toBe("H-1");
+    expect(hold.sku).toBe("SKU-1");
+  });
+
+  it("parses Arabic decimals in moneyValue", () => {
+    expect(moneyValue("١٬٦٦٦٫٥")).toBe(1666.5);
+    expect(moneyValue("1,000")).toBe(1000);
   });
 
   it("merges extra jsonb into the KV-shaped document", () => {

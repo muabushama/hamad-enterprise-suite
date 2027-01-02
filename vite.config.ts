@@ -17,6 +17,9 @@ export default defineConfig(({ mode }) => ({
     target: "es2020",
     cssCodeSplit: true,
   },
+  worker: {
+    format: "es",
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

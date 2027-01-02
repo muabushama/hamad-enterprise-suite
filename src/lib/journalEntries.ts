@@ -209,6 +209,10 @@ function save(rows: JournalEntry[]) {
   if (rows.length > 0) markSystemDataActive();
   void writeBusinessRawAuthoritative(KEY, JSON.stringify(rows)).catch((err) => {
     console.warn("[journal] persist failed", err);
+    if (import.meta.env.MODE === "test") return;
+    void import("sonner").then(({ toast }) => {
+      toast.error(err instanceof Error ? err.message : "تعذر حفظ القيود المحاسبية");
+    });
   });
   notifyJournalUpdated();
 }

@@ -1031,7 +1031,7 @@ export default function PurchaseInvoicesPage() {
     },
   ];
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (saveLock.current) return;
     saveLock.current = true;
     setSaving(true);
@@ -1133,9 +1133,7 @@ export default function PurchaseInvoicesPage() {
             invoiceKind: form.invoiceKind,
           });
         }
-        void persistBusinessRecord("erp_purchase_invoice_rows_v1", updated as unknown as Record<string, unknown>).catch((err) =>
-          toast.error(err instanceof Error ? err.message : String(err)),
-        );
+        await persistBusinessRecord("erp_purchase_invoice_rows_v1", updated as unknown as Record<string, unknown>);
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? updated : inv)));
         upsertPurchaseInvoiceDoc(updated);
       } catch (err) {
@@ -1165,9 +1163,12 @@ export default function PurchaseInvoicesPage() {
         items: syncedItems,
         ...extraMeta,
       };
-      void persistBusinessRecord("erp_purchase_invoice_rows_v1", newInv as unknown as Record<string, unknown>).catch((err) =>
-        toast.error(err instanceof Error ? err.message : String(err)),
-      );
+      try {
+        await persistBusinessRecord("erp_purchase_invoice_rows_v1", newInv as unknown as Record<string, unknown>);
+      } catch (err) {
+        toast.error((err as Error).message);
+        return;
+      }
       setInvoices([newInv, ...invoices]);
       upsertPurchaseInvoiceDoc(newInv);
       toast.success("تم حفظ فاتورة الشراء كمسودة — اضغط اعتماد في القائمة لتسميع القيود");

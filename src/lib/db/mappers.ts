@@ -129,6 +129,9 @@ export const SINGLETON_KEYS: Record<string, { table: string; payloadColumn: stri
 /** Object keyed by period (not a JSON array). */
 export const PERIOD_BAG_KEYS = new Set(["erp_payroll_runs_v1", "erp_google_payroll_v1"]);
 
+/** Lines live under the parent period bag — do not upsert independently. */
+export const CHILD_OWNED_KV_KEYS = new Set(["erp_payroll_v1"]);
+
 /** One row per workspace, stored under a fixed id with a payload column. */
 export const DOCUMENT_SINGLETON_KEYS: Record<string, { table: string; payloadColumn: string; id: string }> = {
   erp_payroll_sheet_layout_v1: { table: "erp_payroll_sheet_layout", payloadColumn: "layout", id: "default" },
@@ -210,9 +213,120 @@ export function flattenTree(docs: Record<string, unknown>[], parentId: string | 
   return out;
 }
 
+const JSONB_OBJECT_COLS = new Set([
+  "cells",
+  "extra",
+  "metadata",
+  "shipping",
+  "inner_units",
+  "settings",
+  "settings_snapshot",
+]);
+const JSONB_ARRAY_COLS = new Set(["family_members", "custom_fields", "audit"]);
+
+function jsonColumnDefault(col: string): unknown {
+  if (JSONB_ARRAY_COLS.has(col)) return [];
+  if (JSONB_OBJECT_COLS.has(col)) return {};
+  return null;
+}
+
+function firstNonEmpty(...vals: unknown[]): string {
+  for (const value of vals) {
+    if (value == null) continue;
+    const text = String(value).trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+function applyRequiredFallbacks(
+  table: string,
+  rec: Record<string, unknown>,
+  row: Record<string, unknown>,
+  cols: Set<string>,
+) {
+  const dateText = firstNonEmpty(
+    rec.date,
+    rec.docDate,
+    rec.doc_date,
+    rec.entryDate,
+    rec.entry_date,
+    rec.sessionDate,
+    rec.session_date,
+    rec.movedOn,
+    rec.moved_on,
+  ).slice(0, 10);
+  if (dateText) {
+    for (const col of ["doc_date", "entry_date", "session_date", "moved_on"] as const) {
+      if (cols.has(col) && (row[col] == null || row[col] === "")) row[col] = dateText;
+    }
+  }
+  if (cols.has("name_ar") && (row.name_ar == null || row.name_ar === "")) {
+    const nameAr = firstNonEmpty(rec.nameAr, rec.name_ar, rec.name, rec.nameEn, rec.name_en);
+    if (nameAr) row.name_ar = nameAr;
+  }
+  if (cols.has("name") && (row.name == null || row.name === "")) {
+    const name = firstNonEmpty(rec.name, rec.nameAr, rec.label, rec.title);
+    if (name) row.name = name;
+  }
+  if (cols.has("unit_price") && row.unit_price == null) {
+    row.unit_price = moneyValue(rec.unitPrice ?? rec.unit_price ?? rec.price ?? rec.salePrice) ?? 0;
+  }
+  if (cols.has("qty") && row.qty == null) {
+    row.qty = moneyValue(rec.qty ?? rec.quantity) ?? 0;
+  }
+  if (cols.has("account_code") && (row.account_code == null || row.account_code === "")) {
+    const account = rec.account;
+    const code = firstNonEmpty(
+      rec.accountCode,
+      rec.account_code,
+      account && typeof account === "object" ? (account as Record<string, unknown>).code : account,
+    );
+    if (code) row.account_code = code;
+  }
+  if (cols.has("account_name") && (row.account_name == null || row.account_name === "")) {
+    const account = rec.account;
+    const name = firstNonEmpty(
+      rec.accountName,
+      rec.account_name,
+      account && typeof account === "object" ? (account as Record<string, unknown>).name : "",
+    );
+    if (name) row.account_name = name;
+  }
+  if (table === "erp_payroll_lines" && (row.employee_id == null || row.employee_id === "")) {
+    const employeeId = firstNonEmpty(rec.employeeId, rec.employee_id, rec.id);
+    if (employeeId) row.employee_id = employeeId;
+  }
+  if (cols.has("sku") && (row.sku == null || row.sku === "")) {
+    const sku = firstNonEmpty(rec.sku, rec.productCode, rec.product_code);
+    if (sku) row.sku = sku;
+  }
+  if (cols.has("unit_name") && (row.unit_name == null || row.unit_name === "")) {
+    const unitName = firstNonEmpty(rec.unitName, rec.unit_name, rec.unit, rec.name);
+    if (unitName) row.unit_name = unitName;
+  }
+  if (table === "erp_product_components" && (row.kind == null || row.kind === "")) {
+    row.kind = firstNonEmpty(rec.kind, "combo");
+  }
+  if (table === "erp_invoices" && (row.channel == null || row.channel === "")) {
+    row.channel = firstNonEmpty(rec.channel, String(rec.id || "").startsWith("POS") ? "pos" : "sales");
+  }
+  if (table === "erp_invoices" && (row.doc_kind == null || row.doc_kind === "")) {
+    row.doc_kind = firstNonEmpty(rec.docKind, rec.doc_kind, rec.type, "invoice");
+  }
+  if (table === "erp_parties" && (row.kind == null || row.kind === "")) {
+    row.kind = firstNonEmpty(rec.kind, rec.type, "customer");
+  }
+  if (table === "erp_stock_holds" && (row.session_id == null || row.session_id === "")) {
+    const sessionId = firstNonEmpty(rec.sessionId, rec.session_id, rec.holdId, rec.cartId, rec.id);
+    if (sessionId) row.session_id = sessionId;
+  }
+}
+
 function coerceColumn(table: string, col: string, value: unknown): unknown {
-  if (value == null) return null;
-  if (col.endsWith("_ids") || col === "family_members" || col === "custom_fields" || col === "cells" || col === "shipping") {
+  if (value == null) return jsonColumnDefault(col);
+  if (JSONB_ARRAY_COLS.has(col) || JSONB_OBJECT_COLS.has(col) || col.endsWith("_ids")) {
+    if (typeof value === "string" && !value.trim()) return jsonColumnDefault(col);
     return value;
   }
   if (col.endsWith("_amount") || col === "qty" || col === "qty_in" || col === "qty_out" || col === "debit" || col === "credit" || col === "subtotal" || col === "discount" || col === "tax" || col === "total" || col === "net" || col === "opening_qty" || col === "opening_balance" || col === "balance") {
@@ -249,7 +363,8 @@ export function documentToSqlRow(
 
   const extra: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(clean)) {
-    if (key === "id" || key === "code" || SKIP_DOC_FIELDS.has(key)) continue;
+    if (key === "id" || SKIP_DOC_FIELDS.has(key)) continue;
+    if (key === "code" && pk === "code") continue;
     const snake = FIELD_ALIASES[key] || camelToSnake(key);
     if (SYSTEM_COLS.has(snake)) continue;
     if (cols.has(snake)) {
@@ -267,6 +382,21 @@ export function documentToSqlRow(
     }
   }
   if (tableHas(table, "extra")) row.extra = extra;
+  if (cols.has("code") && (row.code == null || row.code === "")) {
+    const fallback = String(rec.code || rec.id || id || "").trim();
+    row.code = fallback || id;
+  }
+  if (table === "erp_payroll_lines" && (row.run_id == null || row.run_id === "")) {
+    const runId = String(rec.runId || rec.periodKey || rec.period_key || "").trim();
+    if (runId) row.run_id = runId;
+  }
+  applyRequiredFallbacks(table, rec, row, cols);
+  for (const col of JSONB_OBJECT_COLS) {
+    if (cols.has(col) && (row[col] == null || row[col] === "")) row[col] = {};
+  }
+  for (const col of JSONB_ARRAY_COLS) {
+    if (cols.has(col) && row[col] == null) row[col] = [];
+  }
   return row;
 }
 

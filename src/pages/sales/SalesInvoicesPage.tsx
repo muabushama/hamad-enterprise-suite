@@ -933,9 +933,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
         }
         const withStock: SalesInvoiceRow = { ...updated, confirmed: true, channel: isPos ? "pos" : "sales" };
         if (!isPos || editItem.confirmed) {
-          void persistBusinessRecord(invoiceKey, withStock as unknown as Record<string, unknown>).catch((err) =>
-            toast.error(err instanceof Error ? err.message : String(err)),
-          );
+          await persistBusinessRecord(invoiceKey, withStock as unknown as Record<string, unknown>);
         }
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? withStock : inv)));
         if (isPos) upsertPosInvoiceDoc(withStock);
@@ -1001,9 +999,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
             statement: form.statement || `فاتورة بيع ${newInv.id}`,
           });
           postPaymentAndWallet(newInv.id, 0);
-          void persistBusinessRecord(invoiceKey, newInv as unknown as Record<string, unknown>).catch((err) =>
-            toast.error(err instanceof Error ? err.message : String(err)),
-          );
+          await persistBusinessRecord(invoiceKey, newInv as unknown as Record<string, unknown>);
         }
       } catch (err) {
         toast.error((err as Error).message);
@@ -1767,12 +1763,13 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
               toast.error((err as Error).message);
               return;
             }
-            void deleteInvoice.mutateAsync(deleteItem.id).catch((err) => {
+            void deleteInvoice.mutateAsync(deleteItem.id).then(() => {
+              setInvoices((rows) => rows.filter((item) => item.id !== deleteItem.id));
+              toast.success("تم حذف الفاتورة وإلغاء تسميعها (بما فيه التحصيل)");
+              setDeleteItem(null);
+            }).catch((err) => {
               toast.error(err instanceof Error ? err.message : String(err));
             });
-            setInvoices(invoices.filter((item) => item.id !== deleteItem.id));
-            toast.success("تم حذف الفاتورة وإلغاء تسميعها (بما فيه التحصيل)");
-            setDeleteItem(null);
           }
         }}
       />

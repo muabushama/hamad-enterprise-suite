@@ -10,6 +10,7 @@ import {
 } from "@/lib/db/columns";
 import { erpRpc, erpTable } from "@/lib/db/client";
 import {
+  CHILD_OWNED_KV_KEYS,
   DOCUMENT_SINGLETON_KEYS,
   INVOICE_FILTER,
   KV_TABLE,
@@ -59,13 +60,38 @@ function tableFor(key: string): string | null {
   return KV_TABLE[key] || SINGLETON_KEYS[key]?.table || DOCUMENT_SINGLETON_KEYS[key]?.table || null;
 }
 
+function currentPayrollPeriodKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
 function domainFilters(key: string): Record<string, string> {
   const filters: Record<string, string> = {};
   if (PARTY_KIND[key]) filters.kind = PARTY_KIND[key];
   const inv = INVOICE_FILTER[key];
   if (inv?.channel) filters.channel = inv.channel;
   if (inv?.docKind) filters.doc_kind = inv.docKind;
+  if (key === "erp_payroll_v1") filters.run_id = currentPayrollPeriodKey();
   return filters;
+}
+
+async function ensurePayrollRun(workspace: string, runId: string) {
+  const id = String(runId || "").trim();
+  if (!id) return;
+  const existing = await erpTable("erp_payroll_runs").select("id").eq("id", id).maybeSingle();
+  if (existing.error) throw new Error(existing.error.message);
+  if (existing.data) return;
+  const inserted = await erpTable("erp_payroll_runs").insert({
+    workspace_id: workspace,
+    id,
+    period_key: id,
+    extra: {},
+    settings_snapshot: {},
+    audit: [],
+  });
+  if (inserted.error && !/duplicate|unique/i.test(inserted.error.message)) {
+    throw new Error(inserted.error.message);
+  }
 }
 
 function recordId(rec: Record<string, unknown>): string {
@@ -290,6 +316,31 @@ async function replaceChildSpec(
     if (error) throw new Error(error.message);
     return;
   }
+  if (spec.mode === "components") {
+    const del = await erpTable(spec.table).delete().eq(spec.fk, parentId);
+    if (del.error) throw new Error(del.error.message);
+    const payload: Record<string, unknown>[] = [];
+    const pushKind = (list: unknown, kind: string) => {
+      if (!Array.isArray(list)) return;
+      list.forEach((row, i) => {
+        const item = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+        const sql = documentToSqlRow(
+          spec.table,
+          { ...item, id: String(item.id || `${parentId}-${kind}-${i + 1}`), kind },
+          workspace,
+        );
+        sql[spec.fk] = parentId;
+        sql.kind = kind;
+        payload.push(sql);
+      });
+    };
+    pushKind(rec.comboLines, "combo");
+    pushKind(rec.assemblyLines, "assembly");
+    if (!payload.length) return;
+    const { error } = await erpTable(spec.table).upsert(payload, { onConflict: "workspace_id,id" });
+    if (error) throw new Error(error.message);
+    return;
+  }
   const kids = childrenOf(rec, spec.fields);
   const existing = await erpTable(spec.table).select("id").eq(spec.fk, parentId);
   if (existing.error) throw new Error(existing.error.message);
@@ -303,6 +354,9 @@ async function replaceChildSpec(
     }
   }
   if (!kids.length) return;
+  if (spec.table === "erp_payroll_lines") {
+    await ensurePayrollRun(workspace, parentId);
+  }
   const payload = kids.map((row, i) => {
     const id = String(row.id || `${parentId}-${i + 1}`);
     const sql = documentToSqlRow(spec.table, { ...row, id }, workspace);
@@ -310,7 +364,11 @@ async function replaceChildSpec(
     if (tableHas(spec.table, "line_no")) sql.line_no = i;
     return sql;
   });
-  const { error } = await erpTable(spec.table).upsert(payload, { onConflict: "workspace_id,id" });
+  let { error } = await erpTable(spec.table).upsert(payload, { onConflict: "workspace_id,id" });
+  if (error && spec.table === "erp_payroll_lines" && /employee_id/i.test(error.message)) {
+    for (const row of payload) row.employee_id = null;
+    ({ error } = await erpTable(spec.table).upsert(payload, { onConflict: "workspace_id,id" }));
+  }
   if (error) throw new Error(error.message);
 }
 
@@ -349,6 +407,12 @@ function applyChildRows(
       doc.purchasePrices = mapped.filter((row) => row.kind === "purchase" && row.source === "named");
       doc.tierPrices = mapped.filter((row) => row.kind === "sale" && row.source === "tier");
       doc.tierPurchasePrices = mapped.filter((row) => row.kind === "purchase" && row.source === "tier");
+      continue;
+    }
+    if (spec.mode === "components") {
+      const mapped = lines.map(rowToKvDocument);
+      doc.comboLines = mapped.filter((row) => row.kind !== "assembly");
+      doc.assemblyLines = mapped.filter((row) => row.kind === "assembly");
       continue;
     }
     doc[spec.fields[0]] = lines.map(rowToKvDocument);
@@ -592,6 +656,9 @@ export async function upsertRecord(key: string, rec: Record<string, unknown>): P
       channel: INVOICE_FILTER[key]?.channel,
       docKind: INVOICE_FILTER[key]?.docKind,
     });
+    if (table === "erp_payroll_lines") {
+      await ensurePayrollRun(ws, String(sql.run_id || rec.periodKey || rec.runId || ""));
+    }
     const conflict = `${"workspace_id"},${pkColumn(table)}`;
     const { error } = await erpTable(table).upsert(sql, { onConflict: conflict });
     if (error) throw new Error(error.message);
@@ -711,6 +778,9 @@ async function persistCollectionInner(
   }
   if (PERIOD_BAG_KEYS.has(key)) {
     await persistPeriodBag(key, parsed, ws);
+    return;
+  }
+  if (CHILD_OWNED_KV_KEYS.has(key)) {
     return;
   }
   const table = KV_TABLE[key];

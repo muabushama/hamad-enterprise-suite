@@ -36,7 +36,7 @@ export type ChildSpec = {
   table: string;
   fk: string;
   fields: string[];
-  mode?: "rows" | "barcodes" | "prices";
+  mode?: "rows" | "barcodes" | "prices" | "components";
 };
 
 export const POS_CATALOG_CHILD_TABLES = new Set([
@@ -62,7 +62,7 @@ export const CHILD_TABLES: Record<string, ChildSpec[]> = {
       fields: ["salePrices", "purchasePrices", "tierPrices", "tierPurchasePrices"],
       mode: "prices",
     },
-    { table: "erp_product_components", fk: "product_id", fields: ["comboLines", "assemblyLines"] },
+    { table: "erp_product_components", fk: "product_id", fields: ["comboLines", "assemblyLines"], mode: "components" },
     { table: "erp_product_colors", fk: "product_id", fields: ["colorVariants"] },
     { table: "erp_product_branch_stock", fk: "product_id", fields: ["branchStocks"] },
   ],
@@ -201,6 +201,7 @@ export function moneyValue(raw: unknown): number | null {
   const n = Number(
     String(raw)
       .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/٫/g, ".")
       .replace(/[٬,]/g, "")
       .replace(/[^\d.-]/g, ""),
   );
