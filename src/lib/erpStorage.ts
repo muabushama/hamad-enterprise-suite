@@ -5,6 +5,12 @@
  */
 
 import { ERP_SYNC_TOMBSTONE_KEY } from "@/lib/cloudSyncMerge";
+import {
+  DOCUMENT_SINGLETON_KEYS,
+  KV_TABLE,
+  PERIOD_BAG_KEYS,
+  SINGLETON_KEYS,
+} from "@/lib/db/mappers";
 import { AUTHORITY_EPOCH_KEY } from "@/lib/erpCommittedCache";
 import { HR_DIRECT_FLAG_KEY } from "@/lib/hrDirectKeys";
 import { KV_REVISION_KEY } from "@/lib/kvCas";
@@ -56,8 +62,15 @@ const BROWSER_PERSIST_KEYS = new Set([
 const PERSIST_RE =
   /(_draft|_prefs?|_preference|_view_v\d+|_layout_v\d+|density|theme|_ui_|_purged_|_migrated)/i;
 
+export function isRelationalDomainKey(key: string): boolean {
+  return Boolean(
+    KV_TABLE[key] || SINGLETON_KEYS[key] || DOCUMENT_SINGLETON_KEYS[key] || PERIOD_BAG_KEYS.has(key),
+  );
+}
+
 export function isBrowserPersistKey(key: string): boolean {
   if (!key) return false;
+  if (isRelationalDomainKey(key)) return false;
   if (BROWSER_PERSIST_KEYS.has(key)) return true;
   if (key.startsWith("erp_ui_")) return true;
   if (PERSIST_RE.test(key)) return true;
@@ -65,6 +78,7 @@ export function isBrowserPersistKey(key: string): boolean {
 }
 
 export function isBusinessDatasetKey(key: string): boolean {
+  if (isRelationalDomainKey(key)) return true;
   if (!key.startsWith("erp_")) return false;
   if (isBrowserPersistKey(key)) return false;
   return true;

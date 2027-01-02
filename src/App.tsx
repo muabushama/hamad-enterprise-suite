@@ -13,8 +13,8 @@ import HomeScreenPage from "./pages/HomeScreenPage";
 import { firstAllowedStaffPath, staffCanAccessPath } from "./lib/permissions";
 import { isMobileShellPath, isTemnaMobileApp } from "./lib/mobileAppShell";
 import { PageModuleSkeleton } from "@/components/erp-loading";
-import { useErpQueryBridge, useEnsureDomains } from "@/lib/db/queries";
-import { domainsForPath } from "@/lib/db/routeDomains";
+import { RouteHydrationGate } from "@/components/RouteHydrationGate";
+import { useErpQueryBridge } from "@/lib/db/queries";
 
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -134,8 +134,6 @@ const queryClient = new QueryClient();
 
 function ErpDataLayer() {
   useErpQueryBridge();
-  const location = useLocation();
-  useEnsureDomains(domainsForPath(location.pathname));
   return null;
 }
 
@@ -236,6 +234,7 @@ function ProtectedRoutes() {
   return (
     <AppLayout>
       <RoleRouteGuard>
+      <RouteHydrationGate>
       <Suspense fallback={<LazyFallback />}>
       <Routes>
         <Route path="/" element={<DashboardPage />} />
@@ -408,6 +407,7 @@ function ProtectedRoutes() {
         <Route path="*" element={<NotFound />} />
       </Routes>
       </Suspense>
+      </RouteHydrationGate>
       </RoleRouteGuard>
     </AppLayout>
   );

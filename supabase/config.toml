@@ -6,6 +6,6 @@ verify_jwt = false
 [functions.erp-access]
 verify_jwt = false
 
-# Custom ERP access JWT (app_role), not Supabase Auth. The function verifies HMAC itself.
+# Login mints GoTrue JWTs (app_metadata.app_role). Gateway JWT check stays off.
 [functions.ai-chat]
 verify_jwt = false

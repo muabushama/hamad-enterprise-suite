@@ -31,8 +31,13 @@ describe("erp storage adapter", () => {
     expect(isBusinessDatasetKey(OUTBOX)).toBe(false);
     expect(isBrowserPersistKey(OUTBOX)).toBe(true);
     expect(isBrowserPersistKey(AUTH)).toBe(true);
-    expect(isBrowserPersistKey("erp_sales_stock_holds_v1")).toBe(true);
+    expect(isBusinessDatasetKey("erp_sales_stock_holds_v1")).toBe(true);
+    expect(isBrowserPersistKey("erp_sales_stock_holds_v1")).toBe(false);
     expect(isBrowserPersistKey("erp_sync_tombstones_v1")).toBe(true);
+    expect(isBusinessDatasetKey("erp_payroll_sheet_layout_v1")).toBe(true);
+    expect(isBrowserPersistKey("erp_payroll_sheet_layout_v1")).toBe(false);
+    expect(isBrowserPersistKey("erp_products_all_view_v1")).toBe(true);
+    expect(isBrowserPersistKey("erp_accounts_schema")).toBe(true);
   });
 
   it("keeps business datasets in memory and out of localStorage", () => {

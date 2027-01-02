@@ -141,6 +141,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           persistErpAccess(null);
           return { error: caught instanceof Error ? caught : new Error("فشل التحقق من الخادم") };
         }
+        if (localDemo.mode !== "employee") {
+          persistErpAccess(null);
+          return { error: caught instanceof Error ? caught : new Error("تعذر إنشاء جلسة الخادم") };
+        }
       }
       writeDemoSession(localDemo);
       writeSessionIdentity(localDemo.mode === "employee" ? localDemo.employeeId : null);

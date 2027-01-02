@@ -52,12 +52,7 @@ import {
 import { OverpaymentDialog } from "@/components/finance/OverpaymentDialog";
 import { type OverpaymentChoice } from "@/lib/overpaymentDecision";
 import { reverseStockByRef, getAvailableQty } from "@/lib/stockMovementsStorage";
-import {
-  applySalesInvoiceStock,
-  assertSalesStockAvailable,
-  replaceSalesInvoiceStock,
-  cogsAmountForLines,
-} from "@/lib/invoiceStockOps";
+import { assertSalesStockAvailable } from "@/lib/invoiceStockOps";
 import {
   loadCustomers,
   saveCustomers,
@@ -82,6 +77,7 @@ import {
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
 import { useDeleteErpRecord, useErpRecords } from "@/lib/db/queries";
 import { persistBusinessRecord, readBusinessRaw } from "@/lib/erpStore";
+import { commitPosSaleAuthoritative, getOrCreatePosIdempotencyKey } from "@/lib/posCloudCheckout";
 import { listSalesParties, findSalesParty } from "@/lib/partyOptions";
 import type { InvoiceLine } from "@/hooks/useInvoiceSuggestions";
 import {
@@ -716,7 +712,7 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
     })();
   };
 
-  const handleSave = (overpayChoice?: OverpaymentChoice) => {
+  const handleSave = async (overpayChoice?: OverpaymentChoice) => {
     if (saveLock.current) return;
     saveLock.current = true;
     setSaving(true);
@@ -923,40 +919,24 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
           sideKind: it.sideKind,
           costPrice: it.costPrice,
         }));
-        const prevStockLines = (editItem.invoiceItems || []).map((it) => ({
-          sku: it.sku,
-          name: it.name,
-          qty: it.qty,
-          side: it.side,
-          sideKind: it.sideKind,
-        }));
         let stocked = 0;
         if (isPos) {
-          stocked = (editItem.confirmed
-            ? replaceSalesInvoiceStock({
-                invoiceId: editItem.id,
-                items: stockLines,
-                previousItems: prevStockLines,
-                note: customer.name,
-                date: updated.date,
-              })
-            : applySalesInvoiceStock({
-                invoiceId: editItem.id,
-                items: stockLines,
-                note: customer.name,
-                date: updated.date,
-              })).deducted;
-          createCogsJournal({
-            invoiceId: editItem.id,
-            amount: cogsAmountForLines(stockLines),
-            date: updated.date,
-            customer: { id: customer.id, name: customer.name },
-          });
+          if (!editItem.confirmed) {
+            const committed = await commitPosSaleAuthoritative({
+              invoice: { ...updated, confirmed: true, channel: "pos" },
+              items: stockLines,
+              customer: { id: customer.id, name: customer.name },
+              idempotencyKey: getOrCreatePosIdempotencyKey(editItem.id),
+            });
+            stocked = committed.deducted;
+          }
         }
         const withStock: SalesInvoiceRow = { ...updated, confirmed: true, channel: isPos ? "pos" : "sales" };
-        void persistBusinessRecord(invoiceKey, withStock as unknown as Record<string, unknown>).catch((err) =>
-          toast.error(err instanceof Error ? err.message : String(err)),
-        );
+        if (!isPos || editItem.confirmed) {
+          void persistBusinessRecord(invoiceKey, withStock as unknown as Record<string, unknown>).catch((err) =>
+            toast.error(err instanceof Error ? err.message : String(err)),
+          );
+        }
         setInvoices(invoices.map((inv) => (inv.id === editItem.id ? withStock : inv)));
         if (isPos) upsertPosInvoiceDoc(withStock);
         else upsertSalesInvoiceDoc(withStock);
@@ -993,58 +973,42 @@ export default function SalesInvoicesPage({ channel = "sales" }: { channel?: "sa
         ...meta,
       };
       try {
-        createSalesInvoiceJournal({
-          invoiceId: newInv.id,
-          customer: { id: customer.id, name: customer.name },
-          subtotal,
-          discount,
-          tax,
-          statement: form.statement || `فاتورة بيع ${newInv.id}`,
-        });
-        postPaymentAndWallet(newInv.id, 0);
         if (isPos) {
           const stockLines = (invoiceItems || []).map((it) => ({
             sku: it.sku,
+            productId: it.productId,
             name: it.name,
             qty: it.qty,
+            unit: it.unit,
             side: it.side,
             sideKind: it.sideKind,
             costPrice: it.costPrice,
+            saleUnits: it.saleUnits,
           }));
-          try {
-            applySalesInvoiceStock({
-              invoiceId: newInv.id,
-              items: stockLines,
-              note: customer.name,
-              date: newInv.date,
-            });
-            createCogsJournal({
-              invoiceId: newInv.id,
-              amount: cogsAmountForLines(stockLines),
-              date: newInv.date,
-              customer: { id: customer.id, name: customer.name },
-            });
-          } catch (stockErr) {
-            voidInvoiceWithRelatedPayments(newInv.id, "sales");
-            if (overpay > 0) {
-              createCustomerAdvanceJournal({
-                customer: { id: customer.id, name: customer.name },
-                amount: overpay,
-                reverse: true,
-                statement: `تسوية فائض فاتورة ${newInv.id} بعد فشل الصرف`,
-              });
-              adjustCustomerWallet(customer.id, -overpay);
-            }
-            throw stockErr;
-          }
+          await commitPosSaleAuthoritative({
+            invoice: newInv,
+            items: stockLines,
+            customer: { id: customer.id, name: customer.name },
+            idempotencyKey: getOrCreatePosIdempotencyKey(newInv.id),
+          });
+        } else {
+          createSalesInvoiceJournal({
+            invoiceId: newInv.id,
+            customer: { id: customer.id, name: customer.name },
+            subtotal,
+            discount,
+            tax,
+            statement: form.statement || `فاتورة بيع ${newInv.id}`,
+          });
+          postPaymentAndWallet(newInv.id, 0);
+          void persistBusinessRecord(invoiceKey, newInv as unknown as Record<string, unknown>).catch((err) =>
+            toast.error(err instanceof Error ? err.message : String(err)),
+          );
         }
       } catch (err) {
         toast.error((err as Error).message);
         return;
       }
-      void persistBusinessRecord(invoiceKey, newInv as unknown as Record<string, unknown>).catch((err) =>
-        toast.error(err instanceof Error ? err.message : String(err)),
-      );
       setInvoices([newInv, ...invoices]);
       if (isPos) upsertPosInvoiceDoc(newInv);
       else upsertSalesInvoiceDoc(newInv);

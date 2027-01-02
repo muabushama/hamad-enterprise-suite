@@ -138,7 +138,13 @@ export function useEnsureDomains(keys: string[]) {
   return useQuery({
     queryKey: erpQueryKey("ensure", keys),
     queryFn: async () => {
-      await Promise.all(keys.map((key) => hydrateDomain(key).catch(() => undefined)));
+      const results = await Promise.allSettled(keys.map((key) => hydrateDomain(key)));
+      for (let i = 0; i < results.length; i += 1) {
+        const result = results[i];
+        if (result.status === "rejected") {
+          console.warn("[erp] hydrate failed", keys[i], result.reason);
+        }
+      }
       return true;
     },
     enabled: Boolean(ws && keys.length),
@@ -155,7 +161,7 @@ export function useProducts(opts?: ListOpts) {
 }
 
 export function useCatalog(opts?: ListOpts) {
-  return useErpRecords("erp_product_catalog_v1", { select: "detail", ...opts });
+  return useErpRecords("erp_product_catalog_v1", { select: "pos", ...opts });
 }
 
 export function useInventory(opts?: ListOpts) {

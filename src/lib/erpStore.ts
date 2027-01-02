@@ -34,12 +34,20 @@ export function readBusinessObject<T extends object>(key: string, fallback: T): 
   }
 }
 
+function persistErrorMessage(err: unknown) {
+  const raw = err instanceof Error ? err.message : String(err || "");
+  if (/PGRST301|No suitable key or wrong key type|None of the keys was able to decode the JWT/i.test(raw)) {
+    return "جلسة الخادم غير صالحة — سجّل الدخول مرة أخرى";
+  }
+  return raw || "تعذر حفظ البيانات على الخادم";
+}
+
 function reportPersistError(key: string, err: unknown) {
   console.warn("[erpStore] persist failed", key, err);
   if (import.meta.env.MODE === "test") return;
   void import("sonner")
     .then(({ toast }) => {
-      toast.error(err instanceof Error ? err.message : "تعذر حفظ البيانات على الخادم");
+      toast.error(persistErrorMessage(err));
     })
     .catch(() => undefined);
 }

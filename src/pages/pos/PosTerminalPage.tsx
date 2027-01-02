@@ -20,6 +20,7 @@ import { InvoiceReviewDialog } from "@/components/InvoiceReviewDialog";
 import { findBelowCostLines } from "@/components/InvoiceLinesSection";
 import { usePosSaleWorkspace } from "@/hooks/usePosSaleWorkspace";
 import { useAuth } from "@/hooks/useAuth";
+import { useCatalog } from "@/lib/db/queries";
 import { resolveCurrentUserDisplayName } from "@/lib/currentUserDisplay";
 import { loadActivityBranches } from "@/lib/activityBranchesStorage";
 import { loadWarehouses } from "@/lib/warehouses";
@@ -134,6 +135,7 @@ export default function PosTerminalPage() {
     [auth.employeeName, auth.hrStaffName, auth.displayEmail, auth.demoSession]
   );
 
+  useCatalog();
   const saleTypes = activeSalesGroupNames();
   const retailType = saleTypes.find((t) => t.includes("قطاعي")) || saleTypes[0] || "قطاعي";
   const branchOptions = useMemo(

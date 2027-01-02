@@ -31,7 +31,10 @@ function emit(keys: string[], id?: string) {
 }
 
 function applyRealtime(table: string, eventType: "INSERT" | "UPDATE" | "DELETE", row: Record<string, unknown> | undefined) {
-  const keys = TABLE_KEYS.get(table) || [];
+  const keys = [...(TABLE_KEYS.get(table) || [])];
+  if (table === "erp_stock_balances") {
+    keys.push("erp_inventory_v1", "erp_product_catalog_v1", "erp_stock_movements_v1");
+  }
   const id = String(row?.id || row?.code || "");
   if (!id) {
     emit(keys);
@@ -66,11 +69,35 @@ function scheduleReconnect() {
   }, 1500);
 }
 
+const REALTIME_TABLES = new Set([
+  "erp_products",
+  "erp_product_barcodes",
+  "erp_product_sale_units",
+  "erp_product_prices",
+  "erp_invoices",
+  "erp_invoice_lines",
+  "erp_stock_lots",
+  "erp_stock_movements",
+  "erp_stock_balances",
+  "erp_stock_holds",
+  "erp_checkout_commits",
+  "erp_parties",
+  "erp_purchase_invoices",
+  "erp_purchase_invoice_lines",
+  "erp_journal_entries",
+  "erp_attendance",
+  "erp_attendance_presence",
+  "erp_notifications",
+  "erp_payroll_runs",
+  "erp_payroll_lines",
+  "erp_employees",
+]);
+
 export function startErpRealtime() {
   if (started || typeof window === "undefined") return;
   started = true;
   channel = supabase.channel("erp-sql-records");
-  for (const table of TABLE_KEYS.keys()) {
+  for (const table of REALTIME_TABLES) {
     channel.on(
       "postgres_changes",
       { event: "*", schema: "public", table },

@@ -23,8 +23,11 @@ function erpAccessAppRole(token: string | null): string {
   try {
     const part = token.split(".")[1];
     if (!part) return "";
-    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))) as { app_role?: string };
-    return String(json.app_role || "");
+    const json = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/"))) as {
+      app_role?: string;
+      app_metadata?: { app_role?: string };
+    };
+    return String(json.app_role || json.app_metadata?.app_role || "");
   } catch {
     return "";
   }
@@ -58,7 +61,7 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
     autoRefreshToken: true,
   },
   global: {
-    fetch: (input, init) => {
+    fetch: async (input, init) => {
       const headers = new Headers(init?.headers);
       if (isErpSyncKvRequest(input)) {
         withErpAccessHeaders(headers);
@@ -68,7 +71,17 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABL
           headers.set("Authorization", `Bearer ${erpAccessToken}`);
         }
       }
-      return fetch(input, { ...init, cache: "no-store", headers });
+      const res = await fetch(input, { ...init, cache: "no-store", headers });
+      if (res.status !== 401 || !erpAccessToken) return res;
+      try {
+        const { refreshErpAccess } = await import("@/lib/erpAccessClient");
+        const next = await refreshErpAccess();
+        if (!next?.accessToken) return res;
+        headers.set("Authorization", `Bearer ${next.accessToken}`);
+        return fetch(input, { ...init, cache: "no-store", headers });
+      } catch {
+        return res;
+      }
     },
   },
 });

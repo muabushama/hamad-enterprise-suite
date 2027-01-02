@@ -12,7 +12,6 @@ const OWNER_HASH =
   Deno.env.get("OWNER_ADMIN_PASSWORD_HASH") ||
   "d79b603d14a8fa432596973dc57baf5a658ff7033e6511793731859cf507ab82";
 const ACCOUNT_SALT = "eltemna-erp-account-v1";
-const ACCESS_TTL_SEC = 15 * 60;
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const CHALLENGE_TTL_MS = 90_000;
 
@@ -55,82 +54,97 @@ async function hashOwnerPassword(password: string) {
   return sha256Hex(`${OWNER_SALT}:${password}`);
 }
 
-function b64url(bytes: Uint8Array) {
-  let bin = "";
-  bytes.forEach((b) => {
-    bin += String.fromCharCode(b);
+function supabaseUrl() {
+  return String(Deno.env.get("SUPABASE_URL") || "").replace(/\/+$/, "");
+}
+
+function serviceRoleKey() {
+  return String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "");
+}
+
+function anonKey() {
+  return String(Deno.env.get("SUPABASE_ANON_KEY") || "");
+}
+
+function ownerAdminEmail() {
+  return (Deno.env.get("OWNER_ADMIN_EMAIL") || "pixel01tech@gmail.com").toLowerCase();
+}
+
+function asAuthEmail(login: string, fallbackId?: string | null) {
+  const s = String(login || "").trim().toLowerCase();
+  if (s.includes("@")) return s;
+  const id = String(fallbackId || "user").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40) || "user";
+  return `${id}@users.eltemna-group.local`;
+}
+
+async function authAdminJson(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${supabaseUrl()}/auth/v1${path}`, {
+    ...init,
+    headers: {
+      apikey: serviceRoleKey(),
+      Authorization: `Bearer ${serviceRoleKey()}`,
+      "Content-Type": "application/json",
+      ...(init.headers || {}),
+    },
   });
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function b64urlJson(obj: unknown) {
-  return b64url(new TextEncoder().encode(JSON.stringify(obj)));
-}
-
-function jwtSecret() {
-  return (
-    Deno.env.get("SUPABASE_JWT_SECRET") ||
-    Deno.env.get("JWT_SECRET") ||
-    Deno.env.get("SB_JWT_SECRET") ||
-    Deno.env.get("OWNER_PASSWORD_SALT") ||
-    OWNER_SALT
-  );
-}
-
-async function signAccessJwt(claims: Record<string, unknown>) {
-  const secret = jwtSecret();
-  const now = Math.floor(Date.now() / 1000);
-  const header = { alg: "HS256", typ: "JWT" };
-  const body = {
-    iss: "supabase",
-    aud: "authenticated",
-    role: "authenticated",
-    iat: now,
-    exp: now + ACCESS_TTL_SEC,
-    ...claims,
-  };
-  const data = `${b64urlJson(header)}.${b64urlJson(body)}`;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
-  return `${data}.${b64url(sig)}`;
-}
-
-function parseJwt(token: string): Record<string, unknown> | null {
-  try {
-    const part = token.split(".")[1];
-    if (!part) return null;
-    const jsonStr = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
-    return JSON.parse(jsonStr) as Record<string, unknown>;
-  } catch {
-    return null;
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const err = new Error(String(json.msg || json.message || json.error_description || json.error || "auth admin failed"));
+    (err as Error & { status?: number }).status = res.status;
+    throw err;
   }
+  return json;
 }
 
-async function verifyAccessJwt(token: string) {
-  const secret = jwtSecret();
-  const [h, p, s] = token.split(".");
-  if (!h || !p || !s) return null;
-  const data = `${h}.${p}`;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"],
+async function issueGoTrueAccess(email: string, meta: Record<string, unknown>) {
+  try {
+    await authAdminJson("/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ email, email_confirm: true, app_metadata: meta }),
+    });
+  } catch (error) {
+    const status = Number((error as { status?: number }).status || 0);
+    if (status !== 422 && status !== 400) throw error;
+  }
+  const preview = await authAdminJson("/admin/generate_link", {
+    method: "POST",
+    body: JSON.stringify({ type: "magiclink", email }),
+  });
+  const userId = String(preview.id || (preview.user as { id?: string } | undefined)?.id || "");
+  if (userId) {
+    await authAdminJson(`/admin/users/${userId}`, {
+      method: "PUT",
+      body: JSON.stringify({ app_metadata: meta, email_confirm: true }),
+    });
+  }
+  const link = await authAdminJson("/admin/generate_link", {
+    method: "POST",
+    body: JSON.stringify({ type: "magiclink", email }),
+  });
+  const hashed = String(
+    link.hashed_token || (link.properties as { hashed_token?: string } | undefined)?.hashed_token || "",
   );
-  const sig = Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-  const ok = await crypto.subtle.verify("HMAC", key, sig, new TextEncoder().encode(data));
-  if (!ok) return null;
-  const claims = parseJwt(token);
-  if (!claims) return null;
-  if (Number(claims.exp || 0) < Math.floor(Date.now() / 1000)) return null;
-  return claims;
+  if (!hashed) throw new Error("تعذر إنشاء جلسة الخادم");
+  const verified = await fetch(`${supabaseUrl()}/auth/v1/verify`, {
+    method: "POST",
+    headers: {
+      apikey: anonKey(),
+      Authorization: `Bearer ${anonKey()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ type: "magiclink", token_hash: hashed }),
+  });
+  const session = (await verified.json().catch(() => ({}))) as {
+    access_token?: string;
+    session?: { access_token?: string };
+    msg?: string;
+    error_description?: string;
+  };
+  const accessToken = session.access_token || session.session?.access_token || "";
+  if (!verified.ok || !accessToken) {
+    throw new Error(session.msg || session.error_description || "تعذر تأكيد جلسة الخادم");
+  }
+  return accessToken;
 }
 
 function randomToken() {
@@ -225,6 +239,25 @@ async function verifyHr(sb: ReturnType<typeof adminClient>, login: string, passw
   };
 }
 
+function sessionMeta(args: {
+  role: string;
+  employeeId?: string | null;
+  deviceId?: string | null;
+  permissions?: Record<string, unknown>;
+  accessScope?: Record<string, unknown>;
+}) {
+  return {
+    workspace_id: WORKSPACE,
+    workspace: WORKSPACE,
+    app_role: args.role,
+    employee_id: args.employeeId || "",
+    staff_id: args.role === "hr" ? args.employeeId || "" : "",
+    device_id: args.deviceId || "",
+    permissions: args.permissions || {},
+    access_scope: args.accessScope || {},
+  };
+}
+
 async function mintSession(
   sb: ReturnType<typeof adminClient>,
   args: {
@@ -248,19 +281,10 @@ async function mintSession(
     expires_at: new Date(Date.now() + REFRESH_TTL_MS).toISOString(),
   });
   if (error) console.error("mintSession insert", error.message);
-  const accessToken = await signAccessJwt({
-    sub: sessionId,
-    session_id: sessionId,
-    app_role: args.role,
-    workspace_id: WORKSPACE,
-    workspace: WORKSPACE,
-    employee_id: args.employeeId || "",
-    staff_id: args.role === "hr" ? args.employeeId || "" : "",
-    device_id: args.deviceId || "",
-    email: args.subEmail,
-    permissions: args.permissions || {},
-    access_scope: args.accessScope || {},
-  });
+  const accessToken = await issueGoTrueAccess(
+    asAuthEmail(args.subEmail, args.employeeId || args.role),
+    sessionMeta(args),
+  );
   return { accessToken, refreshToken, sessionId };
 }
 
@@ -317,9 +341,19 @@ async function verifyEcdsa(publicKeyPem: string, payloadJson: string, signatureB
 async function requireAdmin(req: Request) {
   const header = req.headers.get("authorization") || "";
   const token = header.replace(/^Bearer\s+/i, "");
-  const claims = await verifyAccessJwt(token);
-  if (!claims || claims.app_role !== "admin") return null;
-  return claims;
+  if (!token || token === anonKey()) return null;
+  const res = await fetch(`${supabaseUrl()}/auth/v1/user`, {
+    headers: { apikey: anonKey(), Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  const user = (await res.json().catch(() => ({}))) as {
+    id?: string;
+    email?: string;
+    app_metadata?: Record<string, unknown>;
+  };
+  const meta = user.app_metadata || {};
+  if (String(meta.app_role || "") !== "admin") return null;
+  return { ...meta, email: user.email, sub: user.id };
 }
 
 Deno.serve(async (req) => {
@@ -340,7 +374,7 @@ Deno.serve(async (req) => {
       const password = String(body.password || "");
       if (op !== "hrLogin") {
         const ownerHash = await hashOwnerPassword(password);
-        const ownerEmail = (Deno.env.get("OWNER_ADMIN_EMAIL") || "pixel01tech@gmail.com").toLowerCase();
+        const ownerEmail = ownerAdminEmail();
         if (norm(login) === ownerEmail && timingSafeEqual(ownerHash, OWNER_HASH)) {
           const minted = await mintSession(sb, { role: "admin", subEmail: ownerEmail });
           return json({ ...minted, role: "admin" });
@@ -522,28 +556,38 @@ Deno.serve(async (req) => {
         .eq("id", session.id);
       let permissions: Record<string, unknown> = {};
       let accessScope: Record<string, unknown> = {};
+      let subEmail = ownerAdminEmail();
       if (session.role === "hr" && session.employee_id) {
         const { data: staff } = await sb
           .from("erp_hr_staff_accounts")
-          .select("permissions,access_scope")
+          .select("login_email,permissions,access_scope")
           .eq("workspace_id", WORKSPACE)
           .eq("id", session.employee_id)
           .maybeSingle();
         permissions = (staff?.permissions as Record<string, unknown>) || {};
         accessScope = (staff?.access_scope as Record<string, unknown>) || {};
+        subEmail = String(staff?.login_email || session.employee_id);
+      } else if (session.role === "employee" && session.employee_id) {
+        const { data: emp } = await sb
+          .from("erp_employees")
+          .select("login_email")
+          .eq("workspace_id", WORKSPACE)
+          .eq("id", session.employee_id)
+          .maybeSingle();
+        subEmail = String(emp?.login_email || session.employee_id);
+      } else if (session.role !== "admin") {
+        subEmail = String(session.employee_id || session.role);
       }
-      const accessToken = await signAccessJwt({
-        sub: session.id,
-        session_id: session.id,
-        app_role: session.role,
-        workspace_id: WORKSPACE,
-        workspace: WORKSPACE,
-        employee_id: session.employee_id || "",
-        staff_id: session.role === "hr" ? session.employee_id || "" : "",
-        device_id: session.device_id || "",
-        permissions,
-        access_scope: accessScope,
-      });
+      const accessToken = await issueGoTrueAccess(
+        asAuthEmail(subEmail, session.employee_id || session.role),
+        sessionMeta({
+          role: session.role,
+          employeeId: session.employee_id,
+          deviceId: session.device_id,
+          permissions,
+          accessScope,
+        }),
+      );
       return json({
         accessToken,
         refreshToken: nextRefresh,

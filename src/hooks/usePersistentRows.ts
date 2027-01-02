@@ -35,7 +35,11 @@ export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<Set
     void persistCollection(key, next, previousIds).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       console.warn("[usePersistentRows] save failed", key, err);
-      toast.error(message || "تعذر حفظ البيانات على الخادم");
+      toast.error(
+        /PGRST301|No suitable key or wrong key type|None of the keys was able to decode the JWT/i.test(message)
+          ? "جلسة الخادم غير صالحة — سجّل الدخول مرة أخرى"
+          : message || "تعذر حفظ البيانات على الخادم",
+      );
       void client.invalidateQueries({ queryKey: ["erp", workspaceFromJwt(), permissionScopeFromJwt(), key] });
     });
   };

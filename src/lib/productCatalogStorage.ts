@@ -1,4 +1,4 @@
-import { markSystemDataActive } from "@/lib/systemDataBackup";
+import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 import { loadInventory } from "@/lib/inventoryStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import { productDeleteBlockers } from "@/lib/referenceGuards";
@@ -1156,7 +1156,14 @@ function persistLastGoodCatalog(rows: CatalogProduct[]) {
 
 /** يسترجع الكتالوج من النسخة المحلية الأخيرة لو المفتاح الأساسي فاضي أو تالف */
 export function recoverCatalogFromLocalBackup(): CatalogProduct[] {
+  if (isSeedDataDisabled()) {
+    const mem = parseCatalogArray(peekCommitted(KEY));
+    if (mem.length) return mem;
+    const raw = typeof localStorage === "undefined" ? null : readBusinessRaw(KEY);
+    return parseCatalogArray(raw);
+  }
   const mem = parseCatalogArray(peekCommitted(KEY));
+  if (peekCommitted(KEY)?.trim() === "[]") return [];
   const primary = parseCatalogArray(typeof localStorage === "undefined" ? null : readBusinessRaw(KEY));
   const backup = parseCatalogArray(typeof localStorage === "undefined" ? null : readBusinessRaw(LAST_GOOD_KEY));
   const merged = mergeCatalogById(backup, primary, mem).filter(

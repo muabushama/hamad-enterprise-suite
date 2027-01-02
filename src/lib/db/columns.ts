@@ -39,6 +39,13 @@ export type ChildSpec = {
   mode?: "rows" | "barcodes" | "prices";
 };
 
+export const POS_CATALOG_CHILD_TABLES = new Set([
+  "erp_product_barcodes",
+  "erp_product_sale_units",
+  "erp_product_prices",
+  "erp_product_colors",
+]);
+
 export const CHILD_TABLES: Record<string, ChildSpec[]> = {
   erp_invoices: [{ table: "erp_invoice_lines", fk: "invoice_id", fields: ["invoiceItems", "items"] }],
   erp_purchase_invoices: [{ table: "erp_purchase_invoice_lines", fk: "invoice_id", fields: ["items", "invoiceItems"] }],

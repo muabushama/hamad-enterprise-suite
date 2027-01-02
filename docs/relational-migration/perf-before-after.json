@@ -1,0 +1,38 @@
+{
+  "before": {
+    "capturedAt": "2027-01-02T06:05:00Z",
+    "erp_invoices_pos": {
+      "node": "Seq Scan + Sort",
+      "totalCost": 2.71,
+      "note": "13 POS invoices; Seq Scan on channel/doc_kind/deleted_at"
+    },
+    "clientHydrate": {
+      "productChildren": "7 sequential REST child queries + exact count per page",
+      "kvRetries": "erp_sync_kv POST loop every 2s on P0001 erp_kv_write_frozen"
+    },
+    "liveCounts": {
+      "products": 25,
+      "parties": 15,
+      "invoices": 26,
+      "pos_invoices": 18,
+      "purchases": 15,
+      "lots": 62,
+      "movements": 42
+    }
+  },
+  "after": {
+    "capturedAt": "2027-01-02T06:12:00Z",
+    "indexes": [
+      "erp_invoices_ws_pos_idx",
+      "erp_invoices_ws_updated_idx",
+      "erp_products_ws_updated_idx",
+      "erp_stock_movements_ws_sku_idx",
+      "erp_products_name_ar_trgm_idx"
+    ],
+    "clientHydrate": {
+      "productChildren": "parallel barcodes+units+prices+colors + stock_balances",
+      "kvRetries": "stopped when freeze probed; outbox dropped"
+    },
+    "plannerNote": "tiny tables still Seq Scan; indexes used when cardinality grows"
+  }
+}

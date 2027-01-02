@@ -3,7 +3,7 @@ import App from "./App.tsx";
 import "./index.css";
 import { runAccountingDataMigration } from "@/lib/accountingDataMigration";
 import { initializeCloudSync, installStorageCloudBridge } from "@/lib/cloudSync";
-import { ensureFreshClientData } from "@/lib/systemDataBackup";
+import { ensureFreshClientData, isSeedDataDisabled } from "@/lib/systemDataBackup";
 import { ensureStandardSaleUnits } from "@/lib/unitPricing";
 import { purgeSeedSerials } from "@/lib/serialsStorage";
 import { runSalaryRepair } from "@/lib/salaryRepair";
@@ -100,7 +100,7 @@ function bootLocalData() {
   purgeDefaultSeedEmployeesFromStorage();
   purgeDefaultSeedCatalogFromStorage();
   applyMandatoryProductsReset();
-  recoverCatalogFromLocalBackup();
+  if (!isSeedDataDisabled()) recoverCatalogFromLocalBackup();
   ensureStandardSaleUnits();
   purgeRememberedLogin();
   if (isTemnaMobileApp()) return;

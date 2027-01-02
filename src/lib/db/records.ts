@@ -2,6 +2,7 @@ import { peekCommitted, putCommitted } from "@/lib/erpCommittedCache";
 import {
   CHILD_TABLES,
   DEFAULT_LIST_LIMIT,
+  POS_CATALOG_CHILD_TABLES,
   detailSelect,
   listSelect,
   pkColumn,
@@ -26,7 +27,7 @@ import { erpQueryClient } from "@/lib/db/queryClient";
 import { permissionScopeFromJwt, workspaceFromJwt } from "@/lib/db/workspace";
 
 export type ListOpts = {
-  select?: "list" | "detail";
+  select?: "list" | "detail" | "pos";
   q?: string;
   qColumn?: string;
   filters?: Record<string, string | number | boolean | null>;
@@ -35,6 +36,7 @@ export type ListOpts = {
   order?: string;
   ascending?: boolean;
   includeDeleted?: boolean;
+  exactCount?: boolean;
 };
 
 export type RecordWriteResult = { ok: true; id: string } | { ok: false; error: string };
@@ -152,12 +154,32 @@ function syncQueryCache(key: string) {
   });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("erp-cloud-data-updated", { detail: { keys: [key] } }));
+    if (key === "erp_product_catalog_v1") {
+      window.dispatchEvent(new Event("erp-catalog-updated"));
+    }
   }
 }
 
+const sqlMetrics = { calls: 0, bytes: 0, startedAt: Date.now() };
+
+function recordSqlTraffic(bytes: number) {
+  sqlMetrics.calls += 1;
+  sqlMetrics.bytes += Math.max(0, Number(bytes) || 0);
+}
+
+export function getSqlHydrateMetrics() {
+  return { ...sqlMetrics, elapsedMs: Date.now() - sqlMetrics.startedAt };
+}
+
+export function resetSqlHydrateMetrics() {
+  sqlMetrics.calls = 0;
+  sqlMetrics.bytes = 0;
+  sqlMetrics.startedAt = Date.now();
+}
+
 async function queryRows(table: string, opts: ListOpts = {}, extraFilters?: Record<string, string>) {
-  const cols = opts.select === "detail" ? detailSelect(table) : listSelect(table);
-  let q = erpTable(table).select(cols, { count: "exact" });
+  const cols = opts.select === "list" ? listSelect(table) : detailSelect(table);
+  let q = erpTable(table).select(cols, opts.exactCount ? { count: "exact" } : undefined);
   if (!opts.includeDeleted && tableHas(table, "deleted_at")) q = q.is("deleted_at", null);
   const filters = { ...(extraFilters || {}), ...(opts.filters || {}) };
   for (const [col, val] of Object.entries(filters)) {
@@ -176,6 +198,7 @@ async function queryRows(table: string, opts: ListOpts = {}, extraFilters?: Reco
   const { data, error, count } = await q;
   if (error) throw new Error(error.message);
   const rows = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+  recordSqlTraffic(JSON.stringify(rows).length);
   return { rows, count: count ?? rows.length };
 }
 
@@ -183,15 +206,13 @@ async function queryAllRows(table: string, opts: ListOpts = {}, extraFilters?: R
   const pageSize = Math.min(opts.pageSize || 500, 500);
   let page = 1;
   const all: Record<string, unknown>[] = [];
-  let total = 0;
   while (page <= 50) {
-    const { rows, count } = await queryRows(table, { ...opts, page, pageSize }, extraFilters);
-    total = count;
+    const { rows } = await queryRows(table, { ...opts, page, pageSize }, extraFilters);
     all.push(...rows);
-    if (rows.length < pageSize || all.length >= count) break;
+    if (rows.length < pageSize) break;
     page += 1;
   }
-  return { rows: all, count: total };
+  return { rows: all, count: all.length };
 }
 
 async function existingRecordIds(key: string, table: string): Promise<string[]> {
@@ -304,41 +325,98 @@ async function replaceChildren(
   }
 }
 
-async function attachChildren(table: string, docs: Record<string, unknown>[]) {
+function applyChildRows(
+  spec: (typeof CHILD_TABLES)[string][number],
+  byId: Map<string, Record<string, unknown>>,
+  rows: Record<string, unknown>[],
+) {
+  const grouped = new Map<string, Record<string, unknown>[]>();
+  for (const line of rows) {
+    const pid = String(line[spec.fk] || "");
+    const list = grouped.get(pid) || [];
+    list.push(line);
+    grouped.set(pid, list);
+  }
+  for (const [pid, doc] of byId) {
+    const lines = grouped.get(pid) || [];
+    if (spec.mode === "barcodes") {
+      doc.barcodes = lines.map((row) => String(row.barcode || "")).filter(Boolean);
+      continue;
+    }
+    if (spec.mode === "prices") {
+      const mapped = lines.map(rowToKvDocument);
+      doc.salePrices = mapped.filter((row) => row.kind === "sale" && row.source === "named");
+      doc.purchasePrices = mapped.filter((row) => row.kind === "purchase" && row.source === "named");
+      doc.tierPrices = mapped.filter((row) => row.kind === "sale" && row.source === "tier");
+      doc.tierPurchasePrices = mapped.filter((row) => row.kind === "purchase" && row.source === "tier");
+      continue;
+    }
+    doc[spec.fields[0]] = lines.map(rowToKvDocument);
+  }
+}
+
+async function attachChildren(
+  table: string,
+  docs: Record<string, unknown>[],
+  allowedTables?: Set<string>,
+) {
   if (!docs.length) return docs;
-  const specs = childSpecs(table);
+  const specs = childSpecs(table).filter((spec) => !allowedTables || allowedTables.has(spec.table));
   if (!specs.length) return docs;
   const ids = docs.map((d) => String(d.id || "")).filter(Boolean);
   if (!ids.length) return docs;
   const byId = new Map(docs.map((d) => [String(d.id || ""), { ...d }]));
-  for (const spec of specs) {
-    const child = await erpTable(spec.table).select(detailSelect(spec.table)).in(spec.fk, ids);
-    if (child.error) throw new Error(child.error.message);
-    const grouped = new Map<string, Record<string, unknown>[]>();
-    for (const line of (child.data as Record<string, unknown>[]) || []) {
-      const pid = String(line[spec.fk] || "");
-      const list = grouped.get(pid) || [];
-      list.push(line);
-      grouped.set(pid, list);
-    }
-    for (const [pid, doc] of byId) {
-      const lines = grouped.get(pid) || [];
-      if (spec.mode === "barcodes") {
-        doc.barcodes = lines.map((row) => String(row.barcode || "")).filter(Boolean);
-        continue;
+  const results = await Promise.all(
+    specs.map(async (spec) => {
+      const cols = detailSelect(spec.table);
+      const child = await erpTable(spec.table).select(cols && cols !== "*" ? cols : "*").in(spec.fk, ids);
+      if (child.error) {
+        console.warn("[erp] child load failed", spec.table, child.error.message);
+        return { spec, rows: [] as Record<string, unknown>[] };
       }
-      if (spec.mode === "prices") {
-        const mapped = lines.map(rowToKvDocument);
-        doc.salePrices = mapped.filter((row) => row.kind === "sale" && row.source === "named");
-        doc.purchasePrices = mapped.filter((row) => row.kind === "purchase" && row.source === "named");
-        doc.tierPrices = mapped.filter((row) => row.kind === "sale" && row.source === "tier");
-        doc.tierPurchasePrices = mapped.filter((row) => row.kind === "purchase" && row.source === "tier");
-        continue;
-      }
-      doc[spec.fields[0]] = lines.map(rowToKvDocument);
-    }
-  }
+      const rows = (child.data as Record<string, unknown>[]) || [];
+      recordSqlTraffic(JSON.stringify(rows).length);
+      return { spec, rows };
+    }),
+  );
+  for (const { spec, rows } of results) applyChildRows(spec, byId, rows);
   return [...byId.values()];
+}
+
+async function attachStockBalances(docs: Record<string, unknown>[]) {
+  const skus = [
+    ...new Set(
+      docs
+        .flatMap((doc) => [doc.warehouseSku, doc.sku, doc.id])
+        .map((value) => String(value || "").trim())
+        .filter(Boolean),
+    ),
+  ];
+  if (!skus.length) return docs;
+  const { data, error } = await erpTable("erp_stock_balances").select("sku,qty,side_a,side_b").in("sku", skus);
+  if (error) {
+    console.warn("[erp] stock balances load failed", error.message);
+    return docs;
+  }
+  const rows = (data as Array<{ sku?: string; qty?: number; side_a?: number; side_b?: number }>) || [];
+  recordSqlTraffic(JSON.stringify(rows).length);
+  const bySku = new Map(rows.map((row) => [String(row.sku || ""), row]));
+  return docs.map((doc) => {
+    const hit =
+      bySku.get(String(doc.warehouseSku || "")) ||
+      bySku.get(String(doc.sku || "")) ||
+      bySku.get(String(doc.id || ""));
+    if (!hit) return doc;
+    const qty = Number(hit.qty) || 0;
+    return {
+      ...doc,
+      qty,
+      availableQty: qty,
+      onHand: qty,
+      sideA: Number(hit.side_a) || 0,
+      sideB: Number(hit.side_b) || 0,
+    };
+  });
 }
 
 function confirmedInvoice(rec: Record<string, unknown>) {
@@ -460,7 +538,11 @@ export async function listRecords<T = Record<string, unknown>>(
     : await queryRows(table, { ...opts, pageSize: limit }, domainFilters(key));
   let docs = rows.map(rowToKvDocument);
   if (TREE_TABLES.has(table) && !opts.page) docs = nestTree(docs);
-  if (opts.select !== "list" && docs.length && docs.length <= 300) {
+  const wantPos = opts.select === "pos" || (opts.select !== "list" && key === "erp_product_catalog_v1");
+  if (wantPos && table === "erp_products" && docs.length) {
+    docs = await attachChildren(table, docs, POS_CATALOG_CHILD_TABLES);
+    docs = await attachStockBalances(docs);
+  } else if (opts.select !== "list" && docs.length && docs.length <= 300) {
     docs = await attachChildren(table, docs);
   }
   if (fetchAll) {
@@ -720,7 +802,10 @@ export async function hydrateDomain(key: string, opts: ListOpts = {}): Promise<s
     syncQueryCache(key);
     return json;
   }
-  const { rows } = await listRecords(key, { ...opts, select: opts.select || "detail" });
+  const { rows } = await listRecords(key, {
+    ...opts,
+    select: opts.select || (key === "erp_product_catalog_v1" ? "pos" : "detail"),
+  });
   const json = JSON.stringify(rows);
   putCommitted(key, json, Date.now(), "server");
   syncQueryCache(key);

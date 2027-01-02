@@ -73,7 +73,12 @@ function decodeJwt(token: string): Record<string, unknown> {
   const part = token.split(".")[1];
   if (!part) return {};
   const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
-  return JSON.parse(json) as Record<string, unknown>;
+  const payload = JSON.parse(json) as Record<string, unknown>;
+  const meta =
+    payload.app_metadata && typeof payload.app_metadata === "object" && !Array.isArray(payload.app_metadata)
+      ? (payload.app_metadata as Record<string, unknown>)
+      : {};
+  return { ...meta, ...payload };
 }
 
 export function persistErpAccess(session: ErpAccessSession | null) {

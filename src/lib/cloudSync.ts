@@ -10,7 +10,8 @@ import {
   peekCommitted,
   putCommitted,
 } from "@/lib/erpCommittedCache";
-import { isBusinessDatasetKey, isEmptyDatasetValue } from "@/lib/erpStorage";
+import { isBrowserPersistKey, isBusinessDatasetKey, isEmptyDatasetValue } from "@/lib/erpStorage";
+import { isKvWriteFrozenError, kvWritesFrozen, probeKvWriteFreeze, setKvWritesFrozen } from "@/lib/kvWriteFreeze";
 import { cancelPendingBusinessWrites } from "@/lib/db/write";
 import { workspaceFromJwt } from "@/lib/db/workspace";
 import {
@@ -603,9 +604,19 @@ function touchMeta(key: string, ts = Date.now()) {
   writeMeta(meta);
 }
 
+function dropFrozenKvOutbox() {
+  const outbox = readOutbox();
+  const keys = Object.keys(outbox);
+  if (keys.length) clearPersistedChanges(keys);
+  pushQueue.clear();
+  removeQueue.clear();
+}
+
 function shouldSyncKey(key: string): boolean {
   if (!key.startsWith("erp_") || EXCLUDED_KEYS.has(key)) return false;
+  if (kvWritesFrozen()) return false;
   if (isBusinessDatasetKey(key)) return false;
+  if (isBrowserPersistKey(key)) return false;
   if (isTemnaMobileApp() && !shouldSyncKeyOnMobile(key)) return false;
   return true;
 }
@@ -793,6 +804,10 @@ async function casKeysSupabase(
 }
 
 async function pushKeysSupabase(rows: Array<{ key: string; value: string; updated_at_ms: number }>): Promise<SyncRow[]> {
+  if (kvWritesFrozen()) {
+    dropFrozenKvOutbox();
+    return [];
+  }
   if (!rows.length) return [];
   recordKvTraffic(
     "push",
@@ -1030,6 +1045,10 @@ function recentlyPushed(key: string, value?: string) {
 
 async function flushQueues() {
   if (!hasCloudSync()) return;
+  if (kvWritesFrozen()) {
+    dropFrozenKvOutbox();
+    return;
+  }
   if (flushBusy) {
     flushAgain = true;
     return;
@@ -1108,6 +1127,11 @@ async function flushQueues() {
       await broadcastCommittedKeys(committedKeys);
       return;
     } catch (error) {
+      if (isKvWriteFrozenError(error)) {
+        setKvWritesFrozen(true);
+        dropFrozenKvOutbox();
+        return;
+      }
       console.warn("[cloudSync] supabase batch push failed, falling back to single pushes", error);
     }
   }
@@ -1148,6 +1172,11 @@ async function flushQueues() {
       markPushed(key, value);
       if (pushQueue.get(key) === value) pushQueue.delete(key);
     } catch (error) {
+      if (isKvWriteFrozenError(error)) {
+        setKvWritesFrozen(true);
+        dropFrozenKvOutbox();
+        return;
+      }
       const retry = /erp_kv_cas_retry/.test(String((error as Error)?.message || error));
       if (!retry) {
         console.warn("[cloudSync] push failed", key, error);
@@ -1252,6 +1281,10 @@ export function resetPayrollSheetSyncHold() {
 }
 
 export async function flushCloudSyncNow() {
+  if (kvWritesFrozen()) {
+    dropFrozenKvOutbox();
+    return;
+  }
   if (pushTimer) {
     clearTimeout(pushTimer);
     pushTimer = null;
@@ -1430,7 +1463,7 @@ export function writeLocalWithoutCloudPush(key: string, value: string) {
 }
 
 export function queueCloudPush(key: string, value: string) {
-  if (isBusinessDatasetKey(key)) return;
+  if (kvWritesFrozen() || isBusinessDatasetKey(key) || isBrowserPersistKey(key)) return;
   if (!shouldSyncKey(key)) return;
   if (key === "erp_sales_stock_holds_v1") {
     try {
@@ -2732,6 +2765,8 @@ async function startCloudLive(): Promise<void> {
 
 export async function resumeCloudSyncAfterLogin(): Promise<void> {
   try {
+    await probeKvWriteFreeze();
+    if (kvWritesFrozen()) dropFrozenKvOutbox();
     const { startErpRealtime } = await import("@/lib/db/realtime");
     startErpRealtime();
     committedHydrated = true;
@@ -2764,8 +2799,11 @@ export async function initializeCloudSync(): Promise<void> {
       console.warn("[cloudSync] durable restore failed", error);
     }
     try {
-      const { recoverCatalogFromLocalBackup } = await import("@/lib/productCatalogStorage");
-      recoverCatalogFromLocalBackup();
+      const { isSeedDataDisabled } = await import("@/lib/systemDataBackup");
+      if (!isSeedDataDisabled()) {
+        const { recoverCatalogFromLocalBackup } = await import("@/lib/productCatalogStorage");
+        recoverCatalogFromLocalBackup();
+      }
     } catch {
       /* ignore */
     }
@@ -2786,8 +2824,15 @@ export async function initializeCloudSync(): Promise<void> {
       console.warn("[cloudSync] access token hydrate failed", error);
     }
     try {
+      await probeKvWriteFreeze();
+      if (kvWritesFrozen()) dropFrozenKvOutbox();
       const { startErpRealtime } = await import("@/lib/db/realtime");
       startErpRealtime();
+      try {
+        localStorage.setItem("erp_demo_data_cleared", "true");
+      } catch {
+        /* ignore */
+      }
       committedHydrated = true;
       initialHydrateOk = true;
       lastPullSucceeded = true;

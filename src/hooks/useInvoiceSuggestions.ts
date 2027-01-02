@@ -167,8 +167,10 @@ export function useInvoiceSuggestions(
   useEffect(() => {
     const bump = coalesceCallback(() => setCatalogTick((n) => n + 1), 200);
     window.addEventListener(CATALOG_UPDATED_EVENT, bump);
+    window.addEventListener("erp-cloud-data-updated", bump);
     return () => {
       window.removeEventListener(CATALOG_UPDATED_EVENT, bump);
+      window.removeEventListener("erp-cloud-data-updated", bump);
     };
   }, []);
 
