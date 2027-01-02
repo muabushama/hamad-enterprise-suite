@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { ERP_CLOUD_SYNC_EVENT } from "@/lib/cloudSync";
+import { peekCommitted, subscribeCommitted } from "@/lib/erpCommittedCache";
 import { isSeedDataDisabled, markSystemDataActive } from "@/lib/systemDataBackup";
 
 function readRows<T>(key: string, seed: T[]): T[] {
-  const raw = localStorage.getItem(key);
+  const raw = peekCommitted(key) ?? localStorage.getItem(key);
   // مفتاح غير موجود = تثبيت جديد، فتُستخدم بيانات البدء.
   if (raw === null) return isSeedDataDisabled() ? [] : seed;
   try {
@@ -24,7 +25,11 @@ export function usePersistentRows<T>(key: string, seed: T[]): [T[], Dispatch<Set
   useEffect(() => {
     const refresh = () => setRows(readRows(key, seed));
     window.addEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
-    return () => window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+    const unsub = subscribeCommitted(key, refresh);
+    return () => {
+      window.removeEventListener(ERP_CLOUD_SYNC_EVENT, refresh);
+      unsub();
+    };
   }, [key, seed]);
 
   // لا نكتب عند أول تحميل — الكتابة الفورية كانت تدفن بيانات المستخدم تحت بيانات البدء.

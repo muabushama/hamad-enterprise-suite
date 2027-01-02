@@ -50,7 +50,10 @@ export async function durableDelete(key: string): Promise<void> {
   db.close();
 }
 
-export async function restoreDurableBackup(): Promise<number> {
+export async function restoreDurableBackup(opts?: {
+  write?: (key: string, value: string) => void;
+  skipKey?: (key: string) => boolean;
+}): Promise<number> {
   const db = await openDb();
   if (!db) return 0;
   const entries = await new Promise<Array<[string, string]>>((resolve) => {
@@ -70,10 +73,16 @@ export async function restoreDurableBackup(): Promise<number> {
   db.close();
 
   let restored = 0;
+  const write =
+    opts?.write ||
+    ((key: string, value: string) => {
+      Storage.prototype.setItem.call(localStorage, key, value);
+    });
   const wiped = localStorage.getItem("erp_system_data_wiped") === "true";
   const hrReset = isHrResetDone();
   for (const [key, value] of entries) {
     if (!key.startsWith("erp_")) continue;
+    if (opts?.skipKey?.(key)) continue;
     if (wiped && key !== "erp_accounts_v3" && key !== "erp_payroll_islam_settings_v1" && key !== "erp_container_types_v1") {
       continue;
     }
@@ -93,7 +102,7 @@ export async function restoreDurableBackup(): Promise<number> {
             const id = String(row?.id || row?.productCode || "");
             if (id) map.set(id, row);
           }
-          Storage.prototype.setItem.call(localStorage, key, JSON.stringify([...map.values()]));
+          write(key, JSON.stringify([...map.values()]));
           restored += 1;
           continue;
         }
@@ -106,7 +115,7 @@ export async function restoreDurableBackup(): Promise<number> {
     if (isGooglePayrollCleared() && key.startsWith("erp_google_payroll") && key !== "erp_google_payroll_settings_v1") continue;
     const current = localStorage.getItem(key);
     if (current !== null) continue;
-    Storage.prototype.setItem.call(localStorage, key, value);
+    write(key, value);
     restored += 1;
   }
   return restored;

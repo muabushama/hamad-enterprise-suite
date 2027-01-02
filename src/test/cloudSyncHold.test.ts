@@ -63,7 +63,7 @@ describe("payroll sheet sync hold", () => {
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
 
-  it("keeps a pinned local employee salary when a newer stale cloud list arrives", () => {
+  it("applies a newer committed cloud employee list even while a local pin is active", () => {
     installStorageCloudBridge();
     localStorage.setItem(
       "erp_employees_v1",
@@ -78,7 +78,7 @@ describe("payroll sheet sync hold", () => {
         updated_at_ms: Date.now() + 60_000,
       },
     ]);
-    expect(JSON.parse(localStorage.getItem("erp_employees_v1") || "[]").find((row: { id: string }) => row.id === "EMP-018")?.salary).toBe("9500");
+    expect(JSON.parse(localStorage.getItem("erp_employees_v1") || "[]").find((row: { id: string }) => row.id === "EMP-018")?.salary).toBe("8000");
     localStorage.removeItem("erp_employees_v1");
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
@@ -107,14 +107,14 @@ describe("payroll sheet sync hold", () => {
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
   });
 
-  it("uploads catalog data even when sync meta is missing", () => {
+  it("does not upload catalog data that is not in the outbox", () => {
     localStorage.setItem(
       "erp_product_catalog_v1",
       JSON.stringify([{ id: "CAT-LOCAL", nameAr: "منتج محلي" }]),
     );
     localStorage.removeItem("erp_cloud_sync_outbox_v1");
     localStorage.removeItem("erp_cloud_sync_meta_v1");
-    expect(collectLocalPushRows().some((row) => row.key === "erp_product_catalog_v1")).toBe(true);
+    expect(collectLocalPushRows().some((row) => row.key === "erp_product_catalog_v1")).toBe(false);
     localStorage.removeItem("erp_product_catalog_v1");
   });
 

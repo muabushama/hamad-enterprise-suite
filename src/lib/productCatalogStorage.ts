@@ -3,6 +3,7 @@ import { loadInventory } from "@/lib/inventoryStorage";
 import { isUnplacedLocation } from "@/lib/placementLocation";
 import { productDeleteBlockers } from "@/lib/referenceGuards";
 import { addTombstoneIds, isIdTombstoned, stampChangedArrayItems, unmarkTombstoneIds } from "@/lib/cloudSyncMerge";
+import { peekCommitted } from "@/lib/erpCommittedCache";
 
 const KEY = "erp_product_catalog_v1";
 const LAST_GOOD_KEY = "erp_product_catalog_last_good_v1";
@@ -1172,6 +1173,13 @@ export function loadCatalog(_fallback: CatalogProduct[] = []): CatalogProduct[] 
     const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(KEY);
     const primary = parseCatalogArray(raw);
     if (primary.length) return primary;
+    if (raw != null && (raw.trim() === "[]" || raw.trim() === "{}")) return [];
+    const mem = peekCommitted(KEY);
+    if (mem != null && mem !== raw) {
+      const fromMem = parseCatalogArray(mem);
+      if (fromMem.length) return fromMem;
+      if (mem.trim() === "[]" || mem.trim() === "{}") return [];
+    }
     if (!raw) return recoverCatalogFromLocalBackup();
     return recoverCatalogFromLocalBackup();
   } catch {

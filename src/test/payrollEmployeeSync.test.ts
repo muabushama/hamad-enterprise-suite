@@ -274,7 +274,7 @@ describe("payroll row links to employee by code", () => {
             salaryCode: "EMP-018",
           },
         ]),
-        updated_at_ms: Date.now() + 60_000,
+        updated_at_ms: Date.now() - 60_000,
       },
     ]);
     expect(loadEmployees([]).find((emp) => emp.id === "EMP-018")?.salary).toBe("9500");

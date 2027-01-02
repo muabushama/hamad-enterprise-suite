@@ -6,7 +6,7 @@ import {
   recoverCatalogFromLocalBackup,
   saveCatalog,
 } from "@/lib/productCatalogStorage";
-import { addTombstoneIds, mergeSyncValues } from "@/lib/cloudSyncMerge";
+import { addTombstoneIds } from "@/lib/cloudSyncMerge";
 import { applyRemoteSyncRows, clampSyncTimestamp } from "@/lib/cloudSync";
 
 function sample(id: string, name: string) {
@@ -74,10 +74,16 @@ describe("catalog protect", () => {
     expect(loadCatalog([]).some((p) => p.nameAr === "test 2026")).toBe(true);
   });
 
-  it("does not let an empty cloud payload wipe a local catalog", () => {
-    const local = JSON.stringify([sample("CAT-1", "محلي")]);
-    const merged = JSON.parse(mergeSyncValues(local, "[]", "erp_product_catalog_v1", {}, "right") || "[]");
-    expect(merged.some((row: { id: string }) => row.id === "CAT-1")).toBe(true);
+  it("applies a successful empty remote catalog instead of keeping stale local rows", () => {
+    localStorage.setItem("erp_product_catalog_v1", JSON.stringify([sample("CAT-1", "محلي")]));
+    applyRemoteSyncRows([
+      {
+        storage_key: "erp_product_catalog_v1",
+        value: "[]",
+        updated_at_ms: Date.now() + 1_000,
+      },
+    ]);
+    expect(loadCatalog([])).toEqual([]);
   });
 
   it("treats container demo products as junk", () => {
